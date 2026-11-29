@@ -140,6 +140,29 @@ func TestPartialBlobResumes(t *testing.T) {
 	}
 }
 
+// A try that ended after the last byte but before the check leaves a full
+// .partial: the registry answers its Range with 416, and the blob is fetched
+// again rather than failing the build.
+func TestFullPartialIsFetchedAgain(t *testing.T) {
+	blob := bytes.Repeat([]byte("full"), 2000)
+	u, c, url := start(t, blob)
+	d := digestOf(blob)
+	name := "sha256_" + strings.TrimPrefix(d, "sha256:")
+	if err := os.WriteFile(filepath.Join(c.Dir, name+PartialSuffix), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, b := get(t, url+"/v2/tuna-os/x/blobs/"+d, "")
+	if code != 200 || !bytes.Equal(b, blob) {
+		t.Fatalf("%d, %d bytes", code, len(b))
+	}
+	if got := u.seen(); len(got) != 2 || got[0] != "bytes=8000-" || got[1] != "" {
+		t.Fatalf("upstream ranges %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(c.Dir, name)); err != nil {
+		t.Fatal("blob not kept as complete")
+	}
+}
+
 func TestCorruptPartialIsDiscarded(t *testing.T) {
 	blob := bytes.Repeat([]byte("abcdefghij"), 1000)
 	_, c, url := start(t, blob)

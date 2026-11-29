@@ -369,6 +369,17 @@ func (c *Cache) fill(w http.ResponseWriter, r *http.Request, repo, digest, compl
 		h.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
 	resp, err := c.Upstream.Get(r.Context(), repo, "blobs/"+digest, h)
+	var se *registry.StatusError
+	if err != nil && have > 0 && errors.As(err, &se) && se.Status == http.StatusRequestedRangeNotSatisfiable {
+		// The partial file already holds every byte (the try ended before
+		// it was checked) or more: fetch the blob again from the start.
+		have = 0
+		if offset > 0 {
+			c.passthrough(w, r, repo, digest)
+			return
+		}
+		resp, err = c.Upstream.Get(r.Context(), repo, "blobs/"+digest, http.Header{})
+	}
 	if err != nil {
 		upstreamStatus(w, err)
 		return
@@ -425,15 +436,17 @@ func (c *Cache) fill(w http.ResponseWriter, r *http.Request, repo, digest, compl
 	if _, err := f.Seek(have, io.SeekStart); err != nil {
 		return
 	}
-	n, err := copyThrough(f, sum, w, resp.Body)
+	n, tail, err := copyThrough(f, sum, w, resp.Body)
 	if err != nil {
 		return // keep the partial for the next try
 	}
-	got := have + n
-	if size >= 0 && got != size {
+	if got := have + n; size >= 0 && got != size {
+		_, _ = w.Write(tail)
 		return
 	}
 	if "sha256:"+hex.EncodeToString(sum.Sum(nil)) != digest {
+		// The engine never gets the last bytes, so it sees a short read
+		// rather than a complete wrong blob.
 		_ = f.Close()
 		_ = os.Remove(partial)
 		c.Logf("discarded %s: content does not match its digest", digest)
@@ -442,30 +455,36 @@ func (c *Cache) fill(w http.ResponseWriter, r *http.Request, repo, digest, compl
 	if err := f.Close(); err == nil {
 		_ = os.Rename(partial, complete)
 	}
+	_, _ = w.Write(tail)
 }
 
 // copyThrough writes each upstream chunk to the cache file first, then to
 // the engine, so the file always holds at least what the engine received.
-func copyThrough(f *os.File, sum hash.Hash, w io.Writer, body io.Reader) (int64, error) {
-	buf := make([]byte, 1<<20)
-	var n int64
-	for {
-		k, rerr := body.Read(buf)
+// The last chunk is not sent: it is returned, so the caller can check and
+// keep the complete file before the engine sees the end of the blob (and
+// before a request that follows it can find the blob missing).
+func copyThrough(f *os.File, sum hash.Hash, w io.Writer, body io.Reader) (n int64, tail []byte, err error) {
+	bufs := [2][]byte{make([]byte, 1<<20), make([]byte, 1<<20)}
+	var pending []byte
+	for i := 0; ; {
+		k, rerr := body.Read(bufs[i])
 		if k > 0 {
-			if _, err := f.Write(buf[:k]); err != nil {
-				return n, err
+			if _, err := f.Write(bufs[i][:k]); err != nil {
+				return n, nil, err
 			}
-			sum.Write(buf[:k])
+			sum.Write(bufs[i][:k])
 			n += int64(k)
-			if _, err := w.Write(buf[:k]); err != nil {
-				return n, err
+			if _, err := w.Write(pending); err != nil {
+				return n, nil, err
 			}
+			pending = bufs[i][:k]
+			i ^= 1
 		}
 		if rerr == io.EOF {
-			return n, nil
+			return n, pending, nil
 		}
 		if rerr != nil {
-			return n, rerr
+			return n, nil, rerr
 		}
 	}
 }

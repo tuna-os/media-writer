@@ -429,6 +429,42 @@ func TestTrackerPhasesWithCache(t *testing.T) {
 	}
 }
 
+// The engine's counters (stdout) and steps (stderr) are read concurrently,
+// so either stream can be consumed first; the phases stay in order.
+func TestTrackerOrderSurvivesStreamInterleaving(t *testing.T) {
+	stdout := []string{"    layer 1/2", "    layer 2/2", "    overlay layer 3/3"}
+	stderr := []string{
+		"2026/11/10 10:00:00 >>> resolving tuna-os/a:b (platform linux/amd64)",
+		"2026/11/10 10:00:00 >>> unpacking 2 layers",
+		"2026/11/10 10:00:00 >>> live overlay grafted",
+		"2026/11/10 10:00:00 >>> authoring EROFS live root x.rootfs.sfs",
+		"2026/11/10 10:00:00 >>> authoring ESP",
+		"2026/11/10 10:00:00 >>> authoring ISO",
+	}
+	for name, lines := range map[string][]string{
+		"stdout first": append(append([]string{}, stdout...), stderr...),
+		"stderr first": append(append([]string{}, stderr...), stdout...),
+	} {
+		var ev capture
+		tr := newTracker(protocol.NewEmitter(&ev), "/w", "/o.partial", 0)
+		tr.dirSize = func(string) int64 { return 0 }
+		tr.fileSize = func(string) int64 { return 0 }
+		for _, l := range lines {
+			tr.line(l)
+		}
+		var order []string
+		for _, e := range ev.events(t) {
+			if p, _ := e["phase"].(string); p != "" && (len(order) == 0 || order[len(order)-1] != p) {
+				order = append(order, p)
+			}
+		}
+		got := strings.Join(order, ",")
+		if got != "download,unpack,overlay,erofs,esp,iso" && got != "unpack,overlay,erofs,esp,iso" {
+			t.Errorf("%s: phases %s", name, got)
+		}
+	}
+}
+
 func TestClassifyFailure(t *testing.T) {
 	for text, want := range map[string]protocol.Kind{
 		"write /w/blobs/x: no space left on device":                    protocol.KindStorage,

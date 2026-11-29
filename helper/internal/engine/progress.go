@@ -165,7 +165,8 @@ func (t *tracker) line(raw string) {
 	timestamped := logPrefixRE.MatchString(raw)
 	msg := logPrefixRE.ReplaceAllString(raw, "")
 	// Counter lines come on stdout and step lines on stderr, read
-	// concurrently: a late counter line never moves the phase back.
+	// concurrently, so either kind can arrive late: a late line never moves
+	// the phase back.
 	if m := layerRE.FindStringSubmatch(msg); m != nil {
 		if t.stage != stageStart && t.stage != stageDownload {
 			return
@@ -206,11 +207,16 @@ func (t *tracker) line(raw string) {
 	}
 	switch {
 	case strings.HasPrefix(body, "resolving"):
-		t.stage = stageDownload
-		t.progress(protocol.PhaseDownload, protocol.UnitSteps, 0, 0, "Contacting the image server")
+		if t.stage == stageStart {
+			t.stage = stageDownload
+			t.progress(protocol.PhaseDownload, protocol.UnitSteps, 0, 0, "Contacting the image server")
+		}
 	case strings.HasPrefix(body, "unpacking "):
+		if t.stage != stageStart && t.stage != stageDownload {
+			return
+		}
 		t.stage = stageDownload
-		if f := strings.Fields(body); len(f) >= 2 {
+		if f := strings.Fields(body); len(f) >= 2 && t.layers == 0 {
 			t.layers, _ = strconv.Atoi(f[1])
 		}
 		t.downloadProgress()
