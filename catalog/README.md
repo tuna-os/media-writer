@@ -38,6 +38,13 @@ An image is offered only when its platform block carries evidence:
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
 
+## Order
+
+The apps show entries in catalog order. Put the most proven entries first:
+entries that are `green` on Windows, then entries that are `verified` on macOS,
+then all other entries (experimental). Keep the order inside each group.
+`validate-catalog.py` fails when an entry comes after a less proven one.
+
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host

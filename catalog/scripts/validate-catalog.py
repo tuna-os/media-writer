@@ -23,6 +23,19 @@ SCHEMA = ROOT / "schema" / "catalog.schema.json"
 DEFAULT_CATALOG = ROOT / "catalog.json"
 
 PASS_RATE = re.compile(r"^(\d+)/(\d+)$")
+# Offer order. Every app lists entries in catalog order, so the catalog keeps
+# the most proven entries first: green on Windows, then verified on macOS, then
+# everything else (experimental).
+OFFER_RANKS = ("green", "verified", "experimental")
+
+
+def offer_rank(entry: dict) -> int:
+    platforms = entry["platforms"]
+    if platforms.get("windows-x86_64", {}).get("status") == "green":
+        return 0
+    if platforms.get("macos-arm64", {}).get("verified") is True:
+        return 1
+    return 2
 
 
 def schema_errors(doc: dict, schema: dict) -> list[str]:
@@ -73,6 +86,14 @@ def rule_errors(doc: dict) -> list[str]:
                         f"{where}: cosign signer {signer[0]!r} is not in trustedSigners; "
                         "the bootstrap agent would refuse it at first boot, after repartitioning"
                     )
+
+    ranks = [offer_rank(entry) for entry in doc["entries"]]
+    for prev, cur, entry in zip(ranks, ranks[1:], doc["entries"][1:]):
+        if cur < prev:
+            errors.append(
+                f"{entry['id']}: listed after a less proven entry ({OFFER_RANKS[cur]} after {OFFER_RANKS[prev]}); "
+                "order entries green, then verified, then experimental (the apps keep catalog order)"
+            )
     return errors
 
 

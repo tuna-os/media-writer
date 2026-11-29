@@ -35,30 +35,9 @@
       }
     },
     {
-      "id": "dakota",
-      "name": "Dakota",
-      "description": "Bluefin's next-generation composefs desktop. Experimental: not yet proven end-to-end.",
-      "emoji": "🐬",
-      "base": "Universal Blue (Fedora, composefs)",
-      "desktop": "gnome",
-      "desktopName": "GNOME",
-      "family": "fedora",
-      "backend": "composefs",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/projectbluefin/dakota:stable",
-          "status": "experimental",
-          "bootloader": "systemd-boot"
-        },
-        "linux": {
-          "imageRef": "ghcr.io/projectbluefin/dakota:stable"
-        }
-      }
-    },
-    {
       "id": "yellowfin-gnome",
       "name": "Yellowfin",
-      "description": "Modern GNOME desktop on Enterprise Linux. Stable and reliable.",
+      "description": "Modern GNOME desktop with long-term support. Stable and reliable.",
       "emoji": "🐠",
       "base": "AlmaLinux Kitten 10",
       "desktop": "gnome",
@@ -82,7 +61,7 @@
     {
       "id": "yellowfin-kde",
       "name": "Yellowfin",
-      "description": "KDE Plasma desktop on Enterprise Linux.",
+      "description": "KDE Plasma desktop with long-term support.",
       "emoji": "🐠",
       "base": "AlmaLinux Kitten 10",
       "desktop": "kde",
@@ -106,7 +85,7 @@
     {
       "id": "bonito-gnome",
       "name": "Bonito",
-      "description": "Cutting-edge GNOME on Fedora. Latest upstream packages.",
+      "description": "GNOME on Fedora. You get new versions of apps early.",
       "emoji": "🎣",
       "base": "Fedora 44",
       "desktop": "gnome",
@@ -145,7 +124,7 @@
     {
       "id": "bonito-kde",
       "name": "Bonito",
-      "description": "KDE Plasma on Fedora. Rolling updates, familiar interface.",
+      "description": "KDE Plasma on Fedora. Frequent updates and a familiar layout.",
       "emoji": "🎣",
       "base": "Fedora 44",
       "desktop": "kde",
@@ -169,7 +148,7 @@
     {
       "id": "yellowfin-xfce",
       "name": "Yellowfin",
-      "description": "Lightweight, classic XFCE desktop on Enterprise Linux. Great on older PCs.",
+      "description": "Light, classic XFCE desktop with long-term support. Good on older PCs.",
       "emoji": "🐠",
       "base": "AlmaLinux Kitten 10",
       "desktop": "xfce",
@@ -188,27 +167,9 @@
       }
     },
     {
-      "id": "bonito-xfce",
-      "name": "Bonito",
-      "description": "Lightweight XFCE on Fedora. Fast and familiar for Windows switchers.",
-      "emoji": "🎣",
-      "base": "Fedora 44",
-      "desktop": "xfce",
-      "desktopName": "XFCE",
-      "family": "fedora",
-      "backend": "ostree",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/tuna-os/bonito:xfce",
-          "status": "experimental",
-          "bootloader": "grub2"
-        }
-      }
-    },
-    {
       "id": "bonito-niri",
       "name": "Bonito",
-      "description": "Modern scrollable-tiling Wayland compositor on Fedora. For keyboard-driven workflows.",
+      "description": "Niri on Fedora: windows sit side by side on a strip that you scroll. For keyboard users.",
       "emoji": "🎣",
       "base": "Fedora 44",
       "desktop": "niri",
@@ -229,7 +190,7 @@
     {
       "id": "skipjack-gnome",
       "name": "Skipjack",
-      "description": "GNOME on CentOS Stream 10, the upstream of the next RHEL.",
+      "description": "GNOME on CentOS Stream 10, a preview of the next Red Hat Enterprise Linux.",
       "emoji": "🍣",
       "base": "CentOS Stream 10",
       "desktop": "gnome",
@@ -253,7 +214,7 @@
     {
       "id": "albacore-gnome",
       "name": "Albacore",
-      "description": "GNOME on AlmaLinux 10. Enterprise Linux with long-term stability.",
+      "description": "GNOME on AlmaLinux 10. Long-term support with few changes.",
       "emoji": "🐟",
       "base": "AlmaLinux 10",
       "desktop": "gnome",
@@ -271,45 +232,6 @@
         },
         "linux": {
           "imageRef": "ghcr.io/tuna-os/albacore:gnome"
-        }
-      }
-    },
-    {
-      "id": "marlin-niri",
-      "name": "Marlin",
-      "description": "Niri scrollable-tiling Wayland on Arch with CachyOS kernel.",
-      "emoji": "🚀",
-      "base": "Arch Linux",
-      "desktop": "niri",
-      "desktopName": "Niri",
-      "family": "arch",
-      "backend": "composefs",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/tuna-os/marlin:niri",
-          "status": "experimental",
-          "bootloader": "systemd-boot"
-        }
-      }
-    },
-    {
-      "id": "marlin-gnome",
-      "name": "Marlin",
-      "description": "GNOME on Arch Linux with CachyOS kernel. For power users.",
-      "emoji": "🚀",
-      "base": "Arch Linux",
-      "desktop": "gnome",
-      "desktopName": "GNOME",
-      "family": "arch",
-      "backend": "composefs",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/tuna-os/marlin:gnome",
-          "status": "experimental",
-          "bootloader": "systemd-boot"
-        },
-        "linux": {
-          "imageRef": "ghcr.io/tuna-os/marlin:gnome"
         }
       }
     },
@@ -366,49 +288,9 @@
       }
     },
     {
-      "id": "bazzite-deck",
-      "name": "Bazzite Deck",
-      "description": "Bazzite's console-like experience — boots straight into Steam.",
-      "emoji": "🕹️",
-      "base": "Universal Blue (Fedora)",
-      "desktop": "kde",
-      "desktopName": "Game Mode (KDE)",
-      "family": "fedora",
-      "backend": "ostree",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable",
-          "status": "experimental",
-          "bootloader": "grub2",
-          "mokEnroll": "universalblue"
-        }
-      }
-    },
-    {
-      "id": "flounder-gnome",
-      "name": "Flounder",
-      "description": "Rock-solid GNOME on Debian Stable.",
-      "emoji": "🐡",
-      "base": "Debian 13 Trixie",
-      "desktop": "gnome",
-      "desktopName": "GNOME",
-      "family": "debian",
-      "backend": "composefs",
-      "platforms": {
-        "windows-x86_64": {
-          "imageRef": "ghcr.io/tuna-os/flounder:gnome",
-          "status": "experimental",
-          "bootloader": "systemd-boot"
-        },
-        "linux": {
-          "imageRef": "ghcr.io/tuna-os/flounder:gnome"
-        }
-      }
-    },
-    {
       "id": "grouper-gnome",
       "name": "Grouper",
-      "description": "GNOME on Ubuntu 26.04 LTS with composefs.",
+      "description": "GNOME on Ubuntu 26.04 LTS.",
       "emoji": "🐠",
       "base": "Ubuntu 26.04 LTS",
       "desktop": "gnome",
@@ -447,7 +329,7 @@
     {
       "id": "flounder-gnome-sid",
       "name": "Flounder (sid)",
-      "description": "GNOME on Debian unstable (sid) with composefs.",
+      "description": "GNOME on Debian's development branch (sid). You get new versions first, but things can break.",
       "emoji": "🐡",
       "base": "Debian sid",
       "desktop": "gnome",
@@ -462,6 +344,124 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44798653922"
           }
+        }
+      }
+    },
+    {
+      "id": "dakota",
+      "name": "Dakota",
+      "description": "The next version of Bluefin. Experimental: not fully tested yet.",
+      "emoji": "🐬",
+      "base": "Universal Blue (Fedora, composefs)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/projectbluefin/dakota:stable"
+        }
+      }
+    },
+    {
+      "id": "bonito-xfce",
+      "name": "Bonito",
+      "description": "Light XFCE desktop on Fedora. Fast, and familiar if you come from Windows.",
+      "emoji": "🎣",
+      "base": "Fedora 44",
+      "desktop": "xfce",
+      "desktopName": "XFCE",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/bonito:xfce",
+          "status": "experimental",
+          "bootloader": "grub2"
+        }
+      }
+    },
+    {
+      "id": "marlin-niri",
+      "name": "Marlin",
+      "description": "Niri on Arch Linux, with a kernel tuned for speed. For keyboard users.",
+      "emoji": "🚀",
+      "base": "Arch Linux",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "arch",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/marlin:niri",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        }
+      }
+    },
+    {
+      "id": "marlin-gnome",
+      "name": "Marlin",
+      "description": "GNOME on Arch Linux, with a kernel tuned for speed. For experienced users.",
+      "emoji": "🚀",
+      "base": "Arch Linux",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "arch",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/marlin:gnome",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/marlin:gnome"
+        }
+      }
+    },
+    {
+      "id": "bazzite-deck",
+      "name": "Bazzite Deck",
+      "description": "Bazzite like a games console: it starts straight into Steam.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "Game Mode (KDE)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "flounder-gnome",
+      "name": "Flounder",
+      "description": "Rock-solid GNOME on Debian Stable.",
+      "emoji": "🐡",
+      "base": "Debian 13 Trixie",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "debian",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/flounder:gnome",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/flounder:gnome"
         }
       }
     }

@@ -112,6 +112,30 @@ def test_entry_with_no_platform_is_rejected(doc):
     assert errors(doc) != []
 
 
+def test_shipped_catalog_lists_proven_entries_first():
+    ranks = [vc.offer_rank(e) for e in CATALOG["entries"]]
+    assert ranks == sorted(ranks)
+    assert ranks[0] == 0 and ranks[-1] == 2
+
+
+def test_experimental_entry_before_a_green_one_is_rejected(doc):
+    dakota = entry(doc, "dakota")
+    doc["entries"].remove(dakota)
+    doc["entries"].insert(0, dakota)
+    assert "bluefin: listed after a less proven entry (green after experimental)" in "\n".join(errors(doc))
+
+
+def test_verified_macos_entry_sorts_between_green_and_experimental(doc):
+    windows = entry(doc, "grouper-gnome")["platforms"]["windows-x86_64"]
+    windows["status"] = "experimental"
+    del windows["evidence"]
+    assert "flounder-gnome-sid: listed after a less proven entry (green after verified)" in "\n".join(errors(doc))
+    grouper = entry(doc, "grouper-gnome")
+    doc["entries"].remove(grouper)
+    doc["entries"].insert(next(i for i, e in enumerate(doc["entries"]) if vc.offer_rank(e) == 2), grouper)
+    assert errors(doc) == []
+
+
 def test_cli_exit_codes(tmp_path, doc):
     good = tmp_path / "good.json"
     good.write_text(json.dumps(doc))
