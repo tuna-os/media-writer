@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CatalogView: View {
     @EnvironmentObject var flow: InstallFlowViewModel
+    @State private var showDetails = false
 
     var body: some View {
         /// Only offer entries that have passed the Asahi golden-manifest
@@ -16,12 +17,15 @@ struct CatalogView: View {
         return WizardPage(
             symbol: "shippingbox",
             title: "Choose what to install",
-            subtitle: "Every option has been verified bootable on Apple Silicon. "
-                    + "You can rebase to another one later without reinstalling."
+            subtitle: "Every option passed our tests on Apple Silicon Macs. "
+                    + "You can switch to a different one later without reinstalling."
         ) {
-            Group {
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 if !verified.isEmpty {
                     list(verified)
+                    if let entry = flow.selectedEntry {
+                        details(for: entry)
+                    }
                 } else {
                     emptyState
                 }
@@ -60,13 +64,6 @@ struct CatalogView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    // The image reference is what actually gets installed, and
-                    // it is what a user pastes into a bug report. Worth showing,
-                    // in the font that signals "copy this verbatim".
-                    Text(entry.imgref)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.tertiary)
-                        .textSelection(.enabled)
                 }
             }
             .padding(.vertical, 4)
@@ -82,19 +79,35 @@ struct CatalogView: View {
                 .strokeBorder(Color(nsColor: .separatorColor)))
     }
 
+    /// The image reference is what actually gets installed, and it is what a
+    /// user pastes into a bug report. It means nothing to someone choosing a
+    /// desktop, so it sits one click away, in the font that signals "copy this
+    /// verbatim".
+    private func details(for entry: CatalogEntry) -> some View {
+        DisclosureGroup("Details", isExpanded: $showDetails) {
+            LabeledContent("Image") {
+                Text(entry.imgref)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+            .padding(.top, 4)
+        }
+        .font(.callout)
+    }
+
     @ViewBuilder
     private var emptyState: some View {
         // Empty while verified images exist: the organization's policy removed them all.
         let filteredByPolicy = (flow.catalog?.entries ?? []).contains { $0.isOfferable }
         let message = filteredByPolicy
             ? ManagedPolicy.noAllowedImages
-            : "No harness-verified images are available right now. "
-            + "Every image offered here must pass the Asahi golden-manifest "
-            + "harness (tuna-os/tunaOS#910) before it appears — an "
-            + "unverified image can leave a Mac unbootable (#41)."
+            : "No tested systems are available right now. "
+            + "This app offers a system only after it passes a full install "
+            + "test on Apple Silicon Macs. An untested system can stop your "
+            + "Mac from starting up."
         if #available(macOS 14.0, *) {
             ContentUnavailableView {
-                Label("No images available", systemImage: "shippingbox")
+                Label("No systems available", systemImage: "shippingbox")
             } description: {
                 Text(message)
             }

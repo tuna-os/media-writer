@@ -49,20 +49,22 @@ struct InstallProgressView: View {
         }
     }
 
-    /// The last thing the backend said, given prominence, with an indeterminate
-    /// bar. The backend does not report a completion fraction, so a determinate
-    /// bar here would be fiction — and a progress bar that lies is worse than
-    /// one that simply spins.
+    /// The current step in plain words, given prominence, with an
+    /// indeterminate bar. The backend's own wording ("Installing m1n1 + U-Boot
+    /// to the EFI system partition") stays in the log under Show details. The
+    /// backend does not report a completion fraction, so a determinate bar here
+    /// would be fiction — and a progress bar that lies is worse than one that
+    /// simply spins.
     private var activity: some View {
         HStack(spacing: 12) {
             ProgressView()
                 .controlSize(.small)
             VStack(alignment: .leading, spacing: 2) {
-                Text(flow.log.last?.text ?? "Starting…")
+                Text(InstallStage.current(in: flow.log))
                     .font(.body)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("This can take a while.")
+                Text("This can take a while. Select Show details to see each step.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

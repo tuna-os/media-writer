@@ -255,7 +255,7 @@ final class ScreenshotCaptureTests: XCTestCase {
                     .environmentObject(InstallFlowViewModel.fixture(step: .welcome)))),
 
             Shot(name: "02-choose-image",
-                 caption: "Pick a desktop. Every option is a bootc image.",
+                 caption: "Pick a desktop. The image name is under Details.",
                  view: AnyView(CatalogView()
                     .environmentObject(InstallFlowViewModel.fixture(
                         step: .catalog,

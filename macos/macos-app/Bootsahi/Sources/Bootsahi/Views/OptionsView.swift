@@ -66,9 +66,12 @@ struct OptionsView: View {
                 } header: {
                     Text("Administrator account")
                 } footer: {
-                    Text("This account can use `sudo`. The password is hashed on this "
-                         + "Mac before anything is written to disk \u{2014} the file it "
-                         + "goes into is readable by anyone who has the machine.")
+                    // Plain words: "can use sudo" means nothing to a first-time
+                    // user. The facts stay: the app stores only a hash, and the
+                    // file it goes into is readable by anyone with the Mac.
+                    Text("This account can change system settings and install software. "
+                         + "This Mac scrambles the password before the app saves it, but "
+                         + "anyone who has this Mac can read the saved file. Choose a strong password.")
                 }
 
                 // Offering this control while the agent refuses encryption is

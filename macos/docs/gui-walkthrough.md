@@ -52,13 +52,12 @@ is `macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json`.
 
 ![Choosing an image](screenshots/02-choose-image.png)
 
-Each entry is a bootc image. The `stable` badge means the combination is
-tested; `testing` tracks upstream more closely and moves faster. The image
-reference underneath is the exact thing that gets installed — it is worth
-copying into any bug report.
+Each entry is a desktop that passed our tests on Apple Silicon Macs. The
+`stable` badge means that we tested the combination. `testing` gets new
+versions sooner and changes faster. Select an entry, then open **Details** to
+see the image name. The app installs this image. Copy it into a bug report.
 
-You are not locked in. A bootc system can rebase to another image later
-without reinstalling.
+You can switch to a different image later. You do not have to install again.
 
 ## 3. Set up your account
 
@@ -96,8 +95,8 @@ macOS unhappy in ways unrelated to this installer.
 
 ![Installing](screenshots/05-installing.png)
 
-The bootstrap system is written to the new partitions, and m1n1 plus U-Boot are
-installed so the Mac can boot something other than macOS.
+The screen shows the current step in plain words. In one step, the app
+installs m1n1 and U-Boot, so that the Mac can start a system other than macOS.
 
 **Show details** reveals the full backend log. Each line is marked with a
 symbol as well as a colour, so warnings and errors are distinguishable without
