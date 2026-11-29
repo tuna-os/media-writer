@@ -155,7 +155,8 @@ class PlanResult:
 
     text: str
     ok: bool
-    error: str = ""
+    error: str = ""  # a plain sentence when not ok
+    detail: str = ""  # the tool's own reason (last stderr line) for "Technical details"
 
 
 # -- parsers ---------------------------------------------------------

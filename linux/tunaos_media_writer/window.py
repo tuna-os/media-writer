@@ -27,6 +27,8 @@ flowboxchild { padding: 0; border-radius: 12px; }
 flowboxchild:selected { background: none; }
 flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 .done-page image.icon { color: @success_color; }
+.stage-mark { min-width: 16px; }
+.tag { padding: 2px 8px; border-radius: 99px; background: alpha(@warning_bg_color, 0.2); color: @warning_color; }
 """
 
 _PART_LABELS = {

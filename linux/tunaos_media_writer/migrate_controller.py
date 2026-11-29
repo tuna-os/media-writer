@@ -138,7 +138,7 @@ class MigrateController:
                 return
             text = "\n".join(out).strip()
             if code != 0:
-                self.flow.planned(PlanResult(text, False, last_line(err) or strings.MIGRATE_CHECK_FAILED))
+                self.flow.planned(PlanResult(text, False, strings.MIGRATE_CHECK_FAILED, last_line(err)))
             elif not plan_implemented(text):
                 self.flow.planned(PlanResult(text, False, strings.MIGRATE_ROUTE_NOT_READY))
             else:
