@@ -158,7 +158,9 @@
         <TextBlock x:Name="ConfigurationObservation" Visibility="Collapsed" AutomationProperties.AutomationId="ConfigurationObservation" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
         <TextBlock x:Name="ImageFacts" TextWrapping="Wrap" AutomationProperties.AutomationId="ImageFacts" />
         <TextBlock x:Name="StorageFacts" TextWrapping="Wrap" AutomationProperties.AutomationId="StorageFacts" />
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <!-- One button per row: each stays inside the card at any window
+             width, and each scrolls into view when it gets focus. -->
+        <StackPanel x:Name="DetailsActions" Spacing="8" HorizontalAlignment="Left">
           <Button x:Name="ConnectButton" Content="Read startup status" Click="Connect_Click" AutomationProperties.AutomationId="ConnectEngine" />
           <Button x:Name="DisconnectButton" Content="Disconnect engine" Click="Disconnect_Click" IsEnabled="False" AutomationProperties.AutomationId="DisconnectEngine" />
           <Button x:Name="ConfigurationButton" Content="Read Linux configuration" Click="Configuration_Click" IsEnabled="False" AutomationProperties.AutomationId="ReadConfiguration" />

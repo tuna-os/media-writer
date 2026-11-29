@@ -6,12 +6,21 @@ const { qualifiedCatalogFixture } = require("./qualified-catalog-fixture");
 const config = require("../../app/public/builder-config.json");
 const snapshot = require("../../app/public/catalog-snapshot.json");
 
-// The deployed catalog qualifies some targets (the default, yellowfin:gnome,
-// among them), which changes the route under test. These specs serve the same
-// snapshot with every qualification removed except bonito:gnome (the one
-// qualified target the browser-route specs use, with its real receipt), and
-// opt out where qualifiedCatalogFixture is the point.
-const QUALIFIED_FOR_SPECS = "bonito:gnome:linux/amd64";
+// The deployment default is builder-config's default_selection. The deployed
+// catalog qualifies many targets, the default among them, which changes the
+// route under test. These specs serve the same snapshot with every
+// qualification removed except QUALIFIED_FOR_SPECS: a GNOME target on another
+// base, with its real receipt, that the browser-route specs select. They opt
+// out where qualifiedCatalogFixture is the point.
+const [DEFAULT_BASE, DEFAULT_DESKTOP] = config.default_selection.leaf_id.split(":");
+const QUALIFIED_BASE = DEFAULT_BASE === "bonito" ? "yellowfin" : "bonito";
+const QUALIFIED_FOR_SPECS = `${QUALIFIED_BASE}:gnome:linux/amd64`;
+if (DEFAULT_DESKTOP !== "gnome" ||
+    snapshot.targets.find(t => t.targetKey === QUALIFIED_FOR_SPECS)?.qualification.status !== "qualified") {
+  throw new Error(`quick-start specs assume a GNOME default and a qualified ${QUALIFIED_FOR_SPECS}; update them`);
+}
+// The quick view's desktop cards (the full builder repeats the names).
+const pickDesktop = (page, name) => page.locator("#quick-desktops").getByText(name, { exact: true }).click();
 async function unqualifiedCatalog(page) {
   const doc = structuredClone(snapshot);
   for (const entry of doc.targets) {
@@ -24,8 +33,8 @@ async function unqualifiedCatalog(page) {
 
 const DEFAULT_APPS = Object.fromEntries(config.desktops.map(d => [d.id, d.default_flatpaks]));
 const PREBUILT = {
-  "yellowfin-gnome": { url: "https://download.tunaos.org/live-isos/yellowfin-gnome-latest.iso", size: 6_000_000_000 },
-  "bonito-gnome": { url: "https://download.tunaos.org/live-isos/bonito-gnome-latest.iso", size: 7_000_000_000 },
+  [`${DEFAULT_BASE}-gnome`]: { url: `https://download.tunaos.org/live-isos/${DEFAULT_BASE}-gnome-latest.iso`, size: 6_000_000_000 },
+  [`${QUALIFIED_BASE}-gnome`]: { url: `https://download.tunaos.org/live-isos/${QUALIFIED_BASE}-gnome-latest.iso`, size: 7_000_000_000 },
 };
 const WRITER = { version: "1.0.0", assets: {
   macos: { url: "https://github.com/tuna-os/media-writer/releases/download/media-writer-v1.0.0/TunaOS-Media-Writer-macOS.dmg" },
@@ -71,17 +80,17 @@ test.describe("one-click download view", () => {
   test("Customize keeps the chosen image", async ({ page }) => {
     await open(page);
     await settled(page);
-    await page.getByText("KDE Plasma", { exact: true }).click();
+    await pickDesktop(page, "KDE Plasma");
     await page.locator("#quick-customize").click();
     await expect(page.locator("#introspect")).toBeVisible();
-    await expect(page.locator("#image")).toHaveValue("ghcr.io/tuna-os/yellowfin:kde");
+    await expect(page.locator("#image")).toHaveValue(`ghcr.io/tuna-os/${DEFAULT_BASE}:kde`);
     expect(new URL(page.url()).search).toBe("?customize=1");
   });
 
   test("a browser-qualified image is built here when the browser can", async ({ page }) => {
     await open(page);
     await settled(page);
-    await page.locator("#quick-base").selectOption("bonito");
+    await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
     expect((await route(page)).kind).toBe("browser");
     await expect(page.locator("#quick-download")).toHaveText("Download ISO");
     await expect(page.locator("#quick-download")).toBeEnabled();
@@ -94,13 +103,13 @@ test.describe("one-click download view", () => {
     test(`with ${why}, a qualified image falls back to its ready-made ISO, then the app, then local`, async ({ page }) => {
       await open(page, options);
       await settled(page);
-      await page.locator("#quick-base").selectOption("bonito");
-      expect(await route(page)).toMatchObject({ kind: "prebuilt", iso: PREBUILT["bonito-gnome"] });
-      await expect(page.locator("#quick-prebuilt")).toHaveAttribute("href", PREBUILT["bonito-gnome"].url);
+      await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
+      expect(await route(page)).toMatchObject({ kind: "prebuilt", iso: PREBUILT[`${QUALIFIED_BASE}-gnome`] });
+      await expect(page.locator("#quick-prebuilt")).toHaveAttribute("href", PREBUILT[`${QUALIFIED_BASE}-gnome`].url);
 
       await open(page, { ...options, prebuilt: {}, mediaWriter: WRITER });
       await settled(page);
-      await page.locator("#quick-base").selectOption("bonito");
+      await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
       expect((await route(page)).kind).toBe("app");
       await expect(page.locator("#quick-app-download")).toHaveAttribute("href", WRITER.assets["linux-x86_64"].url);
       await expect(page.locator("#quick-app-download")).toHaveText("Get TunaOS Media Writer for Linux");
@@ -116,7 +125,7 @@ test.describe("one-click download view", () => {
 
       await open(page, { ...options, prebuilt: {}, mediaWriter: null });
       await settled(page);
-      await page.locator("#quick-base").selectOption("bonito");
+      await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
       expect((await route(page)).kind).toBe("local");
       await page.locator("#quick-download").click();
       await expect(page.locator("#fallbackcard")).toBeVisible();
@@ -127,7 +136,7 @@ test.describe("one-click download view", () => {
   test("an image without a browser receipt never builds here, whatever the browser", async ({ page }) => {
     await open(page, { prebuilt: {}, mediaWriter: WRITER });
     await settled(page);
-    expect(await route(page)).toMatchObject({ kind: "app", base: "yellowfin", desktop: "gnome" });
+    expect(await route(page)).toMatchObject({ kind: "app", base: DEFAULT_BASE, desktop: "gnome" });
     await expect(page.locator("#quick-app-reason")).toHaveText("This one can’t be built in a browser yet.");
   });
 
@@ -154,16 +163,16 @@ test.describe("one-click download view", () => {
       window.tboxReset = () => null;
     });
     // The qualified fixture admits every target, so the deployment default
-    // (yellowfin) is built in the browser.
+    // is built in the browser.
     expect((await route(page)).kind).toBe("browser");
     await page.locator("#quick-download").click();
-    await expect(page.locator("#quick-result-text")).toHaveText("Saved tunaos-yellowfin-gnome-amd64.iso.");
+    await expect(page.locator("#quick-result-text")).toHaveText(`Saved tunaos-${DEFAULT_BASE}-gnome-amd64.iso.`);
     await expect(page.locator("#quick-next")).toBeVisible();
 
-    await page.getByText("KDE Plasma", { exact: true }).click();
+    await pickDesktop(page, "KDE Plasma");
     await expect(page.locator("#quick-result")).toBeHidden();
     await page.locator("#quick-download").click();
-    await expect(page.locator("#quick-result-text")).toHaveText("Saved tunaos-yellowfin-kde-amd64.iso.");
+    await expect(page.locator("#quick-result-text")).toHaveText(`Saved tunaos-${DEFAULT_BASE}-kde-amd64.iso.`);
     expect(await page.evaluate(() => window.__builds)).toEqual([DEFAULT_APPS.gnome, DEFAULT_APPS.kde]);
   });
 
@@ -232,7 +241,7 @@ test.describe("TunaOS Media Writer beside every route", () => {
   test("a browser build keeps the app as the second action, opening on this image", async ({ page }) => {
     await open(page, { mediaWriter: WRITER });
     await settled(page);
-    await page.locator("#quick-base").selectOption("bonito");
+    await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
     expect((await route(page)).kind).toBe("browser");
     await expect(page.locator("#quick-download")).toBeVisible();
     await expect(app(page)).toBeVisible();
@@ -240,7 +249,7 @@ test.describe("TunaOS Media Writer beside every route", () => {
     await expect(page.locator("#quick-app-title")).toHaveText("Or skip the ISO file: TunaOS Media Writer downloads TunaOS and writes the USB stick for you.");
     await expect(page.locator("#quick-app-reason")).toBeHidden();
     await expect(page.locator("#quick-app-download")).toHaveAttribute("href", WRITER.assets["linux-x86_64"].url);
-    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", "tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64");
+    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", `tunaos-media-writer://build?target=${QUALIFIED_BASE}%3Agnome%3Alinux%2Famd64`);
     await expect(app(page)).toContainText("Already installed? Open in Media Writer. Otherwise install it, then choose Open in Media Writer again.");
     // The primary route's note stays under the primary button.
     expect(await page.evaluate(() => document.getElementById("quick-under").nextElementSibling.id)).toBe("quick-app");
@@ -255,9 +264,9 @@ test.describe("TunaOS Media Writer beside every route", () => {
     expect((await route(page)).kind).toBe("prebuilt");
     await expect(page.locator("#quick-prebuilt")).toBeVisible();
     await expect(app(page)).toBeVisible();
-    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", "tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64");
-    await page.getByText("KDE Plasma", { exact: true }).click();
-    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", "tunaos-media-writer://build?target=yellowfin%3Akde%3Alinux%2Famd64");
+    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", `tunaos-media-writer://build?target=${DEFAULT_BASE}%3Agnome%3Alinux%2Famd64`);
+    await pickDesktop(page, "KDE Plasma");
+    await expect(page.locator("#quick-app-open")).toHaveAttribute("href", `tunaos-media-writer://build?target=${DEFAULT_BASE}%3Akde%3Alinux%2Famd64`);
   });
 
   test("without a release for this OS there is no app action", async ({ page }) => {
@@ -281,12 +290,12 @@ test.describe("TunaOS Media Writer beside every route", () => {
   test("the build request is this image with its desktop's default apps", async ({ page }) => {
     await open(page, { mediaWriter: WRITER });
     await settled(page);
-    await page.getByText("KDE Plasma", { exact: true }).click();
+    await pickDesktop(page, "KDE Plasma");
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#quick-app-request").click()]);
     expect(download.suggestedFilename()).toBe("build-request.json");
     const request = JSON.parse(require("fs").readFileSync(await download.path(), "utf8"));
-    expect(request).toMatchObject({ kind: "build-request", image: "ghcr.io/tuna-os/yellowfin:kde",
-      target: { variant: "yellowfin", flavor: "kde", platform: "linux/amd64" } });
+    expect(request).toMatchObject({ kind: "build-request", image: `ghcr.io/tuna-os/${DEFAULT_BASE}:kde`,
+      target: { variant: DEFAULT_BASE, flavor: "kde", platform: "linux/amd64" } });
     expect(request.options.flatpaks).toEqual(DEFAULT_APPS.kde);
     await expect(page.locator("#quick-app-error")).toBeHidden();
   });
@@ -392,12 +401,12 @@ test.describe("a phone", () => {
     await expect(page.locator("#quick-phone-text")).toHaveText("You’ll need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger. Open this page on that computer to download TunaOS.");
     for (const id of ["quick-prebuilt", "quick-download", "quick-app", "quick-usb", "quick-meta"]) await expect(page.locator(`#${id}`)).toBeHidden();
     await expect(page.locator("#quick-erase")).toBeVisible();
-    await page.getByText("KDE Plasma", { exact: true }).click();
+    await pickDesktop(page, "KDE Plasma");
     await expect(page.locator("#quick-phone-share")).toHaveText("Copy link");
     await page.locator("#quick-phone-share").click();
     await expect(page.locator("#quick-phone-status")).toContainText("Link copied.");
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(new URL(copied).searchParams.get("image")).toBe("tuna-os/yellowfin:kde");
+    expect(new URL(copied).searchParams.get("image")).toBe(`tuna-os/${DEFAULT_BASE}:kde`);
   });
 
   test("uses the share sheet where there is one", async ({ page }) => {
@@ -406,7 +415,7 @@ test.describe("a phone", () => {
     await settled(page);
     await expect(page.locator("#quick-phone-share")).toHaveText("Send this link to your computer");
     await page.locator("#quick-phone-share").click();
-    await expect.poll(() => page.evaluate(() => window.__shared?.url)).toMatch(/\?image=tuna-os%2Fyellowfin%3Agnome$/);
+    await expect.poll(() => page.evaluate(() => window.__shared?.url)).toMatch(new RegExp(`\\?image=tuna-os%2F${DEFAULT_BASE}%3Agnome$`));
   });
 });
 
@@ -462,7 +471,7 @@ test.describe("a browser build, start to cancel", () => {
   test("says before it starts: a Save dialog, how much downloads, roughly how long, keep the tab open", async ({ page }) => {
     await open(page, { mediaWriter: WRITER });
     await settled(page);
-    await page.locator("#quick-base").selectOption("bonito");
+    await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
     expect((await route(page)).kind).toBe("browser");
     const size = snapshot.targets.find(t => t.targetKey === QUALIFIED_FOR_SPECS).facts.compressedSize;
     await expect(page.locator("#quick-meta")).toHaveText(new RegExp(

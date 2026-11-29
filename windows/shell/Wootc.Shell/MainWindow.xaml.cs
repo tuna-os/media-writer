@@ -74,7 +74,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
-        ConfigurationButton.GotFocus += (_,_) => ConfigurationButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired=false });
+        // A focused engine action in the Details area scrolls into view, for
+        // a keyboard user and for UI Automation focus alike.
+        foreach (var action in new[] { ConnectButton, DisconnectButton, ConfigurationButton })
+            action.GotFocus += (_, _) => action.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         if (observeFixtureInput)
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(LinuxPassword,"InputChangeSequence:0");
