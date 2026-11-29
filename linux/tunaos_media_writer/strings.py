@@ -23,7 +23,8 @@ CONTINUE = _("Continue")
 # A menu item: a file that iso.tunaos.org saves with the choices made there.
 OPEN_REQUEST = _("Open a File From iso.tunaos.org…")
 OPEN_REQUEST_TITLE = _("Open a file from iso.tunaos.org")
-SOURCE_LABEL = _("{desktop} on {base}")
+# The write-mode system: "TunaOS GNOME · based on Fedora 44".
+SOURCE_LABEL = _("TunaOS {desktop} · based on {base}")
 REQUEST_FILTER = _("Files from iso.tunaos.org")
 REQUEST_UNREADABLE = _("The app cannot read that file. Use a file that iso.tunaos.org saved.")
 NO_TARGETS_FOR_HOST = _("No systems are available for this computer.")
@@ -165,6 +166,12 @@ MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS 
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
+# One system in the list (catalog/README.md "Display names"). A TunaOS
+# image: "TunaOS GNOME" over "Based on Fedora 44 · Bonito". Any other
+# product: "Bluefin" over "GNOME, based on Universal Blue (Fedora)".
+OFFER_TITLE_TUNAOS = _("TunaOS {desktop}")
+OFFER_BASED_ON = _("Based on {base}")
+OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No other systems are available for this computer.")
 MIGRATE_EXPERIMENTAL = _("Experimental")
 MIGRATE_EXPERIMENTAL_DESCRIPTION = _("Nobody has tested these systems from start to finish yet.")

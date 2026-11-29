@@ -223,7 +223,7 @@ private struct WriteDestinationView: View {
         case .target(let target)?, .cell(let target, _, _)?:
             let desktop = state.catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop
             let base = state.catalog?.bases.first { $0.id == target.base }?.label ?? target.base
-            return "\(desktop) · \(base) · \(Strings.platformLabel(target.platform))"
+            return "TunaOS \(desktop) · based on \(base) · \(Strings.platformLabel(target.platform))"
         case nil:
             return ""
         }

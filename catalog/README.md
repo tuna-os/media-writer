@@ -45,6 +45,22 @@ entries that are `green` on Windows, then entries that are `verified` on macOS,
 then all other entries (experimental). Keep the order inside each group.
 `validate-catalog.py` fails when an entry comes after a less proven one.
 
+## Display names
+
+Every app names a system with the same rule. Put the desktop first for TunaOS
+images. Put the product name first for other products.
+
+| Image | Title | Subtitle | Example |
+|---|---|---|---|
+| TunaOS (`imageRef` starts with `ghcr.io/tuna-os/`) | "TunaOS `desktopName`" | "Based on `base` · `name`" | "TunaOS GNOME", "Based on Fedora 44 · Bonito" |
+| Other products (Bluefin, Aurora, Bazzite, Dakota) | "`name`" | "`desktopName`, based on `base`" | "Bluefin", "GNOME, based on Universal Blue (Fedora)" |
+
+- `name` is the code name of a TunaOS image. It is small print, not the title.
+- No entry is "recommended". The apps show all entries in the same way.
+- "Write a USB installer" uses the same order: "TunaOS GNOME · based on Fedora 44".
+  The desktop and base labels come from the helper's `catalog` event.
+- Each projection keeps `name`, `desktopName` and `base`, so that each app can apply the rule.
+
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host

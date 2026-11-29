@@ -72,7 +72,7 @@ public sealed class UacRefusalTests
             }
             // The first request starts by itself when the window shows; the
             // second is the page's own Try again.
-            DetailsArea.Open(window);
+            await DetailsArea.OpenAsync(window);
             for (int attempt = 1; attempt <= 2; attempt++)
             {
                 if (attempt == 2) Find("StatusRetry").AsButton().Invoke();

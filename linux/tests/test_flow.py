@@ -132,7 +132,7 @@ def test_source_from_target_and_request(tmp_path):
         }
     )
     source = Source.from_target(catalog, catalog.targets[0])
-    assert source.label == "GNOME on AlmaLinux Kitten 10"
+    assert source.label == "TunaOS GNOME · based on AlmaLinux Kitten 10"
     assert source.build_args() == ["--target", "t"]
     assert source.save_name == "tunaos-yellowfin-gnome.iso"
 

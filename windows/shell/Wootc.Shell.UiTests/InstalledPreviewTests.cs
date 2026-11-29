@@ -67,7 +67,7 @@ public sealed class InstalledPreviewTests
             }
             // The startup read and the read of the list of systems start by
             // themselves when the window shows.
-            DetailsArea.Open(window);
+            await DetailsArea.OpenAsync(window);
             async Task Expect(string id, string expected)
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -113,21 +113,48 @@ public sealed class InstalledPreviewTests
                 Assert.True(field.Properties.HasKeyboardFocus.Value,$"Public {id} input receipt arrived without retained keyboard focus");
                 Assert.Equal(initialGeneration,Find("ReadConfiguration").Properties.HelpText.Value);
             }
+            // A TextBlock's text; "" for an empty one, which has no Name in WinUI.
+            string Text(string id)=>DetailsArea.Text(window,id);
+            // A page appears after the click that opens it is handled.
+            async Task<AutomationElement> Shown(string id)
+            {
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while(true)
+                {
+                    var element=window.FindFirstDescendant(cf=>cf.ByAutomationId(id));
+                    if(element is not null)return element;
+                    if(deadline.IsCancellationRequested)throw new InvalidOperationException($"Installed preview element {id} did not appear");
+                    await Task.Delay(100);
+                }
+            }
+            // Selects one system and waits for the page's answer: Next, or the engine's reason.
+            async Task<bool> Offered(int index)
+            {
+                (await Shown("ImageChoice")).AsListBox().Select(index);
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while(!deadline.IsCancellationRequested)
+                {
+                    if(Find("SystemNext").IsEnabled)return true;
+                    string problem=Text("SystemProblem");
+                    if(problem.Length!=0&&problem!="Choose a system.")return false;
+                    await Task.Delay(100);
+                }
+                return Find("SystemNext").IsEnabled;
+            }
             // Step 1: no system is chosen at start.
             Assert.False(Find("SystemNext").IsEnabled);
-            Assert.Equal("Choose a system.",Find("SystemProblem").Name);
-            var images=Find("ImageChoice").AsListBox();
-            Assert.NotEmpty(images.Items);
-            images.Select(0);
-            Assert.Contains("content verified: False",Find("ImageFacts").Name);
-            int imageCount=images.Items.Length;
+            Assert.Equal("Choose a system.",Text("SystemProblem"));
+            int imageCount=Find("ImageChoice").AsListBox().Items.Length;
+            Assert.True(imageCount>0,"The list of systems is empty");
             // An image the engine does not admit keeps Next disabled; try the next one.
             int image=0;
-            while(!Find("SystemNext").IsEnabled&&++image<imageCount)images.Select(image);
-            Assert.True(Find("SystemNext").IsEnabled,$"No observed image is offered: {Find("SystemProblem").Name}");
+            bool offeredImage=await Offered(image);
+            Assert.Contains("content verified: False",Text("ImageFacts"));
+            while(!offeredImage&&++image<imageCount)offeredImage=await Offered(image);
+            if(!offeredImage)throw new InvalidOperationException($"No observed image is offered: {Text("SystemProblem")}");
             Find("SystemNext").AsButton().Invoke();
             // Step 2: the account and the disk.
-            Find("LinuxUsername").AsTextBox().Text="fixture_user";
+            (await Shown("LinuxUsername")).AsTextBox().Text="fixture_user";
             await TypePublicPassword("LinuxPassword");
             await TypePublicPassword("LinuxPasswordConfirmation");
             var selectedEncryption=Find("LinuxEncryption").AsComboBox().SelectedItem;
@@ -166,19 +193,20 @@ public sealed class InstalledPreviewTests
                     // The engine may read the image's size from its registry
                     // (GetNativeInstallSpace, up to 30 s) before the form can judge the plan.
                     using(var answered=new CancellationTokenSource(TimeSpan.FromSeconds(35)))
-                        while(Find("InstallBlockedReason").Name.StartsWith("Checking how much working space",StringComparison.Ordinal)&&!answered.IsCancellationRequested)await Task.Delay(100);
+                        while(Text("InstallBlockedReason").StartsWith("Checking how much working space",StringComparison.Ordinal)&&!answered.IsCancellationRequested)await Task.Delay(100);
                     using var offered=new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     while(!Find("PrepareInstall").IsEnabled&&!offered.IsCancellationRequested)await Task.Delay(50);
                 }
                 if(Find("PrepareInstall").IsEnabled||image+1>=imageCount)break;
                 Find("AccountBack").AsButton().Invoke();
-                images=Find("ImageChoice").AsListBox();
-                while(++image<imageCount){images.Select(image);if(Find("SystemNext").IsEnabled)break;}
+                bool next=false;
+                while(!next&&++image<imageCount)next=await Offered(image);
                 // No other offered image: step 2 again with the last one, for its refusal below.
-                if(image>=imageCount)images.Select(lastOffered);
+                if(!next)await Offered(lastOffered);
                 else lastOffered=image;
                 Find("SystemNext").AsButton().Invoke();
-                if(image>=imageCount)break;
+                await Shown("StorageChoice");
+                if(!next)break;
             }
             var prepareInstall=Find("PrepareInstall").AsButton();
             // The form keeps the image's working space (GetNativeInstallSpace)
@@ -190,7 +218,7 @@ public sealed class InstalledPreviewTests
             bool planReachable=prepareInstall.IsEnabled;
             if(!planReachable)
             {
-                string blocked=Find("InstallBlockedReason").Name;
+                string blocked=Text("InstallBlockedReason");
                 var space=System.Text.RegularExpressions.Regex.Match(blocked,
                     "^([A-Z]): has (\\d+) GB free, and (?:about (\\d+) GB of working space to unpack .+ during the install \\(given back when it finishes\\)|the 15 GB Windows needs to keep working) has to stay free beside the Linux disk\\. Free up space first\\.$");
                 if(!space.Success)throw new InvalidOperationException($"No observed image and volume made a complete plan; {blocked}; size={(diskSize.Patterns.RangeValue.IsSupported?diskSize.Patterns.RangeValue.Pattern.Value.Value:double.NaN)}");
@@ -210,7 +238,7 @@ public sealed class InstalledPreviewTests
             string gateStatus="";
             using(var refusalDeadline=new CancellationTokenSource(TimeSpan.FromSeconds(150)))
             {
-                while((gateStatus=Find("InstallGateStatus").Name).Length==0||gateStatus.StartsWith("Checking this plan with the engine",StringComparison.Ordinal))
+                while((gateStatus=Text("InstallGateStatus")).Length==0||gateStatus.StartsWith("Checking this plan with the engine",StringComparison.Ordinal))
                 {
                     if(refusalDeadline.IsCancellationRequested)throw new InvalidOperationException($"Install plan check did not finish; {Find("ConnectionStatus").Properties.HelpText.Value}");
                     await Task.Delay(100);
@@ -222,7 +250,7 @@ public sealed class InstalledPreviewTests
             Assert.Equal(accepted,Find("InstallLinux").IsEnabled);
             // Back to step 2: the plan can be checked again.
             Find("ReviewBack").AsButton().Invoke();
-            Assert.True(Find("PrepareInstall").IsEnabled);
+            Assert.True((await Shown("PrepareInstall")).IsEnabled);
             Assert.Null(window.FindFirstDescendant(cf=>cf.ByAutomationId("InstallConfirmation")));
             Assert.Equal(stateRootBefore,Directory.Exists(stateRoot));
             Console.WriteLine($"Install plan check outcome: {gateStatus}");

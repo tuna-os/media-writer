@@ -45,6 +45,19 @@ def test_default_selection_follows_catalog_default_then_order():
     assert catalog.default_desktop("linux/riscv64") is None
 
 
+def test_switching_desktop_keeps_the_base_then_the_default_base_then_the_first():
+    catalog = synthetic()
+    # Bonito offers GNOME too, so a switch from Bonito KDE to GNOME stays on Bonito.
+    assert catalog.default_base_for("gnome", AMD64, keep="bonito") == "bonito"
+    # A base that does not offer the desktop falls back to the catalog default's base.
+    assert catalog.default_base_for("gnome", AMD64, keep="missing") == "yellowfin"
+    # The default's base does not offer KDE either: the first base wins.
+    assert catalog.default_base_for("kde", AMD64, keep="yellowfin") == "bonito"
+    bonito_default = Catalog(catalog.desktops, catalog.bases, catalog.targets, "bonito:gnome:linux/amd64")
+    assert bonito_default.default_desktop(AMD64) == "gnome"
+    assert bonito_default.default_base_for("gnome", AMD64) == "bonito"
+
+
 def test_target_lookup():
     catalog = synthetic()
     assert catalog.target_for("yellowfin", "gnome", AMD64).compressed_size == 10

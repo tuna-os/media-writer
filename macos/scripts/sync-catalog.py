@@ -91,6 +91,8 @@ def project(core: dict) -> tuple[dict, dict]:
             # The shared ID: managed preferences (AllowedImages, DefaultImage) name images by it.
             "id": src["id"],
             "variant": variant, "desktop": desktop, "stream": stream, "imgref": imgref,
+            # The display rule (../catalog/README.md "Display names") needs these three.
+            "name": src["name"], "desktopName": src["desktopName"], "base": src["base"],
             "cosignIdentity": signer[0], "cosignIssuer": signer[1],
             "description": mac.get("description", src["description"]),
             "verified": mac["verified"],

@@ -59,7 +59,11 @@ public sealed class GalleryTests
             while (true)
             {
                 var element = Maybe(id);
-                if (element is not null && (ready is null || ready(element))) return element;
+                // WinUI reports no Name for an empty TextBlock: not ready yet.
+                bool isReady;
+                try { isReady = element is not null && (ready is null || ready(element)); }
+                catch (FlaUI.Core.Exceptions.PropertyNotSupportedException) { isReady = false; }
+                if (isReady) return element!;
                 if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Gallery element {id} did not become ready in scene {Scene}; status={Maybe("ConnectionStatus")?.Name}");
                 await Task.Delay(100);
             }
@@ -174,7 +178,7 @@ public sealed class GalleryTests
             {
                 await interrupted.WaitFor("InstallRecovery", element => element.Name.Length != 0);
                 // This shot shows the Details area open, with the engine status.
-                DetailsArea.Open(interrupted.Window);
+                await DetailsArea.OpenAsync(interrupted.Window);
                 await interrupted.WaitFor("ConnectionStatus", element => element.Name == "Ready");
                 await Capture(interrupted, "interrupted", "ReadConfiguration", await interrupted.Reach("DisconnectEngine", "ReadConfiguration"));
             }

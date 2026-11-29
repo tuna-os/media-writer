@@ -52,14 +52,16 @@ struct CatalogView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
+                    // Desktop first for TunaOS, the product name for any
+                    // other (catalog/README.md "Display names").
                     HStack(spacing: 6) {
-                        Text(entry.variant.capitalized)
+                        Text(entry.title)
                             .font(.headline)
-                        Text(entry.desktop)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
                         StreamBadge(stream: entry.stream)
                     }
+                    Text(entry.subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     Text(entry.description)
                         .font(.callout)
                         .foregroundStyle(.secondary)

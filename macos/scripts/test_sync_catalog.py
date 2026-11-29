@@ -48,6 +48,12 @@ class SyncCatalog(unittest.TestCase):
         bonito = next(e for e in catalog["entries"] if e["variant"] == "bonito")
         self.assertEqual(bonito["description"], "Bonito with GNOME, Asahi build.")
 
+    def test_entries_carry_the_display_name_fields(self):
+        # The app titles an entry "TunaOS GNOME" over "Based on Fedora 44 · Bonito".
+        catalog, _ = sc.project(self.doc)
+        bonito = next(e for e in catalog["entries"] if e["variant"] == "bonito")
+        self.assertEqual((bonito["name"], bonito["desktopName"], bonito["base"]), ("Bonito", "GNOME", "Fedora 44"))
+
     def test_verified_without_evidence_is_refused(self):
         del mac(self.doc, "grouper-gnome")["evidence"]
         with self.assertRaisesRegex(sc.CatalogError, "clean N/N"):

@@ -102,9 +102,19 @@ def scenario(app: Application, out: str):
     assert win.selected_desktop() == "gnome", win.selected_desktop()
     shot("1-choose")
     assert win.lookup_action("open-request") is not None  # "Open a File From iso.tunaos.org…" in the menu
+    # A different desktop keeps the chosen base when that base offers it.
+    selected_base = lambda: win._base_ids[win.base_row.get_selected()]  # noqa: E731
+    assert selected_base() == "yellowfin", selected_base()  # the defaultTarget's base
+    win.base_row.set_selected(win._base_ids.index("bonito"))
+    win.select_desktop("kde")
+    assert selected_base() == "bonito", selected_base()
+    win.select_desktop("gnome")
+    win.base_row.set_selected(win._base_ids.index("yellowfin"))
     win.continue_button.emit("clicked")
 
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
+    subtitle = win.destination_title.get_subtitle()
+    assert subtitle == "TunaOS GNOME · based on AlmaLinux Kitten 10 (flagship)", subtitle
     shot("2-destination")
     win.confirm_erase(win.controller.drives[0])
     yield None
@@ -218,6 +228,10 @@ def scenario(app: Application, out: str):
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     images = [o.image_ref for o in migrate.flow.visible_offers]
     assert fake_host.DEFAULT_BOOTED not in images and images, images
+    # Desktop first for TunaOS images, the product name for any other.
+    titles = [row.get_title() for row in migrate.offer_rows]
+    assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
+    assert "TunaOS GNOME" in titles and "Dakota" in titles, titles
     shot("7-migrate-choose")
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 

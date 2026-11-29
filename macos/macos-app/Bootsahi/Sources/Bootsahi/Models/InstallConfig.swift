@@ -98,11 +98,49 @@ struct CatalogEntry: Codable, Identifiable, Hashable {
     /// a catalog without IDs still decodes; such entries match only by
     /// image reference.
     var catalogId: String? = nil
+    /// The display rule's fields (catalog/README.md "Display names" in the
+    /// monorepo): the code name ("Bonito"), the desktop ("GNOME") and the
+    /// base ("Fedora 44"). Optional so an older catalog still decodes.
+    var name: String? = nil
+    var desktopName: String? = nil
+    var base: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case catalogId = "id"
         case variant, desktop, stream, imgref, description
         case cosignIdentity, cosignIssuer, verified
+        case name, desktopName, base
+    }
+}
+
+extension CatalogEntry {
+    static let tunaOSRegistry = "ghcr.io/tuna-os/"
+
+    var isTunaOS: Bool { imgref.hasPrefix(Self.tunaOSRegistry) }
+
+    /// "TunaOS GNOME" for a TunaOS image; the product name ("Bluefin") for
+    /// any other.
+    var title: String {
+        let codeName = nonEmpty(name) ?? variant.capitalized
+        return isTunaOS ? "TunaOS \(nonEmpty(desktopName) ?? codeName)" : codeName
+    }
+
+    /// "Based on Fedora 44 · Bonito" for a TunaOS image; "GNOME, based on
+    /// Universal Blue (Fedora)" for any other.
+    var subtitle: String {
+        let shownDesktop = nonEmpty(desktopName)
+        let basedOn = nonEmpty(base).map { "Based on \($0)" }
+        if isTunaOS {
+            let codeName: String? = shownDesktop == nil ? nil : (nonEmpty(name) ?? variant.capitalized)
+            return [basedOn, codeName].compactMap { $0 }.joined(separator: " · ")
+        }
+        if let shownDesktop, let shownBase = nonEmpty(base) { return "\(shownDesktop), based on \(shownBase)" }
+        return shownDesktop ?? basedOn ?? ""
+    }
+
+    private func nonEmpty(_ text: String?) -> String? {
+        guard let text, !text.isEmpty else { return nil }
+        return text
     }
 }
 

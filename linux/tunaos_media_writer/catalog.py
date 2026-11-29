@@ -113,14 +113,17 @@ class Catalog:
     def _default(self) -> Target | None:
         return next((t for t in self.targets if t.id == self.default_target), None)
 
-    def default_base_for(self, desktop_id: str, platform: str) -> str | None:
-        """The catalog default's base when it offers this desktop, else the first base."""
+    def default_base_for(self, desktop_id: str, platform: str, keep: str | None = None) -> str | None:
+        """The base to select for this desktop: `keep` (the base selected
+        before the desktop changed) when it offers this desktop, else the
+        catalog default's base, else the first base."""
         bases = self.bases_for(desktop_id, platform)
         if not bases:
             return None
         default = self._default()
-        if default and any(b.id == default.base for b in bases):
-            return default.base
+        for wanted in (keep, default.base if default else None):
+            if wanted is not None and any(b.id == wanted for b in bases):
+                return wanted
         return bases[0].id
 
     def default_desktop(self, platform: str) -> str | None:

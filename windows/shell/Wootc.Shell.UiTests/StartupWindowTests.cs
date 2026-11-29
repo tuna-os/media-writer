@@ -103,7 +103,7 @@ public sealed class StartupWindowTests
                 Assert.NotNull(window);
                 AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Preview element {id} is absent");
                 // The startup read starts by itself when the window shows.
-                DetailsArea.Open(window);
+                await DetailsArea.OpenAsync(window);
                 async Task ExpectName(string id, string expected)
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -205,7 +205,7 @@ public sealed class StartupWindowTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Preview element {id} is absent");
-            DetailsArea.Open(window);
+            await DetailsArea.OpenAsync(window);
             async Task ExpectName(string id, string expected)
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -246,7 +246,7 @@ public sealed class StartupWindowTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Preview element {id} is absent");
-            DetailsArea.Open(window);
+            await DetailsArea.OpenAsync(window);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             while (!Find("ConnectionStatus").Name.StartsWith("Unavailable", StringComparison.Ordinal)) await Task.Delay(100, deadline.Token);
             string diagnostic = Find("ConnectionStatus").Properties.HelpText.Value;

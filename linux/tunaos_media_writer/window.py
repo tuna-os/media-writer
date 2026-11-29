@@ -441,7 +441,7 @@ class MainWindow(Adw.ApplicationWindow):
         bases = catalog.bases_for(desktop, self.platform)
         self._base_ids = [b.id for b in bases]
         self.base_row.set_model(Gtk.StringList.new([b.label for b in bases]))
-        keep = previous if previous in self._base_ids else catalog.default_base_for(desktop, self.platform)
+        keep = catalog.default_base_for(desktop, self.platform, keep=previous)
         if keep is not None:
             self.base_row.set_selected(self._base_ids.index(keep))
         self.continue_button.set_sensitive(bool(bases))
@@ -899,7 +899,7 @@ class MigratePages:
         step = flow.step
         entering = step is not self._rendered_step
         self._rendered_step = step
-        name = flow.selected.label if flow.selected else ""
+        name = flow.selected.title if flow.selected else ""
         if step is MigrateStep.PROBING:
             self.start_stack.set_visible_child_name("probing")
         elif step is MigrateStep.UNAVAILABLE:
@@ -911,6 +911,7 @@ class MigratePages:
             self.start_stack.set_visible_child_name("choose")
         elif step is MigrateStep.CHECKING:
             self.review_title.set_title(name)
+            self.review_title.set_subtitle(flow.selected.subtitle)
             self.review_page.set_title(name)
             self.checking_status.set_title(strings.MIGRATE_CHECKING.format(name=name))
             self.review_stack.set_visible_child_name("checking")
@@ -918,7 +919,7 @@ class MigratePages:
         elif step is MigrateStep.REVIEW:
             self._render_review()
         elif step is MigrateStep.CONFIRM and entering:
-            self.confirm_body.set_label(strings.MIGRATE_CONFIRM_BODY.format(name=name, word=flow.selected.name))
+            self.confirm_body.set_label(strings.MIGRATE_CONFIRM_BODY.format(name=name, word=name))
             self.start_button.set_label(strings.MIGRATE_START.format(name=name))
             self.confirm_entry.set_text("")
             self._update_confirm()
@@ -960,9 +961,12 @@ class MigratePages:
         self.no_offers_row.set_visible(not offers)
         self.experimental_group.set_visible(any(offer.experimental for offer in offers))
         for offer in offers:
-            title = f"{offer.emoji} {offer.label}".strip()
-            row = Adw.ActionRow(title=GLib.markup_escape_text(title),
-                                subtitle=GLib.markup_escape_text(offer.description), activatable=True)
+            row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
+            # The rule's line first, then what the catalog says about it.
+            subtitle = "\n".join(line for line in (offer.subtitle, offer.description) if line)
+            row.set_subtitle(GLib.markup_escape_text(subtitle))
+            if offer.emoji:
+                row.add_prefix(_label(offer.emoji, "title-3", wrap=False))
             if offer.experimental:
                 tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
@@ -977,7 +981,7 @@ class MigratePages:
     def _render_review(self) -> None:
         flow = self.flow
         scan, plan = flow.scan, flow.plan
-        name = flow.selected.label if flow.selected else ""
+        name = flow.selected.title if flow.selected else ""
         technical: list[str] = []
         if scan.compatible is None:
             self.verdict_row.set_title(strings.MIGRATE_UNCHECKED)

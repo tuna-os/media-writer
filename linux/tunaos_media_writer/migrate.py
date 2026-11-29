@@ -114,6 +114,9 @@ def run_stage(line: str) -> int | None:
     return None
 
 
+TUNAOS_REGISTRY = "ghcr.io/tuna-os/"
+
+
 @dataclass(frozen=True)
 class Offer:
     """A catalog entry with a `linux` platform block."""
@@ -124,15 +127,32 @@ class Offer:
     emoji: str
     image_ref: str
     desktop_name: str = ""
+    base: str = ""
     status: Status = Status.EXPERIMENTAL
 
     @property
-    def label(self) -> str:
-        """The name, plus the desktop when entries share a name (Yellowfin
-        GNOME and Yellowfin KDE Plasma)."""
-        if not self.desktop_name or self.desktop_name.casefold() in self.name.casefold():
-            return self.name
-        return f"{self.name} ({self.desktop_name})"
+    def tunaos(self) -> bool:
+        return self.image_ref.startswith(TUNAOS_REGISTRY)
+
+    @property
+    def title(self) -> str:
+        """The display rule in catalog/README.md: "TunaOS GNOME" for a
+        TunaOS image, the product name ("Bluefin") for any other."""
+        if self.tunaos:
+            return strings.OFFER_TITLE_TUNAOS.format(desktop=self.desktop_name or self.name)
+        return self.name
+
+    @property
+    def subtitle(self) -> str:
+        """"Based on Fedora 44 · Bonito" for a TunaOS image, "GNOME, based
+        on Universal Blue (Fedora)" for any other."""
+        based_on = strings.OFFER_BASED_ON.format(base=self.base) if self.base else ""
+        if self.tunaos:
+            code_name = self.name if self.desktop_name else ""
+            return " · ".join(part for part in (based_on, code_name) if part)
+        if self.desktop_name and self.base:
+            return strings.OFFER_PRODUCT_SUBTITLE.format(desktop=self.desktop_name, base=self.base)
+        return self.desktop_name or based_on
 
     @property
     def experimental(self) -> bool:
@@ -180,6 +200,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             emoji=str(entry.get("emoji", "")),
             image_ref=linux["imageRef"],
             desktop_name=str(entry.get("desktopName", "")),
+            base=str(entry.get("base", "")),
             status=entry_status(entry),
         ))
     return offers
@@ -293,7 +314,7 @@ class MigrateFlow:
     @property
     def failure_text(self) -> tuple[str, str]:
         """(title, body) of the failed page in plain words."""
-        name = self.selected.label if self.selected else ""
+        name = self.selected.title if self.selected else ""
         title = strings.MIGRATE_FAILED_TITLE.format(name=name)
         if self.failure is Failure.NO_SPACE:
             return strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name)
@@ -372,7 +393,7 @@ class MigrateFlow:
         if self.selected is None:
             return False
         typed = text.strip().casefold()
-        accepted = {CONFIRM_WORD, self.selected.name, self.selected.label, self.selected.image_ref}
+        accepted = {CONFIRM_WORD, self.selected.name, self.selected.title, self.selected.image_ref}
         return typed in {word.casefold() for word in accepted}
 
     def start(self, confirmation: str) -> None:

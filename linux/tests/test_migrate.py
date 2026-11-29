@@ -56,8 +56,23 @@ def test_offers_are_the_entries_with_a_linux_block():
     offers = load_offers()
     assert [(o.id, o.image_ref) for o in offers] == expected
     assert expected and len(expected) < len(entries)
-    # Every row of the list can be told apart (Yellowfin GNOME vs KDE).
-    assert all(o.name for o in offers) and len({o.label for o in offers}) == len(offers)
+    # Every row of the list can be told apart (TunaOS GNOME on Fedora vs on AlmaLinux).
+    assert all(o.name for o in offers) and len({(o.title, o.subtitle) for o in offers}) == len(offers)
+
+
+def test_offers_name_the_desktop_first_for_tunaos_and_the_product_otherwise():
+    """The display rule in catalog/README.md."""
+    by_id = {o.id: o for o in load_offers()}
+    bonito, bluefin = by_id["bonito-gnome"], by_id["bluefin"]
+    assert (bonito.title, bonito.subtitle) == ("TunaOS GNOME", "Based on Fedora 44 · Bonito")
+    assert (bluefin.title, bluefin.subtitle) == ("Bluefin", "GNOME, based on Universal Blue (Fedora)")
+    tuna = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri", desktop_name="Niri", base="Arch Linux")
+    assert (tuna.title, tuna.subtitle) == ("TunaOS Niri", "Based on Arch Linux · Marlin")
+    bare = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri")
+    assert (bare.title, bare.subtitle) == ("TunaOS Marlin", "")
+    other = Offer("x", "Dakota", "", "", DAKOTA, desktop_name="GNOME")
+    assert (other.title, other.subtitle) == ("Dakota", "GNOME")
+    assert Offer("x", "Dakota", "", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
 
 
 # -- parsers -------------------------------------------------------------
@@ -337,7 +352,7 @@ def test_failed_migration_says_what_to_do_and_can_retry(host, run_until, monkeyp
     flow, ctl, lines = start_migration(host, run_until)
     assert flow.step is MigrateStep.FAILED
     assert flow.error == "No space left on device (os error 28)"
-    name = flow.selected.label
+    name = flow.selected.title
     assert flow.failure_text == (strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name))
     assert flow.failure is Failure.NO_SPACE and flow.can_retry
     assert "Error: deploy failed" in lines

@@ -90,7 +90,7 @@
       }
       const paths=el('div',undefined,'guided-paths');paths.setAttribute('role','group');paths.setAttribute('aria-label','How would you like to choose?');
       for(const path of model.paths){const choose=button(path.label,()=>{step=0;transition(api.changePath(model,state,path.id),'guided-question');});choose.setAttribute('aria-pressed',String(path.id===state.pathId));paths.append(choose);}if(model.paths.length>1)container.append(paths);
-      if(state.unavailable){const warning=el('p',`${state.origin==='default'?'The recommended image is unavailable. ':''}${state.unavailable.reason} Choose another image below.`,'note');warning.id='guided-unavailable';warning.setAttribute('role','status');container.append(warning);}
+      if(state.unavailable){const warning=el('p',`${state.origin==='default'?'The default image is not available. ':''}${state.unavailable.reason} Choose another image below.`,'note');warning.id='guided-unavailable';warning.setAttribute('role','status');container.append(warning);}
       if(suspended)container.append(el('p','Advanced image mode is active. Choose a catalog image to return to guided selection.','note'));
       const selected=selection();
       if(selected&&!suspended){const chosen=el('p',`Selected: ${['family','base','desktop','platform'].flatMap(f=>selected.facets[f]?.map(v=>label(f,v))||[]).join(' · ')}`,'guided-selected');chosen.id='guided-selection-summary';chosen.tabIndex=-1;container.append(chosen);}
