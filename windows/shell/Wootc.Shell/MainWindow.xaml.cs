@@ -51,11 +51,29 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // engine reads and enforces the same policy on its own.
     private readonly OrganizationPolicy policy;
     private readonly ModeDecision modes;
+    // The step the person went to with Next or Back; MigrateFlow.Page
+    // decides which page shows.
+    private MigratePage requestedPage = MigratePage.System;
+    private MigratePage? shownPage;
+    // The automatic startup read: once, when "Move this PC" first shows.
+    private Task? startupRead;
+    private bool loaded;
 
     public MainWindow()
     {
         InitializeComponent();
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
+        PreviewStatus.Text = MigrateFlow.Intro;
+        SystemIntro.Text = MigrateFlow.SystemIntro;
+        AccountIntro.Text = MigrateFlow.AccountIntro;
+        foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
+        { step.Text = MigrateFlow.Step(page); title.Text = MigrateFlow.Title(page); }
+        SystemNextButton.Content = MigrateFlow.Next;
+        PrepareInstallButton.Content = MigrateFlow.Next;
+        foreach (var back in new[] { SystemBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
+        RecheckButton.Content = MigrateFlow.CheckAgain;
+        RebootLaterButton.Content = InstallProgressText.RebootLater;
+        RebootNowButton.Content = InstallProgressText.RebootNow;
         ConfigurationButton.GotFocus += (_,_) => ConfigurationButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired=false });
         if (observeFixtureInput)
         {
@@ -80,11 +98,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // passes the link as the only argument) or --target opens the writer,
         // unless policy turns that mode off.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
-        ShowPolicy();
-        ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
-        ModeChoice.SelectionChanged += (_, _) => ShowMode();
-        if (modes.Launch is { } launch) writer.OpenLink(launch);
-        ShowMode();
 #if NATIVE_GALLERY
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
@@ -94,7 +107,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             DispatcherQueue.TryEnqueue(() => { if (!closing && diagnostic.IsCurrent()) Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConnectionStatus, diagnostic.Projection); }));
 #endif
         controller = new StartupController(brand, connector);
-        InstallButton.Content = $"Advanced: {InstallDisclosure.InstallVerb(brand)} with reboot";
+        InstallButton.Content = InstallDisclosure.ActionLabel(brand) + "…";
+        ShowPolicy();
+        ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
+        ModeChoice.SelectionChanged += (_, _) => ShowMode();
+        if (modes.Launch is { } launch) writer.OpenLink(launch);
+        ShowMode();
+        // The startup read starts once the window shows, so the Windows
+        // permission prompt never comes before the window.
+        RootScroll.Loaded += (_, _) => { loaded = true; ShowMode(); };
 #if !NATIVE_GALLERY
         if (driveMode) StartDrive();
 #endif
@@ -112,6 +133,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform());
     }
 
+    private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
+
     private void ShowMode()
     {
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
@@ -119,7 +142,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         MigratePanel.Visibility = turnedOff || write ? Visibility.Collapsed : Visibility.Visible;
         WriterView.Visibility = write ? Visibility.Visible : Visibility.Collapsed;
         if (write) WriterView.Start(writer);
+        // The status reads by itself; the person does not start it.
+        if (loaded && MigrateShown && modes.MigrateAvailable) _ = EnsureStartupReadAsync();
+        RenderPage();
     }
+
+    private Task EnsureStartupReadAsync() => startupRead ??= ConnectAsync();
 
     // A mode that policy turns off stays on screen, disabled, with the reason.
     // With both off, the window says the organization turned off the app.
@@ -204,29 +232,46 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandRoot.Background = Brush(background);
             BrandCard.Background = Brush(theme.Card!.Value);
             var text = Brush(theme.Text!.Value);
-            foreach (var block in new[] { ProductName, DistributionName, PolicyNotice, PolicyTurnedOff, PolicyLinkRefusal, PreviewHeading, PreviewIntro, PreviewStatus, ConnectionStatus, StartupRouteText, StartupObservations, InstallRecoveryText })
+            foreach (var block in new[] { ProductName, DistributionName, PolicyNotice, PolicyTurnedOff, PolicyLinkRefusal, PreviewStatus, StatusTitle, StatusBody,
+                SystemStep, SystemTitle, SystemIntro, SystemProblem, AccountStep, AccountTitle, AccountIntro, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
+                ManageNote, InstallRecoveryText, ConnectionStatus, StartupRouteText, StartupObservations })
                 block.Foreground = text;
         }
         if (theme.Accent is { } accent)
         {
-            // Lightweight styling: these keys feed AccentButtonStyle's states.
+            // Lightweight styling: these keys feed AccentButtonStyle's states
+            // for every accent button (Next, Install, Restart now) in the card.
             var fill = Brush(accent);
             var label = Brush(theme.AccentText!.Value);
             foreach (string key in new[] { "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed", "AccentButtonBorderBrush", "AccentButtonBorderBrushPointerOver", "AccentButtonBorderBrushPressed" })
-                ConnectButton.Resources[key] = fill;
+                BrandRoot.Resources[key] = fill;
             foreach (string key in new[] { "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed" })
-                ConnectButton.Resources[key] = label;
+                BrandRoot.Resources[key] = label;
         }
     }
 
     private async void Connect_Click(object sender, RoutedEventArgs args) => await ConnectAsync();
 
+    // One elevation, the startup read, then for a new installation the list
+    // of systems: the same calls, in the same order, as the clicks on Read
+    // startup status and Read Linux configuration.
     private async Task ConnectAsync()
     {
         ConnectButton.IsEnabled = false;
         ConnectionStatus.Text = "Requesting administrator permission";
-        await controller.RequestPermissionAsync();
+        var requesting = controller.RequestPermissionAsync();
+        RenderPage();
+        await requesting;
         UpdateConnection();
+        if (controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Assessment && configuration is null && configurationRead is null)
+            await ReadConfigurationAsync();
+    }
+
+    private async void StatusRetry_Click(object sender, RoutedEventArgs args)
+    {
+        var retry = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null).Retry;
+        if (retry == MigrateRetry.Connect) await ConnectAsync();
+        else if (retry == MigrateRetry.ReadConfiguration) await ReadConfigurationAsync();
     }
 
     private async void Disconnect_Click(object sender, RoutedEventArgs args)
@@ -278,10 +323,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             observed.ApplyOrganizationPolicy(policy);
             updatingConfiguration = true;
             configuration = observed;
-            ImageChoice.ItemsSource = observed.Images;
+            requestedPage = MigratePage.System;
             // The engine's snapshot offers only the images policy allows; a
             // DefaultImage it offers starts selected.
-            ImageChoice.SelectedItem = observed.SelectedImage;
+            ShowImages(observed);
             StorageChoice.ItemsSource = snapshot.Storage;
             LinuxDiskSize.Value = observed.DiskSizeGb;
             // A size the organization fixed replaces the size control.
@@ -292,7 +337,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxWindowsLook.IsChecked = observed.WindowsLook;
             RenderApps(observed);
             ConfigurationObservation.Text = $"Catalogue: {snapshot.CatalogueSource}; channel: {snapshot.Policy.Channel}; storage: {snapshot.StorageStatus}; installation authorization: unavailable";
-            ConfigurationPanel.Visibility = Visibility.Visible;
+            ConfigurationObservation.Visibility = Visibility.Visible;
         }
         // The reason is shown, not swallowed: probe 44863395935 stopped on
         // this text with nothing to say which step of the read failed.
@@ -302,7 +347,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             {
                 ClearConfiguration();
                 configurationError = ConfigurationFailure(error);
-                StartupObservations.Text = configurationError;
+                ConfigurationObservation.Text = configurationError;
+                ConfigurationObservation.Visibility = Visibility.Visible;
             }
         }
         finally
@@ -311,6 +357,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             if (generation == configurationGeneration) { updatingConfiguration = false; ConfigurationButton.IsEnabled = controller.Connection == ConnectionState.Ready; Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConfigurationButton, $"ConfigurationGeneration:{generation}; Request:{Interlocked.Read(ref flushedRequest)}; State:completed"); }
         }
         if (generation == configurationGeneration) RefreshConfiguration();
+        RenderPage();
     }
 
     private void InvalidateConfigurationRead()
@@ -322,14 +369,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ClearConfiguration()
     {
         configuration = null;
-        ConfigurationPanel.Visibility = Visibility.Collapsed;
+        ConfigurationObservation.Visibility = Visibility.Collapsed;
         ProfileAccountsPanel.Visibility = Visibility.Collapsed;
         ProfileAccountWarnings.Children.Clear();
         ProfileAccountEditors.Children.Clear();
         AppChoices.Children.Clear();
         AppsPanel.Visibility = Visibility.Collapsed;
         ImageChoice.SelectedItem = null; StorageChoice.SelectedItem = null;
-        ImageChoice.ItemsSource = null; StorageChoice.ItemsSource = null;
+        ImageChoice.Items.Clear(); StorageChoice.ItemsSource = null;
         LinuxUsername.Text = ""; LinuxHostname.Text = "";
         LinuxPassword.Password = ""; LinuxPasswordConfirmation.Password = ""; LinuxLuksPassphrase.Password = "";
 
@@ -352,7 +399,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void RefreshConfiguration()
     {
         if (updatingConfiguration || configuration is null) return;
-        configuration.SelectImage((ImageChoice.SelectedItem as ConfigurationImage)?.Id ?? "");
+        configuration.SelectImage(ChosenImage?.Id ?? "");
         configuration.SelectStorage((StorageChoice.SelectedItem as NativeConfigurationStorage)?.Id ?? "");
         configuration.Username = LinuxUsername.Text;
         configuration.Password = LinuxPassword.Password;
@@ -370,7 +417,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         StorageFacts.Text = configuration.SelectedStorage is null ? "Choose an assessed volume; no drive is selected automatically" :
             $"{configuration.SelectedStorage.DriveLetter}: {configuration.SelectedStorage.FreeBytes} available bytes; partition: {configuration.SelectedStorage.PartitionGuid}; NTFS: {configuration.SelectedStorage.NtfsSerial}";
         InstallBlockedReason.Text = configuration.InstallationBlockedReason;
+        LinuxLuksPassphrase.Visibility = configuration.Encryption == "luks-passphrase" ? Visibility.Visible : Visibility.Collapsed;
         _ = ReadInstallSpaceAsync();
+        RenderPage();
         RenderVM();
         // Any change to the plan on screen discards an earlier grant and its
         // install session; the new plan needs its own engine check.
