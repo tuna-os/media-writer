@@ -92,12 +92,29 @@ public sealed class MigrateFlowTests
     {
         var ordered = MigrateFlow.Ordered(new[] { Image("a", "experimental"), Image("b", "green"), Image("c", "experimental"), Image("d", "green") });
         Assert.Equal(new[] { "b", "d", "a", "c" }, ordered.Select(image => image.Id));
-        Assert.Equal("B GNOME", MigrateFlow.ImageTitle(ordered[0]));
-        Assert.Equal("Fixture base · Stable", MigrateFlow.ImageDetail(ordered[0]));
-        Assert.Equal("Fixture base · Experimental", MigrateFlow.ImageDetail(ordered[2]));
-        Assert.Equal("Stable", MigrateFlow.ImageDetail(ordered[0] with { Base = "" }));
-        Assert.Equal("B", MigrateFlow.ImageTitle(ordered[0] with { DesktopName = "" }));
-        Assert.Equal("E GNOME, Fixture base · Stable. Not offered on this PC.", MigrateFlow.ImageName(Image("e", "green", admitted: false)));
+        Assert.Equal("B", MigrateFlow.ImageTitle(ordered[0]));
+        Assert.Equal("GNOME, based on Fixture base · Stable", MigrateFlow.ImageDetail(ordered[0]));
+        Assert.Equal("GNOME, based on Fixture base · Experimental", MigrateFlow.ImageDetail(ordered[2]));
+        Assert.Equal("Stable", MigrateFlow.ImageDetail(ordered[0] with { Base = "", DesktopName = "" }));
+        Assert.Equal("E, GNOME, based on Fixture base · Stable. Not offered on this PC.", MigrateFlow.ImageName(Image("e", "green", admitted: false)));
+    }
+
+    [Fact]
+    public void TunaOSImagesNameTheDesktopFirstAndOtherProductsTheirName()
+    {
+        var bonito = Image("bonito", "green") with { Name = "Bonito", ImageRef = "ghcr.io/tuna-os/bonito:gnome", Base = "Fedora 44" };
+        Assert.Equal("TunaOS GNOME", MigrateFlow.ImageTitle(bonito));
+        Assert.Equal("Based on Fedora 44 · Bonito", MigrateFlow.ImageSubtitle(bonito));
+        Assert.Equal("Based on Fedora 44 · Bonito · Stable", MigrateFlow.ImageDetail(bonito));
+        Assert.Equal("TunaOS GNOME — Based on Fedora 44 · Bonito", InstallProgressText.Subtitle(bonito));
+        Assert.StartsWith("Preparation for TunaOS GNOME is complete.", InstallProgressText.DoneBody(bonito, Brand));
+        Assert.Equal(("TunaOS Bonito", "Based on Fedora 44"), (MigrateFlow.ImageTitle(bonito with { DesktopName = "" }), MigrateFlow.ImageSubtitle(bonito with { DesktopName = "" })));
+
+        var bluefin = Image("bluefin", "green") with { Name = "Bluefin", ImageRef = "ghcr.io/projectbluefin/bluefin:stable", Base = "Universal Blue (Fedora)" };
+        Assert.Equal("Bluefin", MigrateFlow.ImageTitle(bluefin));
+        Assert.Equal("GNOME, based on Universal Blue (Fedora)", MigrateFlow.ImageSubtitle(bluefin));
+        Assert.Equal("Based on Universal Blue (Fedora)", MigrateFlow.ImageSubtitle(bluefin with { DesktopName = "" }));
+        Assert.Equal("GNOME", MigrateFlow.ImageSubtitle(bluefin with { Base = "" }));
     }
 
     [Fact]
@@ -121,7 +138,7 @@ public sealed class MigrateFlowTests
         model.DiskSizeGb = 64;
         Assert.Equal(new[]
         {
-            "The app installs A GNOME beside Windows.",
+            "The app installs A beside Windows.",
             "Your user name is maria.",
             "Linux gets a 64 GB disk on drive D:.",
             "The Linux disk is not encrypted.",

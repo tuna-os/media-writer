@@ -80,7 +80,8 @@ public sealed class InstallProgress
 public static class InstallProgressText
 {
     public static string Title(Branding brand) => $"Installing {brand.Name}";
-    public static string Subtitle(ConfigurationImage? image) => $"{image?.Name ?? ""} {image?.DesktopName ?? ""} — {image?.Base ?? ""}";
+    public static string Subtitle(ConfigurationImage? image) => image is null ? ""
+        : string.Join(" — ", new[] { MigrateFlow.ImageTitle(image), MigrateFlow.ImageSubtitle(image) }.Where(part => part.Length != 0));
     public const string Cancel = "Cancel";
 
     public static string BitLockerKeyCopy(string storageDrive, Branding brand) =>
@@ -111,7 +112,7 @@ public static class InstallProgressText
     public static string DoneTitle(Branding brand) => $"{brand.Name} setup is ready";
 
     public static string DoneBody(ConfigurationImage? image, Branding brand) =>
-        $"Preparation for {(string.IsNullOrEmpty(image?.Name) ? brand.Name : image.Name)} {image?.DesktopName ?? ""} is complete. " +
+        $"Preparation for {(image is null || MigrateFlow.ImageTitle(image).Length == 0 ? brand.Name : MigrateFlow.ImageTitle(image))} is complete. " +
         "Choose Restart now to begin the Linux installation. Keep your PC plugged in. " +
         "Installation time depends on your computer and any downloads it needs.";
 

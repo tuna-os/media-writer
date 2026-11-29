@@ -332,7 +332,7 @@
       $q('quick-prebuilt').href = r.iso.url;
       meta.textContent = `${gb(r.iso.size)} file. For 64-bit Intel and AMD PCs.`;
     } else if (r.kind === 'app') {
-      meta.textContent = `The app builds ${facetLabel('desktop', desktop)} on ${facetLabel('base', base)} and puts it on your USB stick. Free.`;
+      meta.textContent = `The app builds ${BUILDER_CONFIG.brand.name} ${facetLabel('desktop', desktop)}, based on ${facetLabel('base', base)}, and puts it on your USB stick. Free.`;
     } else if (r.kind === 'mobile') {
       meta.textContent = '';
     } else {
@@ -643,7 +643,7 @@
   $q('quick-prebuilt').addEventListener('click', () => showResult('done', 'Your download has started.'));
   $q('quick-app-download').addEventListener('click', () => showResult('app', appOpensLinks()
     ? `Install ${APP_NAME} when it has downloaded, then choose Open in Media Writer here and insert your USB stick.`
-    : `Install ${APP_NAME} when it has downloaded, then pick ${facetLabel('desktop', desktop)} on ${facetLabel('base', base)} in the app and insert your USB stick.`));
+    : `Install ${APP_NAME} when it has downloaded, then pick ${BUILDER_CONFIG.brand.name} ${facetLabel('desktop', desktop)}, based on ${facetLabel('base', base)}, in the app and insert your USB stick.`));
   // A browser with no handler for the link does nothing at all. If this page
   // is still in front two seconds later, the app most likely isn't installed.
   let nothingTimer = null;

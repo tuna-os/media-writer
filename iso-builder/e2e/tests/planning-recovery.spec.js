@@ -1,14 +1,16 @@
 const {test,expect}=require('@playwright/test');
 test.beforeEach(async({page})=>{
  await page.route('**/wasm_exec.js',r=>r.fulfill({body:''}));await page.route('**/tbox.wasm',r=>r.abort());await page.route('https://**/*',r=>r.abort());
+ // tunaOS ships no recommendations (#5195); hold the served config to that.
+ await page.addInitScript(()=>{let config;Object.defineProperty(globalThis,'TBOX_BUILDER_CONFIG',{configurable:true,get:()=>config,set:value=>{value.selection.recommendations=[];config=value;}});});
  await page.goto('/?customize=1');await page.locator('#planning-recovery > summary').click();
 });
 test('refresh recovery restores supported choices only after explicit action',async({page})=>{
- await page.getByRole('button',{name:'Help me choose / browse all setups'}).click();await page.getByRole('radio',{name:/KDE/}).check();
+ await page.getByRole('radio',{name:/KDE/}).check();
  await page.locator('#save-plan').click();await expect(page.locator('#plan-status')).toContainText('saved in this tab');
  const stored=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('tbox-planning-v1:tunaos')));expect(stored.filters.desktop).toBe('kde');expect(stored.extraRun).toBeUndefined();
  await page.reload();await expect(page.locator('#plan-status')).toContainText('saved plan is available');
- await expect(page.locator('#guided-start')).toBeVisible();
+ await expect(page.locator('#guided-selection-summary')).not.toContainText('KDE');
  await page.locator('#restore-plan').click();await expect(page.locator('.guided-chips')).toContainText('KDE');
  await expect(page.locator('#plan-status')).toContainText('Nothing has been built');await expect(page.locator('#build')).toBeDisabled();
  await page.locator('#forget-plan').click();await expect(page.locator('.guided-chips')).toContainText('KDE');
@@ -45,9 +47,15 @@ test('catalog desktop preview uses supplied assets and reports an image failure'
  desktop.card={image_url:'/preview-fixture.svg',image_alt:'Synthetic GNOME preview for UI tests'};
  await page.route('**/builder-config-data.js',r=>r.fulfill({contentType:'text/javascript',body:'globalThis.TBOX_BUILDER_CONFIG='+JSON.stringify(copy)+';'}));
  await page.route('**/preview-fixture.svg',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#20252b"/></svg>'}));
- await page.reload();await expect(page.locator('.desktop-preview img')).toBeVisible();
+ // The image card, with its desktop preview, is on the review step: answer
+ // GNOME, then the first open choice of every question with no answer yet.
+ const review=async()=>{
+  await page.getByRole('radio',{name:/GNOME/}).first().check();const next=page.locator('.guided-next');
+  for(let last=false;!last;){if(await next.isDisabled())await page.locator('.guided-question input:not(:disabled)').first().check();last=await next.textContent()==='Review images';await next.click();}
+ };
+ await page.reload();await review();await expect(page.locator('.desktop-preview img')).toBeVisible();
  await expect(page.locator('.desktop-preview figcaption')).toContainText('not evidence');
- await page.route('**/preview-fixture.svg',r=>r.fulfill({status:503,body:'unavailable'}));await page.reload();
+ await page.route('**/preview-fixture.svg',r=>r.fulfill({status:503,body:'unavailable'}));await page.reload();await review();
  await expect(page.locator('.desktop-preview')).toContainText('Preview image unavailable');
  await expect(page.locator('.desktop-preview img')).toBeHidden();
 });

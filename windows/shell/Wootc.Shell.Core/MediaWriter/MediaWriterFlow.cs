@@ -290,7 +290,8 @@ public sealed class MediaWriterFlow
     private string Label(CatalogTarget target, bool qualified)
     {
         string Name(IReadOnlyList<CatalogLabel> labels, string id) => labels.FirstOrDefault(label => label.Id == id)?.Label is { Length: > 0 } label ? label : id;
-        string label = $"{Name(catalog!.Bases, target.Base)} — {Name(catalog.Desktops, target.Desktop)}";
+        // Desktop first (catalog/README.md "Display names"): "TunaOS GNOME · based on Fedora 44".
+        string label = $"TunaOS {Name(catalog!.Desktops, target.Desktop)} · based on {Name(catalog.Bases, target.Base)}";
         return qualified ? $"{label} ({target.Edition}, {target.Hardware}, {target.Platform})" : label;
     }
 

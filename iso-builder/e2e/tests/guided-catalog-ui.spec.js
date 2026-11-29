@@ -3,14 +3,15 @@ const fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'../..');
 const config=require('../../tests/fixtures/guided/stock-config-v2.json');
 async function guided(page,edit=()=>{}){
- const copy=structuredClone(config);edit(copy);
+ // tunaOS ships no recommendations (#5195): the picker opens on the questions.
+ const copy=structuredClone(config);copy.selection.recommendations=[];edit(copy);
  await page.route('**/builder-config-data.js',route=>route.fulfill({contentType:'text/javascript',body:'globalThis.TBOX_BUILDER_CONFIG='+JSON.stringify(copy)+';'}));
  await page.goto('/?customize=1');await expect(page.locator('#guided-picker')).toBeVisible();
- await page.getByRole('button',{name:'Help me choose / browse all setups'}).click();
 }
 test('guided stock default has no manual reference field and preserves exact target evidence',async({page})=>{
  await guided(page);
  await expect(page.locator('#guided-selection-summary')).toContainText('GNOME');
+ await expect(page.locator('#guided-picker')).not.toContainText(/recommend|starting point/i);
  await expect(page.locator('#image')).toBeHidden();
  await expect(page.locator('#image')).toHaveValue('ghcr.io/tuna-os/yellowfin:gnome');
  await expect(page.locator('#guided-picker')).not.toContainText('Browser build verified');
@@ -30,7 +31,7 @@ test('base-first and desktop-first use one state and keyboard choices',async({pa
 });
 test('missing configured default is explicit and never selects first record',async({page})=>{
  await guided(page,c=>{c.default_selection={kind:'leaf',leaf_id:'missing:gnome:linux/amd64'};});
- await expect(page.locator('#guided-unavailable')).toBeVisible();await expect(page.locator('#image')).toHaveValue('');await expect(page.locator('#introspect')).toBeDisabled();
+ await expect(page.locator('#guided-unavailable')).toContainText('The default image is not available.');await expect(page.locator('#image')).toHaveValue('');await expect(page.locator('#introspect')).toBeDisabled();
 });
 test('changed snapshot invalidates the bound projection and cannot inspect stale target',async({page})=>{
  await guided(page);await page.evaluate(()=>{const s=structuredClone(window.tboxGetCatalogSnapshot());s.snapshotDigest='sha256:'+'1'.repeat(64);window.tboxSetCatalogSnapshot(s);});

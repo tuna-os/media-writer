@@ -5,15 +5,15 @@ test.beforeEach(async({page})=>{
  await page.route('**/wasm_exec.js',r=>r.fulfill({body:''}));
  await page.route('**/tbox.wasm',r=>r.abort());
  await page.route('https://**/*',r=>r.abort());
+ // tunaOS ships no recommendations (#5195); hold the served config to that.
+ await page.addInitScript(()=>{let config;Object.defineProperty(globalThis,'TBOX_BUILDER_CONFIG',{configurable:true,get:()=>config,set:value=>{value.selection.recommendations=[];config=value;}});});
 });
-test('maintained starting point is honest and browsing preserves a single catalog',async({page})=>{
+test('the picker opens on the questions with no recommendation and browsing preserves a single catalog',async({page})=>{
  await page.goto('/?customize=1');
  await expect(page.locator('#experience')).toHaveValue('tunaos');
- await expect(page.locator('#guided-start')).toBeVisible();
- await expect(page.locator('#guided-picker')).toContainText('Browser build verified');
- await expect(page.locator('.guided-question')).toHaveCount(0);
- await page.getByRole('button',{name:'Help me choose / browse all setups'}).click();
- await expect(page.locator('#guided-question')).toBeFocused();
+ await expect(page.locator('#guided-start')).toHaveCount(0);
+ await expect(page.locator('#guided-picker')).not.toContainText(/recommend|starting point/i);
+ await expect(page.locator('.guided-question')).toHaveCount(1);
  await page.getByRole('radio',{name:/KDE/}).check();
  await page.locator('.guided-paths button').nth(1).click();
  await expect(page.locator('.guided-chips')).toContainText('KDE');

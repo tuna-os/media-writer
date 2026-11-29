@@ -86,11 +86,29 @@ public static class MigrateFlow
 
     public static string StatusLabel(ConfigurationImage image) => image.Status == "green" ? Stable : Experimental;
 
-    public static string ImageTitle(ConfigurationImage image) =>
-        image.DesktopName.Length == 0 ? image.Name : $"{image.Name} {image.DesktopName}";
+    // The display rule (catalog/README.md "Display names" in the monorepo):
+    // the desktop first for a TunaOS image, the product name first for any other.
+    public const string TunaOSRegistry = "ghcr.io/tuna-os/";
 
+    private static bool IsTunaOS(ConfigurationImage image) => image.ImageRef.StartsWith(TunaOSRegistry, StringComparison.Ordinal);
+
+    // "TunaOS GNOME", or "Bluefin".
+    public static string ImageTitle(ConfigurationImage image) =>
+        IsTunaOS(image) ? $"TunaOS {(image.DesktopName.Length == 0 ? image.Name : image.DesktopName)}" : image.Name;
+
+    // "Based on Fedora 44 · Bonito", or "GNOME, based on Universal Blue (Fedora)".
+    public static string ImageSubtitle(ConfigurationImage image)
+    {
+        string basedOn = image.Base.Length == 0 ? "" : $"Based on {image.Base}";
+        if (IsTunaOS(image))
+            return string.Join(" · ", new[] { basedOn, image.DesktopName.Length == 0 ? "" : image.Name }.Where(part => part.Length != 0));
+        if (image.DesktopName.Length != 0 && image.Base.Length != 0) return $"{image.DesktopName}, based on {image.Base}";
+        return image.DesktopName.Length != 0 ? image.DesktopName : basedOn;
+    }
+
+    // The second line of an entry in the list of systems: the subtitle, then the status.
     public static string ImageDetail(ConfigurationImage image) =>
-        image.Base.Length == 0 ? StatusLabel(image) : $"{image.Base} · {StatusLabel(image)}";
+        ImageSubtitle(image) is { Length: > 0 } subtitle ? $"{subtitle} · {StatusLabel(image)}" : StatusLabel(image);
 
     // The accessible name of one entry in the list of systems.
     public static string ImageName(ConfigurationImage image) =>

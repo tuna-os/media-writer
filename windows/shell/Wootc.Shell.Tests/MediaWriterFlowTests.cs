@@ -132,7 +132,7 @@ public sealed class MediaWriterFlowTests : IDisposable
         // Only standard, generic images for this PC are listed; the default is selected.
         Assert.Equal(["yellowfin:gnome:linux/amd64", "bonito:gnome:linux/amd64"], flow.Images.Select(image => image.TargetId));
         Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
-        Assert.Equal("AlmaLinux Kitten 10 — GNOME", flow.SelectedImage.Label);
+        Assert.Equal("TunaOS GNOME · based on AlmaLinux Kitten 10", flow.SelectedImage.Label);
         await ChooseStickAndWrite(flow);
 
         Assert.Equal(WriterScreen.Done, flow.Screen);
