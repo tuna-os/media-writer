@@ -19,6 +19,7 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/drives"
 	"github.com/tuna-os/media-writer/helper/internal/engine"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
+	"github.com/tuna-os/media-writer/helper/internal/registry"
 	"github.com/tuna-os/media-writer/helper/internal/writer"
 )
 
@@ -33,7 +34,7 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  build (--target ID | --request FILE) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL]
+  build (--target ID | --request FILE) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
@@ -105,11 +106,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
 		baseURL := fs.String("base-url", catalog.DefaultBaseURL, "catalog location")
+		clean := fs.Bool("clean", false, "delete files kept from an earlier failed try before building")
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
 			if (*target == "") == (*request == "") || *out == "" {
 				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target or --request, and --out.")
 			}
-			return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL)
+			return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
 		}
 	case "medium":
 		cell := fs.String("cell", "", "installer cell: registry ref or OCI layout directory")
@@ -189,7 +191,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return protocol.ExitCode(err)
 }
 
-func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, request, out, workdir, flatpaks, baseURL string) error {
+func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, request, out, workdir, flatpaks, baseURL string, clean bool) error {
 	enginePath, err := engine.Locate()
 	if err != nil {
 		return err
@@ -249,9 +251,25 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 	if err != nil {
 		return err
 	}
+	// Check the live overlay against the base before anything is downloaded.
+	var reg struct {
+		Registry string `json:"registry"`
+	}
+	_ = json.Unmarshal(native, &reg)
+	pinned, pin, err := pinOverlay(ctx, reg.Registry, native)
+	if err != nil {
+		return err
+	}
+	if pin.From != "" {
+		fmt.Fprintf(stderr, "live overlay %s was built on %s, not %s: building that base\n", pin.Overlay, pin.Base, pin.From)
+		em.Info("The newest live session files fit another copy of this image (%s). The app builds that copy.", pin.Base)
+	}
+	if native, err = buildreq.Native(pinned); err != nil {
+		return err
+	}
 	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
 	res, err := engine.Build(ctx, engine.Options{
-		Engine: enginePath, Request: native, Out: out, WorkParent: workdir,
+		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
 		CompressedSize: compressed, Emitter: em, Stderr: stderr,
 	})
 	if err != nil {
@@ -262,6 +280,15 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		engine.Result
 	}{"done", res})
 	return nil
+}
+
+// pinOverlay is the live-overlay preflight; tests replace it so they never
+// reach a registry.
+var pinOverlay = func(ctx context.Context, registryURL string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
+	if registryURL == "" {
+		registryURL = buildreq.DirectRegistry
+	}
+	return buildreq.PinLiveOverlay(ctx, registry.New(registryURL), doc)
 }
 
 // medium fetches a prepared installer cell with the write-medium engine,

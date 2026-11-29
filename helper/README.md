@@ -84,17 +84,32 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   says so. Refresh the embedded copy and the parity fixtures with
   `go generate ./...` in `helper/` (needs Node); CI warns when they lag
   `../iso-builder/app/public`.
+- **Live overlay.** Checked before anything is downloaded
+  (`internal/buildreq/overlay.go`). A request that pins its base but not its
+  live overlay gets the published overlay pinned; when that overlay was built
+  on another base, the request is re-pinned to that base, or refused with
+  `image-mismatch` when the registry no longer has it. Without this, the
+  engine refused the overlay only after the whole download.
 - **Free space.** Checked before anything is downloaded. Model (see
-  `internal/engine/space.go`): unpacked tree ≈ 3.0 × compressed size;
-  scratch needs tree + compressed + 1 GiB, the ISO tree + compressed +
-  256 MiB, both together when they share a volume. Calibrated on a real
-  build of `flounder-sid:xfce` (compressed 1.16 GB → tree 2.94 GB, ISO
-  4.43 GB); the model asked for 10.6 GB where the real peak was ≈8.9 GB
-  (≈4.5 GB of scratch still present while the 4.43 GB ISO was written).
-- **Scratch.** A fresh directory under the OS user cache dir (or under
-  `--workdir`), always removed — on success, failure and cancel. The ISO is
-  written as `<out>.partial` and renamed only after it is complete and
-  hashed.
+  `internal/engine/space.go`): ISO ≈ 8 × compressed size; the work folder
+  needs ISO + 1 GiB, the ISO folder ISO + 256 MiB, both together when they
+  share a disk (16 × compressed + 1.25 GiB). Measured on 2026-11-29 with
+  `flounder:xfce:linux/amd64` (compressed 1.124 GB): live root 5.94 GB,
+  ISO 7.234 GB, peak work folder + ISO 14.52 GB, while the ISO was written
+  (the work folder then holds the live root and the layers, about the ISO
+  size). The model asks for 19.3 GB (shown as 20 GB). A UX test saw an
+  XFCE image of 1.12 GB make an 8.8 GB ISO, which the 8 × ratio also covers.
+- **Work folder and download cache.** `<workdir>/build-<key>`, one per
+  target, under the OS user cache dir unless `--workdir` is given. The
+  engine fetches through `internal/regcache`, a registry front on
+  127.0.0.1 that keeps each layer in `cache/`, checked against its digest,
+  and continues a partial layer with a Range request. The engine checks
+  every byte again. Before the EROFS pass, each cached layer becomes a hard
+  link to the engine's own retained copy, so the cache costs no extra space
+  at the peak. A failed or cancelled build keeps `cache/` and deletes the
+  rest; the next try of the same target starts from it. A success, a build
+  of another target, or `--clean` deletes the folder. The ISO is written as
+  `<out>.partial` and renamed only after it is complete and hashed.
 
 ## How the helper writes
 
@@ -134,10 +149,10 @@ dcc211d7516cbe4df769819adb4cbff38f7386f8453ba6f1ca2fa49c781a09f8  -
 ```
 
 The host had 4.6 GB free on disk and a 12 GB tmpfs, so the proof used the
-smallest catalog desktop that builds today. `flounder:xfce` (smaller still)
-fails in the engine — and therefore on the website too — because the
-published catalog snapshot pins a base the current live overlay was not built
-against (`live overlay base digest mismatch`).
+smallest catalog desktop that built then. `flounder:xfce` (smaller still)
+then failed in the engine because the catalog snapshot pinned a base the
+live overlay was not built against (`live overlay base digest mismatch`);
+the live-overlay check above now handles that before the download.
 
 ## Releasing
 

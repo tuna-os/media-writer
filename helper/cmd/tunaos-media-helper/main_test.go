@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tuna-os/media-writer/helper/internal/buildreq"
 	"github.com/tuna-os/media-writer/helper/internal/engine"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 )
@@ -27,6 +29,7 @@ func TestMain(m *testing.M) {
 		req := fs.String("request", "", "")
 		out := fs.String("out", "", "")
 		_ = fs.String("workdir", "", "")
+		_ = fs.String("registry", "", "")
 		_ = fs.Parse(os.Args[1:])
 		b, err := os.ReadFile(*req)
 		if err != nil {
@@ -151,8 +154,12 @@ func fakeEngine(t *testing.T) string {
 	}
 	t.Setenv(engine.EnvEngine, exe)
 	saved := engine.SpaceCheck
-	engine.SpaceCheck = func(string, string, int64) error { return nil }
-	t.Cleanup(func() { engine.SpaceCheck = saved })
+	engine.SpaceCheck = func(string, string, int64, int64) error { return nil }
+	savedPin := pinOverlay
+	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
+		return doc, buildreq.OverlayPin{}, nil
+	}
+	t.Cleanup(func() { engine.SpaceCheck, pinOverlay = saved, savedPin })
 	copyPath := filepath.Join(t.TempDir(), "request-seen-by-engine.json")
 	t.Setenv("FAKE_ENGINE", copyPath)
 	return copyPath
@@ -248,6 +255,50 @@ func TestBuildRequestWithCellStagesInsteadOfBuilding(t *testing.T) {
 	}
 	if _, err := os.Stat(seen); !os.IsNotExist(err) {
 		t.Fatal("cell request reached the ISO builder")
+	}
+}
+
+func TestBuildStopsOnImageMismatchBeforeTheEngine(t *testing.T) {
+	seen := fakeEngine(t)
+	var gotRegistry string
+	pinOverlay = func(_ context.Context, reg string, _ []byte) ([]byte, buildreq.OverlayPin, error) {
+		gotRegistry = reg
+		return nil, buildreq.OverlayPin{}, protocol.Errorf(protocol.KindImageMismatch, "The live session files do not fit.")
+	}
+	code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
+	if code != protocol.ExitFailure || last(evs)["kind"] != "image-mismatch" || gotRegistry != "https://ghcr.io" {
+		t.Fatalf("%d %v (registry %q)", code, evs, gotRegistry)
+	}
+	if _, err := os.Stat(seen); !os.IsNotExist(err) {
+		t.Fatal("the engine ran after an image mismatch")
+	}
+}
+
+func TestBuildUsesTheRepinnedRequest(t *testing.T) {
+	seen := fakeEngine(t)
+	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
+		var m map[string]any
+		_ = json.Unmarshal(doc, &m)
+		m["resolvedInputs"].(map[string]any)["liveOverlayDigest"] = "sha256:" + strings.Repeat("e", 64)
+		b, _ := json.Marshal(m)
+		return b, buildreq.OverlayPin{From: "sha256:old", Base: "sha256:new", Overlay: "sha256:o"}, nil
+	}
+	dir := t.TempDir()
+	code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(dir, "x.iso"),
+		"--workdir", filepath.Join(dir, "work"), "--base-url", offline)
+	if code != 0 {
+		t.Fatalf("%d %v", code, evs)
+	}
+	b, _ := os.ReadFile(seen)
+	if !strings.Contains(string(b), strings.Repeat("e", 64)) {
+		t.Fatalf("engine got %s", b)
+	}
+	logged := false
+	for _, e := range evs {
+		logged = logged || (e["event"] == "log" && strings.Contains(e["message"].(string), "sha256:new"))
+	}
+	if !logged {
+		t.Fatalf("re-pin not logged: %v", evs)
 	}
 }
 

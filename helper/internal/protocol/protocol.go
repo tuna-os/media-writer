@@ -36,6 +36,9 @@ const (
 	KindEngine         Kind = "engine"
 	KindCancelled      Kind = "cancelled"
 	KindUsage          Kind = "usage"
+	// KindImageMismatch: the published live overlay does not fit any image
+	// the registry has; found before anything is downloaded.
+	KindImageMismatch Kind = "image-mismatch"
 )
 
 // Phases of a progress event.

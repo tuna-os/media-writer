@@ -25,11 +25,22 @@ helper polls it every second).
 ```
 {"event":"progress","phase":"download|unpack|overlay|erofs|esp|iso|write|verify","current":123,"total":456,"unit":"bytes|layers|steps","message":"Unpacking layer 3/12"}
 {"event":"log","level":"info|warn","message":"..."}
-{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|engine|cancelled|usage","message":"human readable, one sentence"}
+{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|image-mismatch|engine|cancelled|usage","message":"human readable, one sentence"}
 ```
 
 `total` is `0` when unknown. GUIs must ignore unknown fields and unknown
 `event` values.
+
+Error kinds with extra fields:
+
+- `storage` from the free-space check adds the numbers and the folder:
+  `{"event":"error","kind":"storage","message":"This needs about 20 GB free in /home/u/.cache/…; there is 14 GB. Free up some space and try again.","requiredBytes":N,"availableBytes":M,"path":"/abs/dir"}`.
+  `path` is the folder that is short of space. The GB numbers in the message
+  are decimal (1 GB = 10⁹ bytes): `requiredBytes` rounded up,
+  `availableBytes` rounded down.
+- `image-mismatch` (no extra fields): the published live overlay does not fit
+  any copy of the image that the registry still has. `build` finds this
+  before it downloads the image.
 
 ## Subcommands
 
@@ -54,16 +65,51 @@ helper polls it every second).
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
-3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL]`
+3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
    per-desktop `default_flatpaks` from builder-config, outputFilename, label).
    Emits progress events, then
    `{"event":"done","path":"/abs/out.iso","bytes":N,"sha256":"..."}`.
-   Checks free disk space up front (`kind:"storage"` error with
-   required/available GB). Workdir defaults to an OS cache dir and is cleaned
-   on exit.
+
+   Before it downloads anything, `build` does these checks:
+
+   - **Live overlay.** When the request pins `platformManifestDigest` but
+     not `liveOverlayDigest`, the helper reads the published overlay
+     (`ghcr.io/tuna-os/live-overlay:<variant>-<flavor>`) for the target
+     platform and its base annotation. It pins the overlay it read. When the
+     overlay was built on another base, the helper builds that base instead:
+     `platformManifestDigest` = `liveOverlayBaseDigest` = the overlay's
+     base, `configDigest` = that base's config, `indexDigest` and
+     `qualificationId` are cleared. It says so in an `info` log. When the
+     registry no longer has that base, the build stops with
+     `image-mismatch`. When no overlay is published, the request does not
+     change.
+   - **Free space** (`storage` error, see above). The model is
+     `helper/internal/engine/space.go` `Requirement`: the ISO is about
+     8 × the catalog's `compressedSize`. The work folder needs the ISO size
+     plus 1 GiB, and the ISO folder needs the ISO size plus 256 MiB. When
+     both are on the same disk, the sum applies: 16 × `compressedSize` plus
+     1.25 GiB. Downloads kept from an earlier try are already on the disk,
+     so the helper subtracts them. The website shows the same number.
+
+   Work happens in `<workdir>/build-<key>`, one folder per target (image,
+   platform and pinned digest). `--workdir` defaults to an OS cache folder.
+   Every downloaded layer is kept there, checked against its digest, also
+   after a failed or cancelled build. The next `build` of the same target
+   starts from those files and continues a partly downloaded layer. The
+   helper says so in an `info` log at the start, and names the folder and
+   size it kept in an `info` log at the end of a failed build. The folder
+   is deleted after a successful build, when a build of another target
+   starts, and by `--clean` (which deletes kept files before it builds).
+
+   Progress phases come in this order, each once: `download` (bytes of the
+   image layers; `total` is the sum of the layer sizes), `unpack` (layers;
+   the engine applies the last layers after the download ends), `overlay`
+   (live overlay layers, then `steps` with `total` 0 while the live system is
+   set up), `erofs` (bytes of the live root), `esp` (`steps`), `iso` (bytes
+   of the ISO file, then of its checksum pass).
 
 4. `medium --cell REF --out PATH [--resume] [--layout-name NAME]` → stages a
    prepared installer cell with the `tacklebox write-medium` engine. It never

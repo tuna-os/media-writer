@@ -47,6 +47,8 @@ type tracker struct {
 
 	stage         string
 	layer, layers int
+	unpacking     bool // every layer byte is in; the engine is applying layers
+	overlayFirst  int64
 	erofsTotal    int64
 	isoTotal      int64
 	lastErr       string
@@ -54,6 +56,14 @@ type tracker struct {
 
 	fileSize func(string) int64
 	dirSize  func(string) int64
+	// served and layerTotal come from the download cache (regcache): bytes
+	// handed to the engine for the image and the image's layer total. nil
+	// without a cache: the size of the engine's layerblobs/ is used instead.
+	served     func() int64
+	layerTotal func() int64
+	// onErofs runs when the engine starts the EROFS pass (its unpack and
+	// layer retention are complete).
+	onErofs func()
 }
 
 func newTracker(em *protocol.Emitter, work, partial string, compressed int64) *tracker {
@@ -105,20 +115,47 @@ func (t *tracker) lastError() string {
 	return t.lastErr
 }
 
-func (t *tracker) downloadProgress() {
-	msg := "Downloading"
-	if t.layers > 0 && t.layer > 0 {
-		msg = "Downloading (part " + strconv.Itoa(t.layer) + " of " + strconv.Itoa(t.layers) + ")"
-	}
-	if t.compressed > 0 {
-		cur := t.dirSize(filepath.Join(t.work, "layerblobs"))
-		if cur > t.compressed {
-			cur = t.compressed
+// downloaded returns the image bytes received and the total (0 = unknown).
+func (t *tracker) downloaded() (cur, total int64) {
+	total = t.compressed
+	if t.layerTotal != nil {
+		if n := t.layerTotal(); n > 0 {
+			total = n
 		}
-		t.progress(protocol.PhaseDownload, protocol.UnitBytes, cur, t.compressed, msg)
-		return
 	}
-	t.progress(protocol.PhaseUnpack, protocol.UnitLayers, int64(t.layer), int64(t.layers), msg)
+	if t.served != nil {
+		cur = t.served()
+	} else {
+		cur = t.dirSize(filepath.Join(t.work, "layerblobs"))
+	}
+	return min(cur, total), total
+}
+
+// downloadProgress reports `download` in bytes while image bytes are still
+// arriving, then `unpack` in layers: the engine applies layers in order
+// while later ones download, so the last layers unpack after the download
+// is complete.
+func (t *tracker) downloadProgress() {
+	part := ""
+	if t.layers > 0 && t.layer > 0 {
+		part = " (part " + strconv.Itoa(t.layer) + " of " + strconv.Itoa(t.layers) + ")"
+	}
+	if !t.unpacking {
+		cur, total := t.downloaded()
+		// Without the cache the byte count comes from layerblobs/, which can
+		// end short of the catalog size: the last layer starting to unpack
+		// ends the download phase then.
+		lastLayer := t.served == nil && t.layers > 0 && t.layer >= t.layers
+		if total > 0 && cur < total && !lastLayer {
+			t.progress(protocol.PhaseDownload, protocol.UnitBytes, cur, total, "Downloading"+part)
+			return
+		}
+		if total > 0 {
+			t.progress(protocol.PhaseDownload, protocol.UnitBytes, total, total, "Downloading"+part)
+		}
+		t.unpacking = true
+	}
+	t.progress(protocol.PhaseUnpack, protocol.UnitLayers, int64(t.layer), int64(t.layers), "Unpacking"+part)
 }
 
 // line consumes one engine console line.
@@ -127,7 +164,12 @@ func (t *tracker) line(raw string) {
 	defer t.mu.Unlock()
 	timestamped := logPrefixRE.MatchString(raw)
 	msg := logPrefixRE.ReplaceAllString(raw, "")
+	// Counter lines come on stdout and step lines on stderr, read
+	// concurrently: a late counter line never moves the phase back.
 	if m := layerRE.FindStringSubmatch(msg); m != nil {
+		if t.stage != stageStart && t.stage != stageDownload {
+			return
+		}
 		t.stage = stageDownload
 		t.layer, _ = strconv.Atoi(m[1])
 		t.layers, _ = strconv.Atoi(m[2])
@@ -135,10 +177,20 @@ func (t *tracker) line(raw string) {
 		return
 	}
 	if m := overlayRE.FindStringSubmatch(msg); m != nil {
+		if t.stage != stageStart && t.stage != stageDownload && t.stage != stageOverlay {
+			return
+		}
+		t.endUnpack()
 		t.stage = stageOverlay
 		i, _ := strconv.ParseInt(m[1], 10, 64)
 		n, _ := strconv.ParseInt(m[2], 10, 64)
-		t.progress(protocol.PhaseOverlay, protocol.UnitLayers, i, n, "Adding the live session settings")
+		// The engine numbers overlay layers in the overlay's whole manifest,
+		// whose first layers are the base's and are skipped: count from the
+		// first delta layer it reports.
+		if t.overlayFirst == 0 || i < t.overlayFirst {
+			t.overlayFirst = i
+		}
+		t.progress(protocol.PhaseOverlay, protocol.UnitLayers, i-t.overlayFirst+1, n-t.overlayFirst+1, "Adding the live session settings")
 		return
 	}
 	if strings.HasPrefix(msg, "tbox: layer") {
@@ -165,6 +217,10 @@ func (t *tracker) line(raw string) {
 	case strings.HasPrefix(body, "WARNING: "):
 		t.em.Warn("%s", strings.TrimPrefix(body, "WARNING: "))
 	case strings.HasPrefix(body, "authoring EROFS"):
+		t.endUnpack()
+		if t.onErofs != nil {
+			t.onErofs()
+		}
 		t.stage = stageErofs
 		t.erofsTotal = t.dirSize(filepath.Join(t.work, "blobs"))
 		t.progress(protocol.PhaseErofs, protocol.UnitBytes, 0, t.erofsTotal, "Building the system image")
@@ -179,10 +235,27 @@ func (t *tracker) line(raw string) {
 	case strings.HasPrefix(body, "done:"):
 	default:
 		if t.stage == stageDownload || t.stage == stageOverlay {
+			t.endUnpack()
 			t.stage = stageOverlay
 			t.progress(protocol.PhaseOverlay, protocol.UnitSteps, 0, 0, "Preparing the live system")
 		}
 	}
+}
+
+// endUnpack closes the download and unpack phases when the engine has moved
+// past them, so every build reports download, unpack, overlay, erofs, esp
+// and iso in that order.
+func (t *tracker) endUnpack() {
+	if t.stage != stageDownload && t.stage != stageStart {
+		return
+	}
+	if !t.unpacking {
+		if _, total := t.downloaded(); total > 0 {
+			t.progress(protocol.PhaseDownload, protocol.UnitBytes, total, total, "Downloading")
+		}
+		t.unpacking = true
+	}
+	t.progress(protocol.PhaseUnpack, protocol.UnitLayers, int64(t.layers), int64(t.layers), "Unpacking")
 }
 
 // tick refreshes byte counters from the engine's workdir (once a second).
@@ -191,7 +264,7 @@ func (t *tracker) tick() {
 	defer t.mu.Unlock()
 	switch t.stage {
 	case stageDownload:
-		if t.compressed > 0 && t.layers > 0 {
+		if t.layers > 0 && (t.compressed > 0 || t.served != nil) {
 			t.downloadProgress()
 		}
 	case stageErofs:
