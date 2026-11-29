@@ -30,4 +30,9 @@ internal static class DetailsArea
     // and FlaUI then throws; this returns "" instead.
     public static string Text(AutomationElement window, string id) =>
         window.FindFirstDescendant(cf => cf.ByAutomationId(id))?.Properties.Name.ValueOrDefault ?? "";
+
+    // The Details area's expand state, as UI Automation reports it.
+    public static ExpandCollapseState State(AutomationElement window) =>
+        window.FindFirstDescendant(cf => cf.ByAutomationId("Details"))?.Patterns.ExpandCollapse.PatternOrDefault?.ExpandCollapseState.ValueOrDefault
+            ?? throw new InvalidOperationException("The Details area is absent");
 }

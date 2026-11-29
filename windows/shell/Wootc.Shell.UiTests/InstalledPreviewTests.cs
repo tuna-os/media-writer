@@ -302,6 +302,9 @@ public sealed class InstalledPreviewTests
                     await Task.Delay(50);
                 }
             }
+            // The disconnect action lives in the Details area: it must still be open.
+            var detailsState=DetailsArea.State(window);
+            Assert.True(detailsState==FlaUI.Core.Definitions.ExpandCollapseState.Expanded,$"The Details area is {detailsState}, not Expanded, before the disconnect action is checked");
             var disconnect=Find("DisconnectEngine").AsButton();
             disconnect.Focus();
             disconnect.Patterns.ScrollItem.PatternOrDefault?.ScrollIntoView();
@@ -309,7 +312,7 @@ public sealed class InstalledPreviewTests
             {
                 while(disconnect.IsOffscreen)
                 {
-                    if(disconnectDeadline.IsCancellationRequested)throw new InvalidOperationException($"Focused disconnect action remained offscreen; bounds={disconnect.BoundingRectangle}; focus={disconnect.Properties.HasKeyboardFocus.Value}");
+                    if(disconnectDeadline.IsCancellationRequested)throw new InvalidOperationException($"Focused disconnect action remained offscreen; bounds={disconnect.BoundingRectangle}; focus={disconnect.Properties.HasKeyboardFocus.Value}; details={DetailsArea.State(window)}; read={Find("ReadConfiguration").Properties.HelpText.Value}");
                     await Task.Delay(50);
                 }
             }

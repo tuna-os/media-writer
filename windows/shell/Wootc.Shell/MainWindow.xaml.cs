@@ -260,7 +260,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // startup status and Read Linux configuration.
     private async Task ConnectAsync()
     {
-        ConnectButton.IsEnabled = false;
+        EnableAction(ConnectButton, false);
         ConnectionStatus.Text = "Requesting administrator permission";
         var requesting = controller.RequestPermissionAsync();
         RenderPage();
@@ -279,10 +279,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void Disconnect_Click(object sender, RoutedEventArgs args)
     {
-        DisconnectButton.IsEnabled = false;
+        EnableAction(DisconnectButton, false);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(DisconnectButton, $"ConfigurationReadPending:{configurationRead is not null}");
         InvalidateConfigurationRead();
-        ConfigurationButton.IsEnabled = false;
+        EnableAction(ConfigurationButton, false);
         ConnectionStatus.Text = "Disconnecting engine";
         ClearConfiguration();
         // An open maintenance session holds no grant the user has confirmed;
@@ -299,7 +299,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async Task ReadConfigurationAsync()
     {
-        ConfigurationButton.IsEnabled = false;
+        EnableAction(ConfigurationButton, false);
         using var read = new CancellationTokenSource();
         configurationRead = read;
         long generation = ++configurationGeneration;
@@ -933,11 +933,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         ConnectionStatus.Text = controller.Problem is null ? controller.Connection.ToString()
             : $"{controller.Connection}: {controller.Problem}";
-        ConnectButton.IsEnabled = controller.CanRequestPermission;
-        ConfigurationButton.IsEnabled = controller.Connection == ConnectionState.Ready;
+        EnableAction(ConnectButton, controller.CanRequestPermission);
+        EnableAction(ConfigurationButton, controller.Connection == ConnectionState.Ready);
         if (controller.Connection != ConnectionState.Ready) ClearConfiguration();
         ConnectButton.Content = controller.Connection == ConnectionState.PermissionDeclined ? "Retry administrator permission" : "Read startup status";
-        DisconnectButton.IsEnabled = controller.Connection is ConnectionState.Ready or ConnectionState.DisconnectPending;
+        EnableAction(DisconnectButton, controller.Connection is ConnectionState.Ready or ConnectionState.DisconnectPending);
         DisconnectButton.Content = controller.Connection == ConnectionState.DisconnectPending ? "Retry disconnect" : "Disconnect engine";
         StartupRouteText.Text = controller.Connection == ConnectionState.Ready ? controller.Route switch
         {
@@ -1003,8 +1003,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
         shownPage = page;
         if (VMShown != vmWasShown) RenderVM();
-        // A new page starts at its top, with keyboard focus on its first or safe control.
-        if (!loaded || !MigrateShown) return;
+        // A new page starts at its top, with keyboard focus on its first or
+        // safe control, unless the person works in the Details area: moving
+        // focus or scrolling there would leave the focused action out of view.
+        if (!loaded || !MigrateShown || FocusInDetails()) return;
         RootScroll.ChangeView(null, 0, null, true);
         Control? focus = page switch
         {
@@ -1016,6 +1018,28 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             _ => null,
         };
         focus?.Focus(FocusState.Programmatic);
+    }
+
+    // An engine action in the Details area that becomes disabled while it
+    // has focus first hands focus to the next enabled action, or to the
+    // Details header. Otherwise WinUI moves focus on its own, to a control
+    // that can be at the top of the page, and the area scrolls out of view.
+    private void EnableAction(Button action, bool enabled)
+    {
+        if (!enabled && action.IsEnabled && action.FocusState != FocusState.Unfocused)
+        {
+            Control? next = new[] { DisconnectButton, ConfigurationButton, ConnectButton }.FirstOrDefault(other => other != action && other.IsEnabled);
+            (next ?? DetailsExpander).Focus(FocusState.Programmatic);
+        }
+        action.IsEnabled = enabled;
+    }
+
+    private bool FocusInDetails()
+    {
+        if (Content?.XamlRoot is not { } root) return false;
+        for (var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, DetailsExpander)) return true;
+        return false;
     }
 
     private void RenderStatus()
