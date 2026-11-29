@@ -436,7 +436,7 @@ func TestClassifyFailure(t *testing.T) {
 		"open /out.iso: permission denied":                             protocol.KindPermission,
 		"build request configDigest mismatch: got a, want b":           protocol.KindEngine,
 		"apply live overlay: live overlay base digest mismatch: overlay built against sha256:6751, selected base is sha256:5c80": protocol.KindImageMismatch,
-		"no kernel found under /usr/lib/modules":                       protocol.KindEngine,
+		"no kernel found under /usr/lib/modules": protocol.KindEngine,
 	} {
 		if got, msg := ClassifyFailure(text); got != want || msg == "" {
 			t.Errorf("%q -> %s", text, got)
