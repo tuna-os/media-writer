@@ -36,6 +36,9 @@ class BlockInfo:
     hint_system: bool
     vendor: str
     model: str
+    # Of every volume on the disk (partitions, unlocked LUKS devices).
+    labels: tuple[str, ...] = ()
+    mount_points: tuple[str, ...] = ()
 
     @property
     def display_name(self) -> str:
@@ -139,28 +142,43 @@ class UDisks:
             drive = self._manager.get_object(drive_path) if drive_path != _NO_OBJECT else None
             if drive is not None:
                 vendor, model = _str_prop(drive, DRIVE, "Vendor"), _str_prop(drive, DRIVE, "Model")
-            return BlockInfo(obj.get_object_path(), hint is None or hint.get_boolean(), vendor, model)
+            labels: list[str] = []
+            mount_points: list[str] = []
+            for volume in self._volumes(obj.get_object_path()):
+                label = _str_prop(volume, BLOCK, "IdLabel")
+                if label:
+                    labels.append(label)
+                mounts = _prop(volume, FILESYSTEM, "MountPoints")
+                if mounts is not None:
+                    mount_points.extend(mounts.get_bytestring_array())
+            return BlockInfo(obj.get_object_path(), hint is None or hint.get_boolean(), vendor, model,
+                             tuple(labels), tuple(mount_points))
         return None
 
-    def _plan_release(self, whole_disk: str) -> list[tuple[str, str]]:
-        """(object path, interface) calls that free every volume on the disk:
-        unmount mounted filesystems (including unlocked LUKS cleartext
-        devices), then lock unlocked LUKS containers."""
+    def _volumes(self, whole_disk: str) -> list[Gio.DBusObject]:
+        """The disk, its partitions and the unlocked LUKS devices on them,
+        in object manager order."""
         objects = self._manager.get_objects()
         members = {
             o.get_object_path()
             for o in objects
             if o.get_object_path() == whole_disk or _path_prop(o, PARTITION, "Table") == whole_disk
         }
+        return [o for o in objects
+                if o.get_object_path() in members or _path_prop(o, BLOCK, "CryptoBackingDevice") in members]
+
+    def _plan_release(self, whole_disk: str) -> list[tuple[str, str]]:
+        """(object path, interface) calls that free every volume on the disk:
+        unmount mounted filesystems (including unlocked LUKS cleartext
+        devices), then lock unlocked LUKS containers."""
         unmounts: list[tuple[str, str]] = []
         locks: list[tuple[str, str]] = []
-        for obj in objects:
+        for obj in self._volumes(whole_disk):
             path = obj.get_object_path()
-            if path in members or _path_prop(obj, BLOCK, "CryptoBackingDevice") in members:
-                mounts = _prop(obj, FILESYSTEM, "MountPoints")
-                if mounts is not None and mounts.get_bytestring_array():
-                    unmounts.append((path, FILESYSTEM))
-            if path in members and _path_prop(obj, ENCRYPTED, "CleartextDevice") != _NO_OBJECT:
+            mounts = _prop(obj, FILESYSTEM, "MountPoints")
+            if mounts is not None and mounts.get_bytestring_array():
+                unmounts.append((path, FILESYSTEM))
+            if _path_prop(obj, ENCRYPTED, "CleartextDevice") != _NO_OBJECT:
                 locks.append((path, ENCRYPTED))
         return unmounts + locks
 

@@ -1,11 +1,14 @@
 """Every user-visible string, in one place for later localization.
 
-Keep jargon off the main path: no "OCI", "bootc", "EROFS", "layer".
+Keep jargon off the main path: no "OCI", "bootc", "EROFS", "layer". Tool
+output goes under "Technical details" or "Show details", never on the page.
 """
 
 import gettext
 
-_ = gettext.translation("tunaos-media-writer", fallback=True).gettext
+_translation = gettext.translation("tunaos-media-writer", fallback=True)
+_ = _translation.gettext
+ngettext = _translation.ngettext
 
 APP_NAME = _("TunaOS Media Writer")
 INSTALL_DOCS_URL = "https://tunaos.org/docs"
@@ -17,11 +20,12 @@ CHOOSE_DESCRIPTION = _("Pick how your computer should look and feel.")
 BASE_GROUP = _("System")
 BASE_ROW = _("Based on")
 CONTINUE = _("Continue")
-OPEN_REQUEST = _("Open build request…")
-OPEN_REQUEST_TITLE = _("Open a build request from iso.tunaos.org")
+# A menu item: a file that iso.tunaos.org saves with the choices made there.
+OPEN_REQUEST = _("Open a File From iso.tunaos.org…")
+OPEN_REQUEST_TITLE = _("Open a file from iso.tunaos.org")
 SOURCE_LABEL = _("{desktop} on {base}")
-REQUEST_FILTER = _("Build requests")
-REQUEST_UNREADABLE = _("That file is not a build request from iso.tunaos.org.")
+REQUEST_FILTER = _("Files from iso.tunaos.org")
+REQUEST_UNREADABLE = _("The app cannot read that file. Use a file that iso.tunaos.org saved.")
 NO_TARGETS_FOR_HOST = _("No systems are available for this computer.")
 
 # Links from iso.tunaos.org (--target / tunaos-media-writer://build?target=)
@@ -37,12 +41,13 @@ DRIVES_GROUP_DESCRIPTION = _("Everything on the USB stick you pick will be erase
 NO_DRIVES_TITLE = _("Plug in a USB stick")
 NO_DRIVES_SUBTITLE = _("It will show up here. 8 GB or larger works best.")
 SAVE_GROUP = _("Or")
-SAVE_ISO = _("Save ISO file only…")
-SAVE_ISO_SUBTITLE = _("Write it to a USB stick later with another tool")
-SAVE_DIALOG_TITLE = _("Save ISO file")
+SAVE_ISO = _("Save the installer as a file…")
+SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
+SAVE_DIALOG_TITLE = _("Save the installer file")
 ERASE_HEADING = _("Erase {name} ({size})?")
 ERASE_BODY = _("Everything on it will be deleted.")
-ERASE_BODY_CELL = _("Everything on it will be deleted. The installer image is {digest}.")
+ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
+ERASE_CELL = _("The installer image is {digest}.")
 ERASE = _("Erase")
 CANCEL = _("Cancel")
 DRIVE_FALLBACK_NAME = _("USB drive")
@@ -51,25 +56,59 @@ DRIVE_BUS = {
     "sd": _("SD card"),
     "other": _("Drive"),
 }
+# What is on a stick: its volume names, then the top-level files and folders
+# of the mounted ones ("KINGSTON — contains Photos 2019 and 1 other item").
+DRIVE_SUMMARY = _("{labels} — {contents}")
+DRIVE_CONTAINS_NOTHING = _("contains no files")
+DRIVE_CONTAINS_ONE = _("contains {first}")
+
+
+def drive_contains_more(first: str, others: int) -> str:
+    return ngettext("contains {first} and {count} other item", "contains {first} and {count} other items",
+                    others).format(first=first, count=others)
+
 
 # Step 3: progress
 STAGE_PREPARING = _("Getting ready")
-STAGE_DOWNLOADING = _("Downloading")
-STAGE_BUILDING = _("Building")
+STAGE_DOWNLOADING = _("Downloading TunaOS")
+STAGE_BUILDING = _("Making the installer")
 STAGE_WAITING_PERMISSION = _("Waiting for permission")
-STAGE_WRITING = _("Writing")
-STAGE_VERIFYING = _("Verifying")
+STAGE_WRITING = _("Writing to the USB stick")
+STAGE_VERIFYING = _("Checking the USB stick")
 STAGE_CANCELLING = _("Cancelling")
+# The stage list on the progress page.
+PART_DOWNLOAD = _("Download")
+PART_BUILD = _("Build")
+PART_WRITE = _("Write")
+PART_CHECK = _("Check")
+PART_DONE = _("Done")
+PART_NOW = _("Now")
+BUILD_PHASES = {
+    "unpack": _("Unpacking the system"),
+    "overlay": _("Adding the live session"),
+    "erofs": _("Packing the system"),
+    "esp": _("Making the start-up files"),
+    "iso": _("Making the installer file"),
+}
+BUILD_HINT = _("This step can take 10 minutes or more.")
 PROGRESS_KEEP_PLUGGED = _("Keep the USB stick plugged in until this finishes.")
 PROGRESS_SAVE = _("Saving to {path}")
 PROGRESS_PERCENT = _("{percent}%")
 PROGRESS_BYTES = _("{current} of {total}")
+PROGRESS_STEP = _("Step {current} of {total}: {name}")
+TIME_LEFT_SOON = _("Less than a minute left")
+
+
+def time_left(minutes: int) -> str:
+    return ngettext("About {count} minute left", "About {count} minutes left", minutes).format(count=minutes)
+
+
 CANCELLED = _("Cancelled")
 
 # Step 4: done
 DONE_DRIVE_TITLE = _("Your USB stick is ready")
-DONE_DRIVE_BODY = _("Restart your computer and boot from it.")
-DONE_FILE_TITLE = _("Your ISO file is saved")
+DONE_DRIVE_BODY = _("To install TunaOS, start your computer from the USB stick.")
+DONE_FILE_TITLE = _("The installer file is saved")
 DONE_FILE_BODY = _("Saved to {path}")
 SHOW_IN_FILES = _("Show in Files")
 INSTALL_DOCS = _("How to install TunaOS")
@@ -82,10 +121,14 @@ ERROR_TITLE = {
     "permission": _("Permission was not granted"),
     "device-changed": _("The USB stick changed"),
     "verify-mismatch": _("The USB stick did not verify"),
-    "engine": _("Building TunaOS failed"),
+    "image-mismatch": _("This system is being updated"),
+    "engine": _("Could not make the installer"),
     "usage": _("Something went wrong"),
 }
 ERROR_TITLE_FALLBACK = _("Something went wrong")
+ERROR_STORAGE_AMOUNTS = _("This needs about {required} GB free; you have {available} GB.")
+ERROR_STORAGE_NEXT = _("Free up some space, then try again.")
+ERROR_IMAGE_MISMATCH_NEXT = _("Try again later, or choose a different system.")
 ERROR_HELPER_MISSING = _("The TunaOS Media Writer installation is incomplete. Reinstall it and try again.")
 ERROR_HELPER_CRASHED = _("The writer stopped unexpectedly.")
 ERROR_UNMOUNT = _("The USB stick is in use. Close any files open on it and try again.")
@@ -94,7 +137,9 @@ ERROR_OPEN_DEVICE = _("Could not open the USB stick for writing.")
 CELL_DIGEST_CHANGED = _("The installer image changed since the link was made. Ask for a fresh link and try again.")
 CELL_FETCHED = _("Fetched installer image {manifest}.")
 TRY_AGAIN = _("Try again")
+CHOOSE_ANOTHER = _("Choose a different system")
 SHOW_DETAILS = _("Show details")
+TECHNICAL_DETAILS = _("Technical details")
 ERROR_PERMISSION = _("Writing to the USB stick needs your permission. Try again and confirm when asked.")
 DETAILS_TITLE = _("Details")
 COPY = _("Copy")
@@ -116,17 +161,27 @@ BACK_TO_START = _("Back to the start")
 # Move this computer to TunaOS
 MIGRATE_PROBING = _("Checking this computer…")
 MIGRATE_UNAVAILABLE_TITLE = _("This computer cannot move to TunaOS from here")
-MIGRATE_NOT_BOOTC = _("This computer is not a bootc system yet. Write a USB installer instead.")
+MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS directly. Make a USB installer instead.")
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
 MIGRATE_NO_OFFERS = _("No other systems are available for this computer.")
+MIGRATE_EXPERIMENTAL = _("Experimental")
+MIGRATE_EXPERIMENTAL_DESCRIPTION = _("Nobody has tested these systems from start to finish yet.")
 MIGRATE_CHECKING = _("Checking {name}…")
 MIGRATE_COMPATIBLE = _("Compatible with this computer")
 MIGRATE_INCOMPATIBLE = _("Not compatible with this computer")
+MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer. Choose a different system.")
 MIGRATE_UNCHECKED = _("Could not check this system")
+MIGRATE_UNCHECKED_BODY = _("Check your internet connection, then go back and try again.")
 MIGRATE_CHECK_FAILED = _("The check stopped unexpectedly.")
 MIGRATE_PLAN_TITLE = _("What will happen")
+MIGRATE_SUMMARY = (
+    _("Your files and settings stay."),
+    _("Apps that you installed from Flathub stay."),
+    _("{name} downloads now. Then you restart the computer to finish."),
+    _("Your current system stays in the boot menu, so you can go back to it."),
+)
 MIGRATE_ROUTE_NOT_READY = _("Moving this computer to that system is not supported yet.")
 MIGRATE_CONFIRM_TITLE = _("Confirm the move")
 MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}” or “migrate” to continue. You will be asked for your password.")
@@ -134,12 +189,24 @@ MIGRATE_CONFIRM_ENTRY = _("Type here")
 MIGRATE_START = _("Move to {name}")
 MIGRATE_RUNNING = _("Moving to {name}")
 MIGRATE_RUNNING_HINT = _("Keep this computer on and plugged in. This can take a while.")
+# The stages of a running move, in order.
+MIGRATE_STAGES = (
+    _("Checking this computer"),
+    _("Downloading {name}"),
+    _("Installing {name}"),
+    _("Setting up the boot menu"),
+)
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
+MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
 MIGRATE_REBOOT = _("Restart now")
+MIGRATE_RESTART_LATER = _("Restart later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")
 MIGRATE_FAILED_TITLE = _("Moving to {name} failed")
-MIGRATE_FAILED_FALLBACK = _("The move stopped unexpectedly.")
+MIGRATE_FAILED_FALLBACK = _("The move stopped before it finished.")
+MIGRATE_NO_SPACE_TITLE = _("Not enough space")
+MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
+MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")
 MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again and confirm when asked.")
-MIGRATE_OTHER_SYSTEM = _("Choose another system")
+MIGRATE_OTHER_SYSTEM = _("Choose a different system")
 MIGRATE_QUIT_BODY = _("Quitting now can stop the move part way through.")

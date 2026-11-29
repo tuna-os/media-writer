@@ -137,6 +137,8 @@ def bootc_rebase(args):
             _say(sys.stderr, "Caused by:")
             _say(sys.stderr, "    No space left on device (os error 28)")
             return 1
+        _say(sys.stdout, "[deploy] bootc install to-existing-root")
+        _say(sys.stdout, "[phase5] Rebuilding composefs initrd with systemd-boot support...")
         _say(sys.stdout, "Migration staged. Reboot to finish.")
         return 0
     return 2

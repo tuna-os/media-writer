@@ -53,8 +53,14 @@ class Log:
 
 @dataclass(frozen=True)
 class Error:
+    """kind "storage" may name the space it needs: required_bytes and
+    available_bytes in `path` (0 / "" when the helper did not say)."""
+
     kind: str
     message: str
+    required_bytes: int = 0
+    available_bytes: int = 0
+    path: str = ""
 
 
 @dataclass(frozen=True)
@@ -163,7 +169,9 @@ def parse_event(line: str | bytes) -> Event | None:
     if name == "log":
         return Log(level=_str(obj, "level", "info"), message=_str(obj, "message"))
     if name == "error":
-        return Error(kind=_str(obj, "kind", "engine"), message=_str(obj, "message"))
+        return Error(kind=_str(obj, "kind", "engine"), message=_str(obj, "message"),
+                     required_bytes=_int(obj, "requiredBytes"), available_bytes=_int(obj, "availableBytes"),
+                     path=_str(obj, "path"))
     if name == "version":
         return Version(helper=_str(obj, "helper"), engine=_str(obj, "engine"), protocol=_int(obj, "protocol"))
     if name == "drives":

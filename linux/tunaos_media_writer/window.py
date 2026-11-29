@@ -16,8 +16,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from . import APP_ID, strings
 from .catalog import host_platform
 from .controller import Controller, DriveChoice
-from .flow import DriveDestination, FileDestination, Flow, Notice, Source, Stage, Step
-from .migrate import MigrateFlow, MigrateStep, Offer, Unavailable
+from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
+from .migrate import RUN_STAGE_COUNT, MigrateFlow, MigrateStep, Offer, Unavailable
 from .migrate_controller import MigrateController
 from .modes import Mode, Modes
 
@@ -28,6 +28,13 @@ flowboxchild:selected { background: none; }
 flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 .done-page image.icon { color: @success_color; }
 """
+
+_PART_LABELS = {
+    Part.DOWNLOAD: strings.PART_DOWNLOAD,
+    Part.BUILD: strings.PART_BUILD,
+    Part.WRITE: strings.PART_WRITE,
+    Part.CHECK: strings.PART_CHECK,
+}
 
 _STAGE_LABELS = {
     Stage.PREPARING: strings.STAGE_PREPARING,
@@ -112,10 +119,17 @@ def _navigate(nav: Adw.NavigationView, pages: dict[str, Adw.NavigationPage], tag
         nav.replace([pages[t] for t in tags])
 
 
-def _menu_button() -> Gtk.MenuButton:
+def _menu_button(*items: tuple[str, str]) -> Gtk.MenuButton:
+    """The main menu: page-specific (label, action) items, then About."""
     menu = Gio.Menu()
+    for label, action in items:
+        menu.append(label, action)
     menu.append(strings.ABOUT, "app.about")
     return Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True)
+
+
+def _expander(title: str, child: Gtk.Widget) -> Gtk.Expander:
+    return Gtk.Expander(label=title, child=child)
 
 
 def _start_button(modes: Modes) -> Gtk.Button:
@@ -165,6 +179,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.mode_stack.add_named(self.migrate.nav, Mode.MIGRATE.value)
         self._quit_confirmed = False
         self.connect("close-request", self._on_close_request)
+        open_request = Gio.SimpleAction.new("open-request", None)
+        open_request.connect("activate", lambda *_: self._open_request())
+        self.add_action(open_request)
 
         flow.connect(self._render)
         controller.connect_drives(self._render_drives)
@@ -222,11 +239,8 @@ class MainWindow(Adw.ApplicationWindow):
         box.append(group)
 
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
-        open_button = _pill(strings.OPEN_REQUEST)
-        open_button.connect("clicked", lambda *_: self._open_request())
         self.continue_button = _pill(strings.CONTINUE, "suggested-action")
         self.continue_button.connect("clicked", lambda *_: self._continue())
-        buttons.append(open_button)
         buttons.append(self.continue_button)
         self.choose_stack.add_named(_scrolled(box), "content")
 
@@ -235,7 +249,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.choose_view.add_bottom_bar(buttons)
         self.choose_view.set_reveal_bottom_bars(False)
         header.pack_start(_start_button(self.modes))
-        header.pack_end(_menu_button())
+        header.pack_end(_menu_button((strings.OPEN_REQUEST, "win.open-request")))
         return page
 
     def _build_destination(self) -> Adw.NavigationPage:
@@ -270,12 +284,31 @@ class MainWindow(Adw.ApplicationWindow):
         self.source_label = _label("", "dim-label")
         self.progress_bar = Gtk.ProgressBar(margin_top=18)
         self.percent_label = _label("", "numeric", "dim-label")
+        self.detail_label = _label("", "numeric")
         self.hint_label = _label("", "caption", "dim-label")
+        self.parts_box = Gtk.Box(spacing=18, halign=Gtk.Align.CENTER, margin_top=18)
+        self.part_marks: dict[Part, Gtk.Stack] = {}
+        self.part_items: dict[Part, Gtk.Box] = {}
+        self.part_labels: dict[Part, Gtk.Label] = {}
+        for part, text in _PART_LABELS.items():
+            mark = Gtk.Stack()
+            mark.add_css_class("stage-mark")
+            mark.add_named(_label("✓", "success", wrap=False), "done")
+            mark.add_named(_label("●", "accent", wrap=False), "now")
+            mark.add_named(_label("○", "dim-label", wrap=False), "todo")
+            label = _label(text, wrap=False)
+            item = Gtk.Box(spacing=6)
+            item.append(mark)
+            item.append(label)
+            self.parts_box.append(item)
+            self.part_marks[part] = mark
+            self.part_items[part] = item
+            self.part_labels[part] = label
         self.cancel_button = _pill(strings.CANCEL)
         self.cancel_button.set_margin_top(18)
         self.cancel_button.connect("clicked", lambda *_: self.controller.cancel())
         for widget in (self.stage_label, self.source_label, self.progress_bar, self.percent_label,
-                       self.hint_label, self.cancel_button):
+                       self.detail_label, self.hint_label, self.parts_box, self.cancel_button):
             box.append(widget)
         page, _header = _page("progress", strings.APP_NAME, Adw.Clamp(maximum_size=480, child=box), can_pop=False)
         return page
@@ -296,12 +329,14 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _build_error(self) -> Adw.NavigationPage:
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
-        retry = _pill(strings.TRY_AGAIN, "suggested-action")
-        retry.connect("clicked", lambda *_: self.flow.retry())
+        self.retry_button = _pill(strings.TRY_AGAIN)
+        self.retry_button.connect("clicked", lambda *_: self.flow.retry())
+        self.choose_another_button = _pill(strings.CHOOSE_ANOTHER, "suggested-action")
+        self.choose_another_button.connect("clicked", lambda *_: self.flow.choose_another())
         details = _pill(strings.SHOW_DETAILS)
         details.connect("clicked", lambda *_: self.show_details())
-        buttons.append(retry)
-        buttons.append(details)
+        for widget in (self.choose_another_button, self.retry_button, details):
+            buttons.append(widget)
         self.error_status = Adw.StatusPage(icon_name="dialog-error-symbolic", child=buttons)
         page, _header = _page("error", strings.APP_NAME, self.error_status, can_pop=False)
         return page
@@ -415,8 +450,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._drive_rows = []
         self.no_drives_row.set_visible(not drives)
         for choice in drives:
-            row = Adw.ActionRow(title=choice.label, activatable=True)
-            row.set_subtitle(f"{format_size(choice.size_bytes)} · {strings.DRIVE_BUS.get(choice.drive.bus, strings.DRIVE_BUS['other'])}")
+            row = Adw.ActionRow(title=GLib.markup_escape_text(choice.label), activatable=True)
+            kind = f"{format_size(choice.size_bytes)} · {strings.DRIVE_BUS.get(choice.drive.bus, strings.DRIVE_BUS['other'])}"
+            row.set_subtitle(GLib.markup_escape_text(f"{choice.summary}\n{kind}" if choice.summary else kind))
             row.add_prefix(Gtk.Image(icon_name="media-removable-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, c=choice: self.confirm_erase(c))
@@ -430,14 +466,49 @@ class MainWindow(Adw.ApplicationWindow):
         fraction = flow.fraction
         if fraction is not None:
             self.progress_bar.set_fraction(fraction)
-            self.percent_label.set_label(strings.PROGRESS_PERCENT.format(percent=int(fraction * 100)))
-        else:
-            self.percent_label.set_label("")
-        if isinstance(flow.destination, FileDestination):
+        # The build has no single percentage: its phases each count their
+        # own steps. Name the phase instead.
+        building = flow.stage is Stage.BUILDING
+        show_percent = fraction is not None and not building
+        self.percent_label.set_label(strings.PROGRESS_PERCENT.format(percent=int(fraction * 100)) if show_percent else "")
+        self.detail_label.set_label(self._progress_detail())
+        if building:
+            self.hint_label.set_label(strings.BUILD_HINT)
+        elif isinstance(flow.destination, FileDestination):
             self.hint_label.set_label(strings.PROGRESS_SAVE.format(path=flow.destination.path))
         else:
             self.hint_label.set_label(strings.PROGRESS_KEEP_PLUGGED)
+        parts = flow.parts
+        now = parts.index(flow.part) if flow.part in parts else -1
+        for part, item in self.part_items.items():
+            item.set_visible(part in parts)
+            if part not in parts:
+                continue
+            index = parts.index(part)
+            state = "done" if index < now else "now" if index == now else "todo"
+            self.part_marks[part].set_visible_child_name(state)
+            if state == "now":
+                self.part_labels[part].add_css_class("heading")
+            else:
+                self.part_labels[part].remove_css_class("heading")
+            item.set_tooltip_text(strings.PART_DONE if state == "done" else strings.PART_NOW if state == "now" else None)
         self.cancel_button.set_sensitive(flow.stage is not Stage.CANCELLING)
+
+    def _progress_detail(self) -> str:
+        """The line under the bar: the build phase, or how much is
+        downloaded and about how long it takes."""
+        flow, progress = self.flow, self.flow.progress
+        step = flow.build_step
+        if step is not None:
+            number, count, phase = step
+            return strings.PROGRESS_STEP.format(current=number, total=count, name=strings.BUILD_PHASES[phase])
+        if flow.stage is not Stage.DOWNLOADING or progress is None or progress.total <= 0 or progress.unit != "bytes":
+            return ""
+        parts = [strings.PROGRESS_BYTES.format(current=format_size(progress.current), total=format_size(progress.total))]
+        seconds = flow.seconds_left
+        if seconds is not None:
+            parts.append(strings.TIME_LEFT_SOON if seconds < 60 else strings.time_left(round(seconds / 60)))
+        return " · ".join(parts)
 
     def _set_pulsing(self, pulsing: bool) -> None:
         if pulsing and not self._pulse_id:
@@ -466,9 +537,16 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _render_error(self) -> None:
         error = self.flow.error
-        kind = error.kind if error else ""
-        self.error_status.set_title(strings.ERROR_TITLE.get(kind, strings.ERROR_TITLE_FALLBACK))
-        self.error_status.set_description(GLib.markup_escape_text(error.message if error else ""))
+        title, body = error_text(error)
+        self.error_status.set_title(title)
+        self.error_status.set_description(GLib.markup_escape_text(body))
+        # A stale image does not get better on a retry right away.
+        mismatch = error is not None and error.kind == "image-mismatch"
+        self.choose_another_button.set_visible(mismatch)
+        if mismatch:
+            self.retry_button.remove_css_class("suggested-action")
+        else:
+            self.retry_button.add_css_class("suggested-action")
 
     def _on_popped(self, _nav, page) -> None:
         if page.get_tag() == "destination" and self.flow.step is Step.DESTINATION:
@@ -543,10 +621,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def confirm_erase(self, choice: DriveChoice) -> None:
         source = self.flow.source
+        body = strings.ERASE_BODY_CONTENTS.format(summary=choice.summary) if choice.summary else strings.ERASE_BODY
         if source is not None and source.digest:
-            body = strings.ERASE_BODY_CELL.format(digest=source.digest)
-        else:
-            body = strings.ERASE_BODY
+            body = f"{body} {strings.ERASE_CELL.format(digest=source.digest)}"
         dialog = Adw.AlertDialog(
             heading=strings.ERASE_HEADING.format(name=choice.label, size=format_size(choice.size_bytes)),
             body=body,
@@ -629,7 +706,8 @@ _MIGRATE_PAGES = {
 
 
 class MigratePages:
-    """The "Move this computer to TunaOS" pages, rendered from MigrateFlow."""
+    """The "Move this computer to TunaOS" pages, rendered from MigrateFlow.
+    Tool output stays under "Technical details" and "Show details"."""
 
     def __init__(self, window: MainWindow, flow: MigrateFlow, controller: MigrateController) -> None:
         self.window = window
@@ -637,8 +715,8 @@ class MigratePages:
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
         self._rendered_offers: list[Offer] | None = None
-        self.offer_rows: list[Adw.ActionRow] = []
-        self._reason_rows: list[Adw.ActionRow] = []
+        self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
+        self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
         self.nav = Adw.NavigationView()
         self.pages = {
             "m-start": self._build_start(),
@@ -681,6 +759,9 @@ class MigratePages:
         self.no_offers_row = Adw.ActionRow(title=strings.MIGRATE_NO_OFFERS)
         self.offers_group.add(self.no_offers_row)
         box.append(self.offers_group)
+        self.experimental_group = Adw.PreferencesGroup(
+            title=strings.MIGRATE_EXPERIMENTAL, description=strings.MIGRATE_EXPERIMENTAL_DESCRIPTION)
+        box.append(self.experimental_group)
         self.start_stack.add_named(_scrolled(box), "choose")
 
         page, header = _page("m-start", strings.MODE_MIGRATE, self.start_stack, can_pop=False)
@@ -696,19 +777,29 @@ class MigratePages:
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
-        self.verdict_group = Adw.PreferencesGroup()
+        verdict_group = Adw.PreferencesGroup()
         self.verdict_row = Adw.ActionRow()
         self.verdict_icon = Gtk.Image()
         self.verdict_row.add_prefix(self.verdict_icon)
-        self.verdict_group.add(self.verdict_row)
-        box.append(self.verdict_group)
-        plan_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
-        self.plan_label = _label("", "monospace", xalign=0)
-        self.plan_label.set_selectable(True)
+        verdict_group.add(self.verdict_row)
+        box.append(verdict_group)
+
+        self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
+        self.summary_rows: list[Adw.ActionRow] = []
+        for icon in ("folder-symbolic", "view-app-grid-symbolic", "system-reboot-symbolic", "edit-undo-symbolic"):
+            row = Adw.ActionRow()
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            self.summary_group.add(row)
+            self.summary_rows.append(row)
+        box.append(self.summary_group)
         self.plan_error = _label("", "error", xalign=0)
-        plan_group.add(self.plan_label)
-        plan_group.add(self.plan_error)
-        box.append(plan_group)
+        box.append(self.plan_error)
+
+        self.technical_label = _label("", "monospace", "caption", xalign=0)
+        self.technical_label.set_selectable(True)
+        self.technical_label.set_margin_top(6)
+        self.technical = _expander(strings.TECHNICAL_DETAILS, self.technical_label)
+        box.append(self.technical)
         self.review_stack.add_named(_scrolled(box), "review")
 
         self.review_continue = _pill(strings.CONTINUE, "suggested-action")
@@ -741,41 +832,63 @@ class MigratePages:
         return page
 
     def _build_running(self) -> Adw.NavigationPage:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=12, margin_end=12,
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=24, margin_end=24,
                       margin_top=24, margin_bottom=12)
-        self.running_label = _label("", "title-2")
+        self.running_label = _label("", "title-1")
         box.append(self.running_label)
-        box.append(Gtk.Spinner(spinning=True, width_request=24, height_request=24, halign=Gtk.Align.CENTER))
-        box.append(_label(strings.MIGRATE_RUNNING_HINT, "dim-label"))
+        self.running_bar = Gtk.ProgressBar(margin_top=18)
+        box.append(self.running_bar)
+        stage_row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        stage_row.append(Gtk.Spinner(spinning=True))
+        self.running_stage = _label("", "numeric")
+        stage_row.append(self.running_stage)
+        box.append(stage_row)
+        box.append(_label(strings.MIGRATE_RUNNING_HINT, "caption", "dim-label"))
         self.log_buffer = Gtk.TextBuffer()
         self.log_view = Gtk.TextView(buffer=self.log_buffer, editable=False, monospace=True,
                                      wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=8, bottom_margin=8,
                                      left_margin=8, right_margin=8)
         self._log_end = self.log_buffer.create_mark("end", self.log_buffer.get_end_iter(), False)
-        scroller = Gtk.ScrolledWindow(child=self.log_view, vexpand=True)
+        scroller = Gtk.ScrolledWindow(child=self.log_view, vexpand=True, height_request=200, margin_top=6)
         scroller.add_css_class("card")
-        box.append(scroller)
-        page, _header = _page("m-running", strings.MODE_MIGRATE, box, can_pop=False)
+        self.log_expander = _expander(strings.SHOW_DETAILS, scroller)
+        self.log_expander.set_margin_top(18)
+        box.append(self.log_expander)
+        page, _header = _page("m-running", strings.MODE_MIGRATE, Adw.Clamp(maximum_size=600, child=box),
+                              can_pop=False)
         return page
 
     def _build_done(self) -> Adw.NavigationPage:
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         reboot = _pill(strings.MIGRATE_REBOOT, "suggested-action")
         reboot.connect("clicked", lambda *_: self.controller.reboot())
+        self.restart_later_button = _pill(strings.MIGRATE_RESTART_LATER)
+        self.restart_later_button.connect("clicked", lambda *_: self.window.close())
+        buttons.append(reboot)
+        buttons.append(self.restart_later_button)
         self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", title=strings.MIGRATE_DONE_TITLE,
-                                          child=reboot)
+                                          child=buttons)
         self.done_status.add_css_class("done-page")
         page, _header = _page("m-done", strings.MODE_MIGRATE, self.done_status, can_pop=False)
         return page
 
     def _build_failed(self) -> Adw.NavigationPage:
-        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
-        other = _pill(strings.MIGRATE_OTHER_SYSTEM, "suggested-action")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
+        self.failed_retry = _pill(strings.TRY_AGAIN, "suggested-action")
+        self.failed_retry.connect("clicked", lambda *_: self.controller.retry())
+        other = _pill(strings.MIGRATE_OTHER_SYSTEM)
         other.connect("clicked", lambda *_: self.controller.back())
         details = _pill(strings.SHOW_DETAILS)
         details.connect("clicked", lambda *_: self.window.show_details(self.controller.details))
-        buttons.append(other)
-        buttons.append(details)
-        self.failed_status = Adw.StatusPage(icon_name="dialog-error-symbolic", child=buttons)
+        for widget in (self.failed_retry, other, details):
+            box.append(widget)
+        self.failed_reason = _label("", "monospace", "caption")
+        self.failed_reason.set_selectable(True)
+        self.failed_technical = _expander(strings.TECHNICAL_DETAILS, self.failed_reason)
+        self.failed_technical.set_halign(Gtk.Align.CENTER)
+        self.failed_technical.set_margin_top(12)
+        box.append(self.failed_technical)
+        self.failed_status = Adw.StatusPage(icon_name="dialog-error-symbolic", child=box)
         page, _header = _page("m-failed", strings.MODE_MIGRATE, self.failed_status, can_pop=False)
         return page
 
@@ -807,58 +920,89 @@ class MigratePages:
             self.start_button.set_label(strings.MIGRATE_START.format(name=name))
             self.confirm_entry.set_text("")
             self._update_confirm()
-        elif step is MigrateStep.RUNNING and entering:
-            self.running_label.set_label(strings.MIGRATE_RUNNING.format(name=name))
-            self.log_buffer.set_text("")
+        elif step is MigrateStep.RUNNING:
+            if entering:
+                self.running_label.set_label(strings.MIGRATE_RUNNING.format(name=name))
+                self.log_buffer.set_text("")
+                self.log_expander.set_expanded(False)
+            stage = strings.MIGRATE_STAGES[flow.run_stage].format(name=name)
+            self.running_stage.set_label(
+                strings.PROGRESS_STEP.format(current=flow.run_stage + 1, total=RUN_STAGE_COUNT, name=stage))
+            self.running_bar.set_fraction(flow.run_stage / RUN_STAGE_COUNT)
         elif step is MigrateStep.DONE:
-            self.done_status.set_description(GLib.markup_escape_text(strings.MIGRATE_DONE_BODY.format(name=name)))
+            body = f"{strings.MIGRATE_DONE_BODY.format(name=name)}\n\n{strings.MIGRATE_WAY_BACK}"
+            self.done_status.set_description(GLib.markup_escape_text(body))
         elif step is MigrateStep.FAILED:
-            self.failed_status.set_title(strings.MIGRATE_FAILED_TITLE.format(name=name))
-            self.failed_status.set_description(GLib.markup_escape_text(flow.error))
+            title, body = flow.failure_text
+            self.failed_status.set_title(GLib.markup_escape_text(title))
+            self.failed_status.set_description(GLib.markup_escape_text(body))
+            self.failed_retry.set_visible(flow.can_retry)
+            self.failed_reason.set_label(flow.error)
+            self.failed_technical.set_visible(bool(flow.error))
+            self.failed_technical.set_expanded(False)
         _navigate(self.nav, self.pages, _MIGRATE_PAGES[step])
         notice = flow.take_notice()
         if notice is not None:
             self.window.toasts.add_toast(Adw.Toast(title=notice))
 
     def _fill_offers(self, offers: list[Offer]) -> None:
+        """Proven systems first; the experimental ones last, in their own
+        group and tagged."""
         if offers == self._rendered_offers:
             return
         self._rendered_offers = offers
-        for row in self.offer_rows:
-            self.offers_group.remove(row)
+        for row, group in zip(self.offer_rows, self._offer_groups):
+            group.remove(row)
         self.offer_rows = []
+        self._offer_groups = []
         self.no_offers_row.set_visible(not offers)
+        self.experimental_group.set_visible(any(offer.experimental for offer in offers))
         for offer in offers:
             title = f"{offer.emoji} {offer.label}".strip()
             row = Adw.ActionRow(title=GLib.markup_escape_text(title),
                                 subtitle=GLib.markup_escape_text(offer.description), activatable=True)
+            if offer.experimental:
+                tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
+                tag.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(tag)
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, o=offer: self.controller.select(o))
-            self.offers_group.add(row)
+            group = self.experimental_group if offer.experimental else self.offers_group
+            group.add(row)
             self.offer_rows.append(row)
+            self._offer_groups.append(group)
 
     def _render_review(self) -> None:
         flow = self.flow
         scan, plan = flow.scan, flow.plan
-        for row in self._reason_rows:
-            self.verdict_group.remove(row)
-        self._reason_rows = []
+        name = flow.selected.label if flow.selected else ""
+        technical: list[str] = []
         if scan.compatible is None:
             self.verdict_row.set_title(strings.MIGRATE_UNCHECKED)
-            self.verdict_row.set_subtitle(GLib.markup_escape_text(scan.error))
+            plain = scan.error if scan.error == strings.ERROR_HELPER_MISSING else strings.MIGRATE_UNCHECKED_BODY
+            self.verdict_row.set_subtitle(GLib.markup_escape_text(plain))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
-        else:
-            self.verdict_row.set_title(strings.MIGRATE_COMPATIBLE if scan.compatible else strings.MIGRATE_INCOMPATIBLE)
+            technical.append(scan.error)
+        elif scan.compatible:
+            self.verdict_row.set_title(strings.MIGRATE_COMPATIBLE)
             self.verdict_row.set_subtitle("")
-            self.verdict_icon.set_from_icon_name("emblem-ok-symbolic" if scan.compatible else "dialog-warning-symbolic")
-        for reason in scan.reasons:
-            row = Adw.ActionRow(title=GLib.markup_escape_text(reason))
-            self.verdict_group.add(row)
-            self._reason_rows.append(row)
-        self.plan_label.set_label(plan.text)
-        self.plan_label.set_visible(bool(plan.text))
-        self.plan_error.set_label(plan.error)
-        self.plan_error.set_visible(bool(plan.error))
+            self.verdict_icon.set_from_icon_name("emblem-ok-symbolic")
+        else:
+            self.verdict_row.set_title(strings.MIGRATE_INCOMPATIBLE)
+            self.verdict_row.set_subtitle(GLib.markup_escape_text(strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name)))
+            self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        technical.extend(f"- {reason}" for reason in scan.reasons)
+        # What happens to this computer, in plain words; only worth reading
+        # when the move can go ahead.
+        for row, text in zip(self.summary_rows, strings.MIGRATE_SUMMARY):
+            row.set_title(GLib.markup_escape_text(text.format(name=name)))
+        self.summary_group.set_visible(scan.compatible is True and plan.ok)
+        self.plan_error.set_label(plan.error if scan.compatible is True else "")
+        self.plan_error.set_visible(bool(self.plan_error.get_label()))
+        technical.extend(line for line in (plan.text, plan.detail) if line)
+        self.technical_label.set_label("\n".join(line for line in technical if line))
+        self.technical.set_visible(bool(self.technical_label.get_label()))
+        self.technical.set_expanded(False)
         self.review_continue.set_sensitive(flow.can_continue)
         self.review_stack.set_visible_child_name("review")
 

@@ -61,6 +61,37 @@ and every 2 s while the destination page is open. Inside the sandbox `lsblk`
 sees `/sys` but not `/run/udev`, so model/serial can be empty there; the name
 then comes from udisks2 (`Drive.Vendor`/`Model`).
 
+Each drive row and the "Erase?" prompt say what is on the stick. Thus the
+user can see the difference between two sticks: "KINGSTON — contains Photos
+2019 and 1 other item". The labels are `Block.IdLabel` of the disk's volumes
+(partitions and unlocked LUKS devices). The items are the top-level names of
+their mounted filesystems (`Filesystem.MountPoints`), folders first. The app
+lists names only and never opens a file. It skips hidden names and system
+folders (`lost+found`, `System Volume Information`, `$RECYCLE.BIN`).
+
+The Flatpak reads `/run/media` and `/media` read-only for this.
+
+## Progress and errors
+
+The progress page lists the stages Download, Build, Write and Check, and
+marks the current one. Saving a file has no Write or Check. A prepared
+installer image (a cell) has no Build. The helper's `progress.phase` picks
+the stage: `download` is Download; `unpack`, `overlay`, `erofs`, `esp` and
+`iso` are Build; `write` is Write; `verify` is Check.
+
+- Download shows the percentage, the bytes and, after a few seconds, the
+  time left.
+- Build shows the number and the name of the phase (`strings.BUILD_PHASES`)
+  and no percentage.
+- The bar pulses when `total` is 0, and when a phase is at 100 % but the next
+  event has not come. So the page never stays at "99 %" or "100 %" while
+  the helper still works.
+
+A `storage` error with `requiredBytes` and `availableBytes` gives the two
+amounts in GB. An `image-mismatch` error shows the helper's sentence and
+"Try again later, or choose a different system". Then "Choose a different
+system" is the main button.
+
 A built ISO is kept for the session so "Try again" after a failed write does
 not rebuild; it is deleted on quit or when a different system is built.
 
@@ -75,23 +106,38 @@ host's polkit agent asks for the administrator password.
    system, so a failure is retried as `pkexec bootc status --json`; a host
    without bootc fails both without a prompt, and a package host whose bootc
    answers unprivileged with no `status.booted` gets no prompt either. A
-   non-zero exit or no `status.booted` shows "This computer is not a bootc
-   system yet. Write a USB installer instead." with a button to the write
-   mode. A dismissed password prompt shows "Try again" instead.
+   non-zero exit or no `status.booted` shows "This computer runs a system
+   that cannot switch to TunaOS directly. Make a USB installer instead."
+   with a button to the write mode. A dismissed password prompt shows "Try
+   again" instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block, minus the one whose `imageRef` is the booted image.
+   The best-proven entries come first: green on Windows, then verified on
+   macOS, then the rest. The rest are in a separate "Experimental" group at
+   the end, and each one has an "Experimental" tag.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan IMAGE` and
    `bootc-rebase rebase --target-image IMAGE --plan`. The page shows the
-   `Compatible: YES/NO` verdict with its `  - reason` lines and the plan text.
-   The verdict is read from the scan's table: `scan --json` (bootc-migrate
+   verdict as a plain sentence. When the move can go ahead, a "What will
+   happen" list follows. It tells the user that files, settings and Flathub
+   apps stay. It also tells that a restart finishes the move, and that the
+   current system stays in the boot menu.
+   The scan reasons and the plan text are under "Technical details". The
+   verdict is read from the scan's table: `scan --json` (bootc-migrate
    9803b28) does not carry it. Continue is disabled unless the verdict is
    YES and the plan's `Route:` is implemented.
 4. **Confirm**: the user types the system's name or `migrate`.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE`, stdin
-   `/dev/null`; stdout and stderr stream into the log view. Exit 0 offers
-   "Restart now" (`systemctl reboot` on the host, unprivileged through
-   logind); any other exit shows the last stderr line ("Try again" after a
-   dismissed password prompt). Quitting mid-migration asks first.
+   `/dev/null`. A progress bar shows four stages (check, download, install,
+   boot menu), which the app reads from the tool's output markers
+   (`Pulling`, `[phaseN]`, `[deploy]`, `Bootloader:`). stdout and stderr
+   stream into a log under "Show details". Exit 0 offers "Restart now" and
+   "Restart later" (`systemctl reboot` on the host, unprivileged through
+   logind). The page also says that the current system stays in the boot
+   menu as the previous entry. Any other exit shows a plain reason and the
+   next step. The app knows these reasons: no space ("Free up space and try
+   again"), network, and a dismissed password prompt. "Try again" checks
+   the same system again. The last stderr line is under "Technical
+   details". When the user quits during the move, the app asks first.
 
 `bootc-rebase` is bundled as `/app/libexec/bootc-rebase` and run as
 `<app-path>/libexec/bootc-rebase`, `app-path` being the `[Instance]` key of

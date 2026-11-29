@@ -71,3 +71,11 @@ def test_non_events_raise(line):
 def test_bytes_with_invalid_utf8():
     event = parse_event(b'{"event":"log","level":"info","message":"caf\xff"}')
     assert event.message == "caf\ufffd"
+
+
+def test_storage_error_carries_the_space_it_needs():
+    event = parse_event('{"event":"error","kind":"storage","message":"m","requiredBytes":26000000000,'
+                        '"availableBytes":14000000000,"path":"/home/u/.cache/x"}')
+    assert event == protocol.Error("storage", "m", 26_000_000_000, 14_000_000_000, "/home/u/.cache/x")
+    plain = parse_event('{"event":"error","kind":"image-mismatch","message":"Not yet."}')
+    assert (plain.kind, plain.required_bytes, plain.available_bytes, plain.path) == ("image-mismatch", 0, 0, "")

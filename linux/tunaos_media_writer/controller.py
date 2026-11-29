@@ -7,7 +7,9 @@ import hashlib
 import os
 import shlex
 import signal
+from collections.abc import Callable
 from dataclasses import dataclass
+
 from gi.repository import Gio, GLib
 
 from . import protocol, strings
@@ -31,6 +33,7 @@ def test_device_paths() -> frozenset[str]:
 class DriveChoice:
     drive: protocol.Drive
     label: str
+    summary: str = ""  # volume labels and what is on them; "" when unknown
 
     @property
     def size_bytes(self) -> int:
@@ -45,10 +48,47 @@ def drive_label(drive: protocol.Drive, block: BlockInfo | None) -> str:
     return strings.DRIVE_FALLBACK_NAME
 
 
+# Hidden by every file manager, so a user never put them there.
+_SYSTEM_ITEMS = frozenset({"system volume information", "$recycle.bin", "lost+found"})
+
+
+def top_level_items(mount_point: str) -> list[str] | None:
+    """The names at the top of a mounted volume, folders first; None when
+    it cannot be listed. Only names: no file is opened or read."""
+    try:
+        with os.scandir(mount_point) as entries:
+            items = [(not entry.is_dir(follow_symlinks=False), entry.name.casefold(), entry.name)
+                     for entry in entries
+                     if not entry.name.startswith(".") and entry.name.casefold() not in _SYSTEM_ITEMS]
+    except OSError:
+        return None
+    return [name for _is_file, _key, name in sorted(items)]
+
+
+def drive_summary(labels, mount_points, list_items: Callable[[str], list[str] | None] = top_level_items) -> str:
+    """What tells this stick apart: "KINGSTON — contains Photos 2019 and 1
+    other item". "" when there is no label and nothing could be listed."""
+    names = ", ".join(dict.fromkeys(label for label in labels if label))
+    listed = [items for items in map(list_items, mount_points) if items is not None]
+    items = [item for listing in listed for item in listing]
+    if not listed:
+        contents = ""
+    elif not items:
+        contents = strings.DRIVE_CONTAINS_NOTHING
+    elif len(items) == 1:
+        contents = strings.DRIVE_CONTAINS_ONE.format(first=items[0])
+    else:
+        contents = strings.drive_contains_more(items[0], len(items) - 1)
+    if names and contents:
+        return strings.DRIVE_SUMMARY.format(labels=names, contents=contents)
+    return names or contents[:1].upper() + contents[1:]
+
+
 def merge_drives(
     drives,
     lookup: Callable[[str], BlockInfo | None] | None,
     test_paths: frozenset[str] = frozenset(),
+    list_items: Callable[[str], list[str] | None] = top_level_items,
 ) -> list[DriveChoice]:
     """The helper's safety-filtered list, cross-checked against udisks2.
 
@@ -56,6 +96,10 @@ def merge_drives(
     its block device (that is how it gets opened) and does not flag it as a
     system device — except the file-backed test devices named in
     TEST_DEVICES_ENV, which udisks2 always flags as system (loop devices).
+
+    Volume labels and mount points come from udisks2. Without it (test
+    mode) the helper's mount points stand in, and their directory names for
+    the labels: udisks2 names a mount directory after the volume label.
     """
     choices = []
     for drive in drives:
@@ -66,7 +110,13 @@ def merge_drives(
             block = lookup(drive.path)
             if block is None or (block.hint_system and drive.path not in test_paths):
                 continue
-        choices.append(DriveChoice(drive, drive_label(drive, block)))
+        if block is not None:
+            labels, mounts = block.labels, block.mount_points
+        else:
+            mounts = drive.mounted
+            labels = tuple(os.path.basename(m.rstrip("/")) for m in mounts)
+        summary = drive_summary(labels, mounts, list_items)
+        choices.append(DriveChoice(drive, drive_label(drive, block), summary))
     return choices
 
 
@@ -116,7 +166,7 @@ class Controller:
         if code == protocol.EXIT_CANCELLED or (error is not None and error.kind == "cancelled"):
             self.flow.fail("cancelled", "")
         elif error is not None:
-            self.flow.fail(error.kind, error.message)
+            self.flow.fail_with(error)
         else:
             self.flow.fail("engine", strings.ERROR_HELPER_CRASHED)
 

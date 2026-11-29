@@ -13,15 +13,21 @@ from conftest import HERE
 from tunaos_media_writer import migrate, strings
 from tunaos_media_writer.host import Host
 from tunaos_media_writer.migrate import (
+    RUN_STAGE_COUNT,
+    Failure,
     InvalidTransition,
     MigrateFlow,
     MigrateStep,
     Offer,
+    Status,
     Unavailable,
     booted_image,
+    classify_failure,
+    entry_status,
     load_offers,
     parse_scan,
     plan_implemented,
+    run_stage,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
 
@@ -99,6 +105,57 @@ def test_flow_hides_the_booted_image():
     flow.probed(BLUEFIN, OFFERS)
     assert flow.step is MigrateStep.CHOOSE
     assert [o.id for o in flow.visible_offers] == ["dakota"]
+
+
+def test_entry_status_ranks_by_the_best_proof_on_any_platform():
+    green = {"platforms": {"windows-x86_64": {"status": "green"}, "linux": {}}}
+    verified = {"platforms": {"windows-x86_64": {"status": "experimental"}, "macos-arm64": {"verified": True}}}
+    experimental = {"platforms": {"windows-x86_64": {"status": "experimental"}, "linux": {}}}
+    assert [entry_status(e) for e in (green, verified, experimental, {})] == [
+        Status.GREEN, Status.VERIFIED, Status.EXPERIMENTAL, Status.EXPERIMENTAL]
+
+
+def test_offers_list_proven_systems_first_and_experimental_ones_last():
+    offers = [Offer("dakota", "Dakota", "", "", DAKOTA, status=Status.EXPERIMENTAL),
+              Offer("bluefin", "Bluefin", "", "", BLUEFIN, status=Status.GREEN),
+              Offer("grouper", "Grouper", "", "", "g", status=Status.VERIFIED),
+              Offer("bonito", "Bonito", "", "", "b", status=Status.GREEN)]
+    flow = MigrateFlow()
+    flow.probed("", offers)
+    assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "grouper", "dakota"]
+    assert [o.experimental for o in flow.visible_offers] == [False, False, False, True]
+
+
+def test_shipped_catalog_offers_dakota_as_experimental_after_the_rest():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers())
+    ids = [o.id for o in flow.visible_offers]
+    statuses = [o.status for o in flow.visible_offers]
+    assert statuses == sorted(statuses)
+    assert next(o for o in flow.visible_offers if o.id == "dakota").experimental
+    assert ids.index("dakota") > ids.index("yellowfin-gnome")
+
+
+def test_classify_failure():
+    assert classify_failure("No space left on device (os error 28)") is Failure.NO_SPACE
+    assert classify_failure("Error: failed to fetch manifest: dns error") is Failure.NETWORK
+    assert classify_failure("Error: deploy failed") is Failure.OTHER
+    assert classify_failure("") is Failure.OTHER
+
+
+def test_run_stage_follows_both_routes_markers():
+    assert [run_stage(line) for line in (
+        "Route: ostree -> composefs via CoreMigration (implemented)",
+        "Pulling target image: ghcr.io/x...",
+        "[phase2] GET blob",
+        "[deploy] bootc install to-existing-root",
+        "[phase4] pruned 2 dangling /etc symlink(s)",
+        "[phase5] Rebuilding composefs initrd with x support...",
+        "Bootloader: systemd-boot",
+        "[boot-txn] none",
+        "something else",
+    )] == [0, 1, 1, 2, 2, 3, 3, None, None]
+    assert RUN_STAGE_COUNT == len(strings.MIGRATE_STAGES)
 
 
 def test_flow_confirmation_must_match():
@@ -259,6 +316,7 @@ def test_successful_migration_offers_reboot(host, run_until, tmp_path):
     # stdout and stderr both stream into the log view (two pipes: no
     # order between them).
     assert {"phase 1/4: import", "Migration staged. Reboot to finish."} <= set(lines)
+    assert flow.run_stage == RUN_STAGE_COUNT - 1  # the stages followed the output
     ctl.reboot()
     run_until(lambda: ["systemctl", "reboot"] in host.calls())
     assert ["flatpak-spawn", "--host", "systemctl", "reboot"] in host.calls()
@@ -274,12 +332,19 @@ def test_failed_reboot_says_so(host, run_until, monkeypatch):
     assert notices == [strings.MIGRATE_REBOOT_FAILED] and flow.step is MigrateStep.DONE
 
 
-def test_failed_migration_shows_the_last_stderr_line(host, run_until, monkeypatch):
+def test_failed_migration_says_what_to_do_and_can_retry(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_REBASE", "fail")
     flow, ctl, lines = start_migration(host, run_until)
     assert flow.step is MigrateStep.FAILED
     assert flow.error == "No space left on device (os error 28)"
+    name = flow.selected.label
+    assert flow.failure_text == (strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name))
+    assert flow.failure is Failure.NO_SPACE and flow.can_retry
     assert "Error: deploy failed" in lines
+    ctl.retry()  # checks the same system again
+    assert flow.step is MigrateStep.CHECKING and flow.selected.image_ref == DAKOTA
+    run_until(lambda: flow.step is not MigrateStep.CHECKING)
+    assert flow.step is MigrateStep.REVIEW
     ctl.back()
     assert flow.step is MigrateStep.CHOOSE
 
@@ -290,4 +355,5 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
     ctl.start("Dakota")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
-    assert (flow.step, flow.error) == (MigrateStep.FAILED, strings.MIGRATE_PERMISSION)
+    assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
+    assert flow.failure_text[1] == strings.MIGRATE_PERMISSION

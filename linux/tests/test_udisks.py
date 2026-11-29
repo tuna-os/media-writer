@@ -50,7 +50,7 @@ class Manager:
         return next((o for o in self.objects if o.path == path), None)
 
 
-def block(name, drive="/", hint_system=False, mounts=(), table=None, backing="/", cleartext=None):
+def block(name, drive="/", hint_system=False, mounts=(), table=None, backing="/", cleartext=None, label=""):
     ifaces = {
         "Block": {
             "Device": bytestring(f"/dev/{name}"),
@@ -59,6 +59,7 @@ def block(name, drive="/", hint_system=False, mounts=(), table=None, backing="/"
             "Drive": GLib.Variant("o", drive),
             "HintSystem": GLib.Variant("b", hint_system),
             "CryptoBackingDevice": GLib.Variant("o", backing),
+            "IdLabel": GLib.Variant("s", label),
         }
     }
     if table:
@@ -77,13 +78,13 @@ def stick():
     return [
         drive,
         block("sdb", drive.path, mounts=None),
-        block("sdb1", drive.path, mounts=["/run/media/u/STICK"], table=disk),
+        block("sdb1", drive.path, mounts=["/run/media/u/STICK"], table=disk, label="KINGSTON"),
         block("sdb2", drive.path, mounts=None, table=disk, cleartext=f"{ROOT}/block_devices/dm_2d0"),
-        block("dm_2d0", mounts=["/run/media/u/secret"], backing=f"{ROOT}/block_devices/sdb2"),
+        block("dm_2d0", mounts=["/run/media/u/secret"], backing=f"{ROOT}/block_devices/sdb2", label="secret"),
         block("sdb3", drive.path, mounts=[], table=disk),
         block("nvme0n1", f"{ROOT}/drives/Samsung", hint_system=True, mounts=None),
         block("nvme0n1p2", f"{ROOT}/drives/Samsung", hint_system=True, mounts=["/"],
-              table=f"{ROOT}/block_devices/nvme0n1"),
+              table=f"{ROOT}/block_devices/nvme0n1", label="fedora"),
     ]
 
 
@@ -95,6 +96,12 @@ def test_block_lookup_by_device_and_symlink():
     assert client.block_for_device("/dev/disk/by-id/usb-sdb").object_path == info.object_path
     assert client.block_for_device("/dev/nvme0n1").hint_system
     assert client.block_for_device("/dev/sdz") is None
+
+
+def test_block_lookup_names_the_volumes_on_that_disk_only():
+    info = UDisks(Manager(stick())).block_for_device("/dev/sdb")
+    assert info.labels == ("KINGSTON", "secret")
+    assert info.mount_points == ("/run/media/u/STICK", "/run/media/u/secret")
 
 
 def test_release_plan_unmounts_then_locks_only_that_disk():

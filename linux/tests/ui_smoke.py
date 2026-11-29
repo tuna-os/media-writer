@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.dirname(HERE))
 
 os.environ.setdefault("GSK_RENDERER", "cairo")
-os.environ["FAKE_HELPER_DELAY"] = "0.05"
+os.environ["FAKE_HELPER_DELAY"] = "0.1"
 os.environ["FAKE_HELPER_ISO_BYTES"] = str(8 * 1024 * 1024)
 os.environ["FAKE_HELPER_DIR"] = tempfile.mkdtemp(prefix="mw-smoke-drives-")
 os.environ.pop("FAKE_HELPER_FAIL", None)
@@ -88,8 +88,9 @@ def scenario(app: Application, out: str):
     flow = win.flow
     shot = lambda name: capture(win, os.path.join(out, name + ".png"))  # noqa: E731
     toasts = []
+    shown = []
     add_toast = win.toasts.add_toast
-    win.toasts.add_toast = lambda toast: (toasts.append(toast.get_title()), add_toast(toast))
+    win.toasts.add_toast = lambda toast: (toasts.append(toast.get_title()), shown.append(toast), add_toast(toast))
 
     # Started with --target: the linked system is picked; step 2 waits for the user.
     yield lambda: flow.step is Step.DESTINATION
@@ -100,6 +101,7 @@ def scenario(app: Application, out: str):
     yield lambda: flow.step is Step.CHOOSE
     assert win.selected_desktop() == "gnome", win.selected_desktop()
     shot("1-choose")
+    assert win.lookup_action("open-request") is not None  # "Open a File From iso.tunaos.org…" in the menu
     win.continue_button.emit("clicked")
 
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
@@ -110,6 +112,9 @@ def scenario(app: Application, out: str):
     dialog = win.confirm_dialog
     dialog.emit("response", "erase")
     dialog.force_close()
+
+    yield lambda: flow.stage is Stage.DOWNLOADING and (flow.fraction or 0) > 0.3
+    shot("3-progress-downloading")
 
     yield lambda: flow.stage is Stage.BUILDING and (flow.fraction or 0) > 0.3
     shot("3-progress-building")
@@ -125,8 +130,8 @@ def scenario(app: Application, out: str):
     assert flow.result.verified
     shot("4-done-usb")
 
-    # Error path: the build fails with a network error.
-    os.environ["FAKE_HELPER_FAIL"] = "build:network"
+    # Error paths. Not enough space: the page names both amounts.
+    os.environ["FAKE_HELPER_FAIL"] = "build:storage"
     flow.start_over()
     win.select_desktop("kde")
     win.continue_button.emit("clicked")
@@ -134,6 +139,28 @@ def scenario(app: Application, out: str):
     iso = os.path.join(tempfile.mkdtemp(prefix="mw-smoke-out-"), "tunaos.iso")
     win.save_to(iso)
     yield lambda: flow.step is Step.ERROR
+    assert flow.error.kind == "storage" and flow.error.required_bytes > 0, flow.error
+    shot("5-error-storage")
+    flow.retry()
+    yield lambda: flow.step is Step.DESTINATION
+
+    # The published image does not fit yet: choosing a different system
+    # is the main way on.
+    os.environ["FAKE_HELPER_FAIL"] = "build:image-mismatch"
+    win.save_to(iso)
+    yield lambda: flow.step is Step.ERROR
+    assert win.choose_another_button.get_visible()
+    shot("5-error-image-mismatch")
+    win.choose_another_button.emit("clicked")
+    yield lambda: flow.step is Step.CHOOSE
+
+    # The build fails with a network error.
+    os.environ["FAKE_HELPER_FAIL"] = "build:network"
+    win.continue_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION
+    win.save_to(iso)
+    yield lambda: flow.step is Step.ERROR
+    assert not win.choose_another_button.get_visible()
     shot("5-error")
     win.show_details()
     yield None
@@ -166,6 +193,8 @@ def scenario(app: Application, out: str):
     yield lambda: third.poll() is not None and strings.LINK_INVALID in toasts
     assert flow.step is Step.DESTINATION and flow.source.target_id == LINK_TARGET
     shot("6-link-rejected")
+    for toast in shown:  # keep them off the next pages' screenshots
+        toast.dismiss()
 
     # Move this computer to TunaOS, on the fake host. Not a bootc system:
     # the way out is the USB installer.
@@ -214,6 +243,9 @@ def scenario(app: Application, out: str):
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     shot("7-migrate-review")
+    migrate.technical.set_expanded(True)
+    yield None
+    shot("7-migrate-review-details")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     yield from to_confirm()
@@ -223,6 +255,7 @@ def scenario(app: Application, out: str):
     migrate.start_button.emit("clicked")
     yield lambda: migrate.flow.step is MigrateStep.FAILED
     assert migrate.flow.error == "No space left on device (os error 28)"
+    assert migrate.failed_retry.get_visible()
     shot("7-migrate-failed")
     del os.environ["FAKE_HOST_REBASE"]
     migrate.controller.back()
@@ -233,6 +266,9 @@ def scenario(app: Application, out: str):
     migrate.start_button.emit("clicked")
     yield lambda: len(migrate.flow.log) >= 3
     shot("7-migrate-running")
+    migrate.log_expander.set_expanded(True)
+    yield None
+    shot("7-migrate-running-details")
     win.close()  # asks first while migrating
     yield None
     shot("7-migrate-quit-confirm")
@@ -240,6 +276,7 @@ def scenario(app: Application, out: str):
     win.quit_dialog.force_close()
     yield lambda: migrate.flow.step is MigrateStep.DONE
     del os.environ["FAKE_HOST_DELAY"]
+    assert migrate.restart_later_button.get_visible()
     shot("7-migrate-done")
     app.quit()
 
@@ -291,12 +328,13 @@ def main() -> int:
     status = app.run([sys.argv[0], "--fake-helper", helper, "--target", LAUNCH_TARGET])
     if state["failed"] is not None:
         return 1
-    expected = {"0-link-destination", "1-choose", "2-destination", "2-confirm-erase", "3-progress-building",
-                "3-quit-confirm", "3-progress-writing",
-                "4-done-usb", "5-error", "5-error-details", "4-done-file", "6-link-forwarded", "6-link-rejected",
+    expected = {"0-link-destination", "1-choose", "2-destination", "2-confirm-erase", "3-progress-downloading",
+                "3-progress-building", "3-quit-confirm", "3-progress-writing",
+                "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
+                "4-done-file", "6-link-forwarded", "6-link-rejected",
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-incompatible",
-                "7-migrate-review", "7-migrate-confirm", "7-migrate-failed", "7-migrate-running",
-                "7-migrate-quit-confirm", "7-migrate-done"}
+                "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
+                "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}
     if missing:
         print(f"missing screenshots: {sorted(missing)}", file=sys.stderr)

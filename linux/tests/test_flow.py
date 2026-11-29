@@ -1,16 +1,19 @@
 import pytest
 
-from tunaos_media_writer import protocol
+from tunaos_media_writer import protocol, strings
 from tunaos_media_writer.catalog import Catalog
 from tunaos_media_writer.flow import (
+    BUILD_PHASE_ORDER,
     DriveDestination,
     FileDestination,
     Flow,
     InvalidTransition,
     Notice,
+    Part,
     Source,
     Stage,
     Step,
+    error_text,
     stage_for_phase,
 )
 
@@ -234,3 +237,91 @@ def test_open_target_cell_waits_for_catalog(catalog_event):
     assert flow.pending_target == ("yellowfin:gnome:linux/amd64", CELL, DIGEST)
     flow.catalog_loaded(Catalog.from_event(catalog_event))
     assert flow.source is not None and flow.source.cell == CELL
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_stage_list_marks_the_running_stage():
+    flow = at_destination()
+    flow.start(DriveDestination(DRIVE, "Stick"))
+    assert flow.parts == [Part.DOWNLOAD, Part.BUILD, Part.WRITE, Part.CHECK] and flow.part is Part.DOWNLOAD
+    flow.on_progress(progress("unpack"))
+    assert flow.part is Part.BUILD
+    flow.build_done(protocol.Done(path="/x.iso"))
+    assert flow.part is Part.WRITE  # waiting for permission to write
+    flow.on_progress(progress("verify"))
+    flow.cancel()
+    assert flow.part is Part.CHECK  # kept while cancelling
+
+    saving = at_destination()
+    saving.start(FileDestination("/x.iso"))
+    assert saving.parts == [Part.DOWNLOAD, Part.BUILD]
+
+    cell = Flow()
+    cell.catalog_loaded(Catalog([], [], []))
+    cell.choose(Source(label="L", save_name="x.img", target_id="t", cell="ghcr.io/x:y"))
+    cell.start(DriveDestination(DRIVE, "Stick"))
+    assert cell.parts == [Part.DOWNLOAD, Part.WRITE, Part.CHECK]
+    cell.on_progress(progress("iso"))
+    assert cell.part is Part.DOWNLOAD  # fetching a prepared image builds nothing
+
+
+def test_build_names_its_phase_and_never_sits_at_100_percent():
+    flow = at_destination()
+    flow.start(FileDestination("/x.iso"))
+    flow.on_progress(progress("download", 99, 100))
+    assert flow.fraction == 0.99 and flow.build_step is None
+    flow.on_progress(progress("download", 100, 100))
+    assert flow.fraction is None  # done downloading, still working: pulse
+    flow.on_progress(progress("erofs", 0, 0))
+    assert flow.stage is Stage.BUILDING and flow.fraction is None
+    assert flow.build_step == (3, len(BUILD_PHASE_ORDER), "erofs")
+    flow.on_progress(progress("iso", 4, 4))
+    assert flow.fraction is None and flow.build_step == (5, 5, "iso")
+
+
+def test_download_time_left():
+    clock = Clock()
+    flow = Flow(clock)
+    flow.catalog_loaded(Catalog([], [], []))
+    flow.choose(SOURCE)
+    flow.start(FileDestination("/x.iso"))
+    flow.on_progress(protocol.Progress("download", 100, 1100, "bytes"))
+    assert flow.seconds_left is None
+    clock.now += 2
+    flow.on_progress(protocol.Progress("download", 300, 1100, "bytes"))
+    assert flow.seconds_left is None  # too early to tell
+    clock.now += 3
+    flow.on_progress(protocol.Progress("download", 600, 1100, "bytes"))
+    assert flow.seconds_left == pytest.approx(5.0)  # 500 bytes in 5 s, 500 to go
+    flow.on_progress(progress("unpack"))
+    assert flow.seconds_left is None
+
+
+def test_error_text_names_the_space_and_the_next_step():
+    storage = protocol.Error("storage", "raw", required_bytes=25_100_000_000, available_bytes=14_900_000_000,
+                             path="/c")
+    amounts = strings.ERROR_STORAGE_AMOUNTS.format(required=26, available=14)
+    assert error_text(storage) == (strings.ERROR_TITLE["storage"], f"{amounts} {strings.ERROR_STORAGE_NEXT}")
+    assert error_text(protocol.Error("storage", "Out of space.")) == (strings.ERROR_TITLE["storage"], "Out of space.")
+    title, body = error_text(protocol.Error("image-mismatch", "The installer is out of date."))
+    assert title == strings.ERROR_TITLE["image-mismatch"]
+    assert body == f"The installer is out of date. {strings.ERROR_IMAGE_MISMATCH_NEXT}"
+    assert error_text(protocol.Error("new-kind", "m")) == (strings.ERROR_TITLE_FALLBACK, "m")
+    assert error_text(None) == (strings.ERROR_TITLE_FALLBACK, "")
+
+
+def test_fail_with_keeps_the_whole_event_and_choose_another():
+    flow = at_destination()
+    flow.start(DriveDestination(DRIVE, "Stick"))
+    error = protocol.Error("storage", "m", 2, 1, "/c")
+    flow.fail_with(error)
+    assert flow.step is Step.ERROR and flow.error is error
+    flow.choose_another()
+    assert flow.step is Step.CHOOSE and flow.error is None and flow.destination is None

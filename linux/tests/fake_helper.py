@@ -61,22 +61,41 @@ def delay():
 
 
 def maybe_fail(subcommand, at):
+    """Fail as FAKE_HELPER_FAIL says once `at` is true; an image mismatch
+    fails at the first call, before anything is downloaded."""
     spec = os.environ.get("FAKE_HELPER_FAIL", "")
-    if spec.startswith(subcommand + ":") and at:
-        kind = spec.split(":", 1)[1]
-        messages = {
-            "network": "Could not reach ghcr.io. Check your internet connection.",
-            "storage": "Building needs 9 GB of free space, but only 3 GB is available.",
-            "verify-mismatch": "What was read back from the USB stick does not match the ISO.",
-            "device-changed": "The USB stick changed since it was selected.",
-        }
-        fail(kind, messages.get(kind, "The engine failed."))
+    kind = spec.split(":", 1)[1] if spec.startswith(subcommand + ":") else ""
+    if not kind or not (at or kind == "image-mismatch"):
+        return
+    messages = {
+        "network": "Could not reach ghcr.io. Check your internet connection.",
+        "storage": "This needs about 26 GB free in ~/.cache/tunaos-media-writer; there is 14 GB.",
+        "verify-mismatch": "What was read back from the USB stick does not match the ISO.",
+        "device-changed": "The USB stick changed since it was selected.",
+        "image-mismatch": "The published installer does not fit this system yet.",
+    }
+    extra = {}
+    if kind == "storage":
+        extra = {"requiredBytes": 26_000_000_000, "availableBytes": 14_200_000_000,
+                 "path": os.path.join(fake_dir(), "cache")}
+    emit("error", kind=kind, message=messages.get(kind, "The engine failed."), **extra)
+    sys.exit(1)
 
 
 def fake_dir():
     path = os.environ.get("FAKE_HELPER_DIR") or os.path.join(tempfile.gettempdir(), f"tunaos-fake-helper-{os.getuid()}")
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def stick_mount():
+    """A stand-in for the stick's mounted volume, with a user's files on it."""
+    mount = os.path.join(fake_dir(), "media", "KINGSTON")
+    os.makedirs(os.path.join(mount, "Photos 2019"), exist_ok=True)
+    os.makedirs(os.path.join(mount, "System Volume Information"), exist_ok=True)
+    with open(os.path.join(mount, "Resume-final.docx"), "a", encoding="utf-8"):
+        pass
+    return mount
 
 
 def drives():
@@ -92,7 +111,7 @@ def drives():
             "sizeBytes": 32015679488,
             "bus": "usb",
             "removable": True,
-            "mounted": ["/run/media/user/STICK"],
+            "mounted": [stick_mount()],
             "systemDisk": False,
         }
     ]
@@ -124,6 +143,7 @@ def cmd_build(args):
     # Forward compatibility: unknown events and stray lines must be ignored.
     emit("future-event", detail="ignored by protocol v1 GUIs")
     print("not json", flush=True)
+    maybe_fail("build", False)  # an image mismatch is found before the download
     total = 40 * CHUNK
     for current in range(0, total + 1, 4 * CHUNK):
         emit("progress", phase="download", current=current, total=total, unit="bytes", message="Downloading")

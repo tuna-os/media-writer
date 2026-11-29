@@ -23,6 +23,7 @@ from .helper import LineProcess
 from .host import PKEXEC_DISMISSED, PKEXEC_NOT_AUTHORIZED, Host
 from .migrate import (
     CATALOG_PATH,
+    Failure,
     MigrateFlow,
     MigrateStep,
     Offer,
@@ -170,6 +171,12 @@ class MigrateController:
             self._stop_checks()
         self.flow.back()
 
+    def retry(self) -> None:
+        """After a failed move: check the same system again, then review."""
+        offer = self.flow.selected
+        self.flow.back()
+        self.select(offer)
+
     # -- migrate -----------------------------------------------------
     def start(self, confirmation: str) -> None:
         self.flow.start(confirmation)
@@ -187,7 +194,7 @@ class MigrateController:
             if code == 0:
                 self.flow.finished(True)
             elif code == PKEXEC_DISMISSED:
-                self.flow.finished(False, strings.MIGRATE_PERMISSION)
+                self.flow.finished(False, last_line(stderr), Failure.PERMISSION)
             else:
                 self.flow.finished(False, last_line(stderr))
 
@@ -197,7 +204,7 @@ class MigrateController:
             proc.start()
         except GLib.Error as exc:
             self.details.append(f"$ {' '.join(argv)}\n{exc.message}")
-            self.flow.finished(False, strings.ERROR_HELPER_MISSING)
+            self.flow.finished(False, exc.message, Failure.INCOMPLETE)
             return
         self._job = proc
 

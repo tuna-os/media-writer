@@ -10,8 +10,8 @@ import pytest
 from conftest import FAKE_HELPER
 from tunaos_media_writer import protocol, strings
 from tunaos_media_writer.catalog import Catalog
-from tunaos_media_writer.controller import Controller, merge_drives
-from tunaos_media_writer.flow import DriveDestination, FileDestination, Flow, Notice, Source, Stage, Step
+from tunaos_media_writer.controller import Controller, drive_summary, merge_drives, top_level_items
+from tunaos_media_writer.flow import DriveDestination, FileDestination, Flow, Notice, Source, Stage, Step, error_text
 from tunaos_media_writer.udisks import BlockInfo, OpenFailure
 
 HELPER = [sys.executable, FAKE_HELPER]
@@ -183,15 +183,32 @@ def test_build_error_then_write_retry_reuses_iso(fake_env, run_until, monkeypatc
     assert not os.path.exists(ctl.iso_path_for(SOURCE))
 
 
-def test_build_failure(fake_env, run_until, monkeypatch):
+def test_build_failure_keeps_the_storage_amounts(fake_env, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HELPER_FAIL", "build:storage")
     flow, ctl = controller(fake_env)
     to_destination(flow, ctl, run_until)
     ctl.start(FileDestination(str(fake_env / "x.iso")))
     run_until(lambda: flow.step is not Step.PROGRESS)
     assert (flow.step, flow.error.kind) == (Step.ERROR, "storage")
-    assert "9 GB" in flow.error.message
+    assert (flow.error.required_bytes, flow.error.available_bytes) == (26_000_000_000, 14_200_000_000)
+    assert error_text(flow.error)[1].startswith(strings.ERROR_STORAGE_AMOUNTS.format(required=26, available=14))
     assert not (fake_env / "x.iso").exists()
+
+
+def test_image_mismatch_fails_before_the_download(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_FAIL", "build:image-mismatch")
+    flow, ctl = controller(fake_env)
+    to_destination(flow, ctl, run_until)
+    stages = []
+    flow.connect(lambda f: stages.append(f.stage))
+    ctl.start(FileDestination(str(fake_env / "x.iso")))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert (flow.step, flow.error.kind) == (Step.ERROR, "image-mismatch")
+    assert Stage.DOWNLOADING not in stages
+    title, body = error_text(flow.error)
+    assert title == strings.ERROR_TITLE["image-mismatch"] and body.endswith(strings.ERROR_IMAGE_MISMATCH_NEXT)
+    flow.choose_another()
+    assert flow.step is Step.CHOOSE
 
 
 def test_drives_from_file_and_hotplug_refresh(fake_env, run_until, monkeypatch):
@@ -235,6 +252,51 @@ def test_merge_drives_offers_named_test_devices_despite_system_hint():
 def test_merge_drives_never_offers_system_disks():
     drive = protocol.Drive("usb-1", "/dev/sda", "Disk", 8, "usb", True, system_disk=True)
     assert merge_drives([drive], None) == []
+
+
+def stick(tmp_path, *names):
+    mount = tmp_path / "KINGSTON"
+    mount.mkdir()
+    for name in names:
+        if name.endswith("/"):
+            (mount / name).mkdir()
+        else:
+            (mount / name).write_text("never read")
+    return str(mount)
+
+
+def test_top_level_items_lists_names_folders_first_and_skips_system_items(tmp_path):
+    mount = stick(tmp_path, "Resume-final.docx", "Photos 2019/", ".Trash-1000/", "System Volume Information/",
+                  "lost+found/", "a-note.txt")
+    assert top_level_items(mount) == ["Photos 2019", "a-note.txt", "Resume-final.docx"]
+    assert top_level_items(str(tmp_path / "not-mounted")) is None
+
+
+def test_drive_summary(tmp_path):
+    mount = stick(tmp_path, "Photos 2019/", "Resume-final.docx")
+    assert drive_summary(("KINGSTON",), (mount,)) == "KINGSTON — contains Photos 2019 and 1 other item"
+    assert drive_summary(("KINGSTON", "KINGSTON", "EFI"), ()) == "KINGSTON, EFI"
+    assert drive_summary((), (mount,)) == "Contains Photos 2019 and 1 other item"
+    assert drive_summary(("X",), (mount,), lambda _m: ["One"]) == "X — contains One"
+    assert drive_summary(("X",), (mount,), lambda _m: []) == "X — contains no files"
+    assert drive_summary(("",), (str(tmp_path / "gone"),)) == ""
+
+
+def test_merge_drives_describes_what_is_on_the_stick(tmp_path):
+    mount = stick(tmp_path, "Photos 2019/", "Resume-final.docx", "cv.pdf")
+    drive = protocol.Drive("usb-1", "/dev/sdb", "", 8, "usb", True, ("/run/media/u/IGNORED",))
+    block = BlockInfo("/b", False, "Kingston", "DT", labels=("KINGSTON",), mount_points=(mount,))
+    [choice] = merge_drives([drive], lambda _p: block)
+    assert choice.summary == "KINGSTON — contains Photos 2019 and 2 other items"
+    # Without udisks2 (test mode) the helper's mount points stand in.
+    [plain] = merge_drives([protocol.Drive("usb-1", "/dev/sdb", "Stick", 8, "usb", True, (mount,), False)], None)
+    assert plain.summary == "KINGSTON — contains Photos 2019 and 2 other items"
+
+
+def test_fake_stick_shows_its_label_and_contents(fake_env, run_until):
+    _flow, ctl = controller(fake_env)
+    choice = first_drive(ctl, run_until)
+    assert choice.summary == "KINGSTON — contains Photos 2019 and 1 other item"
 
 
 CELL_SOURCE = Source(label="Cell", save_name="cell.iso", target_id="yellowfin:gnome:linux/amd64",
