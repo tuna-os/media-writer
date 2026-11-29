@@ -275,6 +275,7 @@ test.describe("TunaOS Media Writer beside every route", () => {
     await expect(page.locator("#quick-app-title")).toBeHidden();
     await expect(page.locator("#quick-app-reason")).toBeVisible();
     expect(await page.evaluate(() => document.getElementById("quick-app").nextElementSibling.id)).toBe("quick-under");
+    await expect(page.locator("#quick-space")).toHaveText(/^The app needs about \d+ GB of free disk space to build it\.$/);
   });
 
   test("the build request is this image with its desktop's default apps", async ({ page }) => {
@@ -466,6 +467,10 @@ test.describe("a browser build, start to cancel", () => {
     const size = snapshot.targets.find(t => t.targetKey === QUALIFIED_FOR_SPECS).facts.compressedSize;
     await expect(page.locator("#quick-meta")).toHaveText(new RegExp(
       `^Built in this browser tab, for 64-bit Intel and AMD PCs\\. First you choose where to save the file\\. Then this tab downloads about ${(size / 1e9).toFixed(1)} GB and builds the ISO, roughly \\d+ to \\d+ minutes on a home connection\\. Keep the tab open until it finishes\\.$`));
+    // The helper's storage check (helper/internal/engine/space.go Requirement).
+    const need = Math.ceil((size * 16 + 1342177280) / 1e9);
+    await expect(page.locator("#quick-space")).toHaveText(
+      `Building it needs about ${need} GB of free disk space, in this tab or in the app.`);
   });
 
   test("shows plain progress with Cancel, keeps Media Writer offered, and Cancel stops it", async ({ page }) => {

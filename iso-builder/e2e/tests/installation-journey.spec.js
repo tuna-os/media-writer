@@ -27,7 +27,6 @@ test('review is reversible and does not start an engine',async({page})=>{
  await page.locator('#build').click();
  await expect(page.getByRole('dialog')).toBeVisible();
  await expect(page.locator('#review-back')).toBeFocused();
- await expect(page.locator('#review-apps')).toContainText('not applied');
  await expect(page.locator('#review-target')).toContainText(before);
  await page.keyboard.press('Escape');
  await expect(page.getByRole('dialog')).toBeHidden();

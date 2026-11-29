@@ -7,6 +7,7 @@
 // page.route, so the test does not depend on another repo's main branch.
 const { test, expect } = require("@playwright/test");
 require('./legacy-deployment').useLegacyDeployment(test);
+const { openAppPlanner } = require("./app-planner");
 
 const BREWFILE = [
   'brew "gh"',
@@ -75,7 +76,7 @@ test.describe("curated flatpak sets", () => {
 
   test("adds the app ids of a Brewfile set and drops non-ids", async ({ page }) => {
     await inspectAs(page, "kde");
-    await page.locator("#apps-options > summary").click();
+    await openAppPlanner(page);
     await page.getByText("Add an app collection", { exact: true }).click();
     await page.locator("#curated").click();
     await expect(page.locator("#log")).toContainText("added 2 apps from the Aurora core apps set");
@@ -86,7 +87,7 @@ test.describe("curated flatpak sets", () => {
 
   test("adds the apps of a preinstall set and skips runtimes", async ({ page }) => {
     await inspectAs(page, "niri");
-    await page.locator("#apps-options > summary").click();
+    await openAppPlanner(page);
     await page.getByText("Add an app collection", { exact: true }).click();
     await page.locator("#curated").click();
     await expect(page.locator("#log")).toContainText("added 1 apps from the Zirconium apps set");

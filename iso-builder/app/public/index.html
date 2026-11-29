@@ -330,6 +330,7 @@
       </div>
       <div id="quick-under">
         <p id="quick-meta" class="quick-fine"></p>
+        <p class="quick-fine" id="quick-space" hidden></p>
         <p class="quick-fine" id="quick-pin" hidden></p>
         <p class="quick-fine" id="quick-flatpaks" hidden></p>
         <p class="quick-fine" id="quick-usb">You need a USB stick of 16 GB or larger; everything on it is erased.</p>
@@ -356,7 +357,7 @@
       <p id="quick-next">Next: write the ISO to your USB stick with <a href="https://etcher.balena.io/">balenaEtcher</a> (choose Flash from file). Then <a href="https://tunaos.org/docs/start-from-usb">start the computer from the USB stick</a> and <a href="https://tunaos.org/docs/installer">follow the installer</a>.</p>
       <p id="quick-failed-actions"><a id="quick-alt-prebuilt" class="button">Download the ready-made ISO</a><button type="button" id="quick-alt-local" class="linklike">Build it on your computer instead</button><button type="button" id="quick-retry" class="linklike">Try again</button></p>
     </div>
-    <p class="quick-more"><a href="https://tunaos.org/download">Other ways to install TunaOS</a> · <button type="button" id="quick-customize" class="linklike">Customize apps and settings</button></p>
+    <p class="quick-more"><a href="https://tunaos.org/download">Other ways to install TunaOS</a> · <button type="button" id="quick-customize" class="linklike">Customize settings</button></p>
   </section>
   <a id="quick-back" href="./" hidden>← Simple download</a>
   <div class="experience-switcher"><label for="experience">Experience</label><select id="experience" aria-describedby="experience-help"></select><p id="experience-help" class="helper">Changing experience starts a new setup. Finish any build or save first.</p></div>
@@ -420,7 +421,10 @@
       <p id="hardware-help-status" role="status"></p>
     </details>
   </section>
-  <section class="card" aria-labelledby="apps-heading">
+  <!-- Hidden until the engine applies chosen apps (media-writer#16). The
+       engine only writes them to /LiveOS/flatpak-preload.json, which no live
+       session or installer reads yet. -->
+  <section class="card" id="apps-card" aria-labelledby="apps-heading" hidden>
     <h2 id="apps-heading">Plan your apps <span class="optional">Optional</span></h2>
     <p class="helper">Choose optional apps from Flathub. Your choices are saved as an app request list. These requests are not yet applied to the live image or installed system.</p>
     <details id="apps-options"><summary>Choose apps <span id="fpcount">0 selected</span></summary>
@@ -502,7 +506,6 @@
     <p id="review-target" class="helper"></p>
     <p>This creates a multi-GB ISO file on this computer. Keep this tab open and allow time for downloads and temporary browser storage. The final size and space required depend on the image; available space is not guaranteed.</p>
     <p>Check the selected architecture against your target computer’s specifications. This browser cannot establish its hardware compatibility. Browser build eligibility does not mean this exact output has passed an installation test.</p>
-    <p id="review-apps" class="note"></p>
     <p>The browser does not flash a USB drive. After saving, use a separate writer and follow the system’s installation guide.</p>
     <div class="row"><button id="review-back" class="secondary">Back to setup</button><button id="review-create">Create ISO file</button></div>
   </dialog>

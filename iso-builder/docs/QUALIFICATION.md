@@ -87,6 +87,17 @@ in `iso-qualification/receipts/`. Import its output with
 document and then writes the web copy, the native copy, the fallback in
 `app.js` and the guided catalog. `just test` runs the `--check` form.
 
+The workflow `.github/workflows/iso-builder-catalog-refresh.yml` does this
+every day, and you can also start it by hand. It runs the generator on tunaOS
+`main` with the current snapshot as `--prior`, then runs the import and
+refreshes the helper's embedded copy. If the snapshot entries change, it opens
+or updates a pull request from the branch `iso-builder/catalog-refresh`. The
+generator reads only public data, so the workflow needs no secrets.
+
+GitHub does not start CI for a pull request that `GITHUB_TOKEN` opens. Close
+and reopen that pull request to run CI before you merge it. The repository
+setting "Allow GitHub Actions to create and approve pull requests" must be on.
+
 A target is `qualified` only if a committed receipt names its variant and
 flavor. The receipt image digest must also be the current digest of the
 `linux/amd64` target. A `linux/arm64` target uses the receipt of the

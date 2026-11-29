@@ -19,6 +19,7 @@ const { removeSavePicker, buildFailedSignature } = require("./full-harness");
 const { diagnosticGrantFromEnv, installDiagnosticGrant, strictObservedGrantFromEnv, installStrictObservedGrant, resolveLiveDigests, resolveLiveOverlayPins, catalogEntryFor, pageImageFor, refreshDiagnosticSnapshot, parseGateRefusal, gateRefusalMessage, gateRefusalSummary } = require("./diagnostic-gate");
 const { campaignValue, pairEnvironment, digest: pairDigest } = require("./pair-protocol");
 const CATALOG = require("../../app/public/catalog-snapshot.json");
+const { openAppPlanner } = require("./app-planner");
 
 const SHOTS = process.env.TBOX_E2E_SHOTS
   ? path.resolve(process.env.TBOX_E2E_SHOTS)
@@ -385,7 +386,7 @@ test.describe("iso builder", () => {
     await shot(page, "03-inspected.png");
 
     // Advanced customization panel: per-DE flatpak defaults are prefilled.
-    await page.locator("#apps-options > summary").click();
+    await openAppPlanner(page);
     expect(await page.locator("#fplist input[type=checkbox]").count()).toBeGreaterThan(0);
     await shot(page, "04-advanced.png");
   });

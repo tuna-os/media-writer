@@ -1903,7 +1903,6 @@ $("apps-options")?.addEventListener("toggle", () => {
 $("build").onclick = () => {
   const review = $("build-review");
   $("review-target").textContent = `${$("image").value || selectedDdi?.name || "Selected image"} · ${currentPlatform()}`;
-  $("review-apps").textContent = `${fpCollect().length} app requests. These are not applied to the ISO or installed system.`;
   review.showModal();
   $("review-back").focus();
 };

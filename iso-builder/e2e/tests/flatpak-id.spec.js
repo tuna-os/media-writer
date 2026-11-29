@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { openAppPlanner } = require('./app-planner');
 
 test('URL and Flathub choices use the bounded canonical app ID grammar', async ({ page }) => {
   await page.route('**/wasm_exec.js', r => r.fulfill({ body: '' }));
@@ -6,7 +7,7 @@ test('URL and Flathub choices use the bounded canonical app ID grammar', async (
   const ids = ['org.example.App', 'org.example.-App', 'org.123.App', 'org.bad-name.App', 'org.example.123', 'org.example.App\n'];
   await page.route('**/flathub/search', r => r.fulfill({ json: { hits: ids.map(app_id => ({ app_id, name: app_id })) } }));
   await page.goto('/?flatpaks=' + encodeURIComponent(ids.join(',')));
-  await page.locator('#apps-options > summary').click();
+  await openAppPlanner(page);
   await expect(page.locator('#fplist input:checked')).toHaveCount(2);
   await expect(page.locator('#fplist')).toContainText('org.example.-App');
   await page.locator('#fpsearch').fill('example');

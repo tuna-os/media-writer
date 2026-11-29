@@ -1,5 +1,6 @@
 const {test,expect}=require('@playwright/test');
 require('./legacy-deployment').useLegacyDeployment(test);
+const {openAppPlanner}=require('./app-planner');
 async function inspect(page,ids,image='bonito:gnome') {
  await page.evaluate(ids=>{ window.loadWasm=async()=>{}; window.tboxIntrospect=async()=>JSON.stringify({desktop:'gnome',suggestedFlatpaks:ids}); },ids);
  await page.locator('#image').fill(image); await page.locator('#introspect').click();
@@ -8,7 +9,7 @@ async function inspect(page,ids,image='bonito:gnome') {
 test.beforeEach(async({page})=>{
  await page.route('**/api/v2/search',r=>r.fulfill({json:{hits:[]}}));
  await page.goto('/?customize=1'); await page.getByText('Use a custom container image').click();
- await page.locator('#apps-options > summary').click();
+ await openAppPlanner(page);
 });
 test('inspected defaults prefill, custom none persists, and changed targets offer reset',async({page})=>{
  await inspect(page,['org.example.Alpha']);
@@ -29,7 +30,7 @@ test('inspected defaults prefill, custom none persists, and changed targets offe
 });
 test('an explicit empty share list is preserved',async({page})=>{
  await page.goto('/?image=bonito:gnome&flatpaks=');
- await page.locator('#apps-options > summary').click();
+ await openAppPlanner(page);
  await page.evaluate(()=>{window.loadWasm=async()=>{};window.tboxIntrospect=async()=>JSON.stringify({desktop:'gnome',suggestedFlatpaks:['org.example.Alpha']});});
  await page.locator('#introspect').click();
  await expect(page.locator('#fpdefaults-restore')).toBeEnabled();

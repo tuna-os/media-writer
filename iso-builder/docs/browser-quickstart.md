@@ -32,6 +32,11 @@ depends on evidence, not preference (`app/public/quick-start.js`):
 5. **Build on your computer.** The page shows the local instructions of the
    full builder.
 
+Routes 2, 4 and 5 build the image, so the page states the free disk space
+that a build needs. The estimate is 16 times the size of the compressed
+image, plus 1.25 GiB, rounded up to whole GB. The app uses the same estimate
+before it downloads (`helper/internal/engine/space.go`).
+
 On a phone, the page does not use these routes and offers no ISO. It says
 that you need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger.
 Its button sends the page link to your computer, or copies the link when the
@@ -68,7 +73,7 @@ a TunaOS image, as tunaos.org sends
 (`?image=tuna-os/bonito:kde`, optionally with `&platform=linux/amd64`), opens
 this page on that desktop and base. If the page does not offer that image,
 the link opens the full builder.
-**Customize apps and settings** (or any other URL parameter, such as
+**Customize settings** (or any other URL parameter, such as
 `?customize=1` or a share link) opens the full builder described below, on
 the same image. Cells with a pin hide this link: CI bakes
 the desktop's fixed Flatpak set into the image, so there is nothing to
@@ -81,7 +86,7 @@ Open the full builder ([iso.tunaos.org/?customize=1](https://iso.tunaos.org/?cus
 to choose any image. A cell with a pinned installer image offers
 **Download the installer image**: the tab fetches the image, verifies it,
 and saves one file. The file boots as an ISO and also works with `dd`.
-**Add your apps** and **Advanced settings** stay hidden for that cell, and
+**Advanced settings** stays hidden for that cell, and
 **Build ISO** stays off: CI bakes the fixed app set into the image. Cells with no pin
 keep the check-and-build flow below.
 
@@ -96,9 +101,9 @@ keep the check-and-build flow below.
    **Use this image**, or review the current **Selected image**. Check its
    computer architecture and **Image details** before you continue. Disabled
    choices show why they are unavailable.
-3. Leave **Add your apps** and **Advanced settings** at their defaults for a
-   first try. App choices are request lists; they are not yet applied to
-   the live image or installed system.
+3. Leave **Advanced settings** at its defaults for a first try. The page does
+   not show app choices. The engine does not apply them to the live image or
+   installed system yet.
 4. Under **Check your image**, click **Check image & continue** to inspect the
    selection. This does not start an ISO download. Read the status and open
    **Technical details** for the log.
@@ -208,7 +213,7 @@ Use `Help me choose / browse all setups` to open catalog choices.
 The base-first and desktop-first paths use the same catalog.
 Check the architecture of the installation target, not the browser host.
 
-Before you create media, review the target, temporary storage needs, and limits for app requests.
+Before you create media, review the target and the temporary storage that the build needs.
 Back or Escape keeps the form unchanged.
 On phones, use the setup link to move supported choices to a desktop.
 The link does not use cloud storage.

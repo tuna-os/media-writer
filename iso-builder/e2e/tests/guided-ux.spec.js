@@ -1,6 +1,7 @@
 // UX contracts use representative Flathub metadata, never a real ISO download.
 const { test, expect } = require('@playwright/test');
 require('./legacy-deployment').useLegacyDeployment(test);
+const { openAppPlanner } = require('./app-planner');
 const fs = require('node:fs');
 const path = require('node:path');
 const firefox = {
@@ -43,7 +44,7 @@ test('quiet defaults, explicit check, reversible desktop choices', async ({ page
 
 test('rich app results retain search, selected state and keyboard focus', async ({ page }) => {
   await setup(page);
-  await page.locator('#apps-options > summary').click();
+  await openAppPlanner(page);
   await page.getByLabel('Search Flathub', { exact: true }).fill('Firefox');
   const card = page.locator('#fpresults .app-card');
   await expect(card).toContainText(firefox.summary);
@@ -68,7 +69,7 @@ test('rich app results retain search, selected state and keyboard focus', async 
 
 test('empty, error and missing metadata states remain honest', async ({ page }) => {
   await setup(page);
-  await page.locator('#apps-options > summary').click();
+  await openAppPlanner(page);
   await page.route('**/flathub/search', r => r.fulfill({ json: { hits: [] } }));
   await page.locator('#fpsearch').fill('missing');
   await expect(page.locator('#fpstatus')).toContainText('No apps found');
@@ -91,7 +92,7 @@ test('late search responses cannot replace a cleared or newer query', async ({ p
     if (r.request().postDataJSON().query === 'old') await pending;
     await r.fulfill({ json: { hits: [firefox] } }).catch(() => {});
   });
-  await page.locator('#apps-options > summary').click();
+  await openAppPlanner(page);
   const request = page.waitForRequest(r => r.url().endsWith('/flathub/search'));
   await page.locator('#fpsearch').fill('old');
   await request;
@@ -108,7 +109,7 @@ for (const width of [390, 320]) {
     await expect(page.locator('#introspect')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await screenshot(page, `ux-03-mobile-${width}-defaults.png`);
-    await page.locator('#apps-options > summary').click();
+    await openAppPlanner(page);
     await page.locator('#fpsearch').fill('Firefox');
     await expect(page.locator('#fpresults .app-card')).toBeVisible();
     await page.locator('#fpresults .app-card').click();
@@ -136,7 +137,7 @@ test('320px advanced controls remain contained and DDI needs explicit check', as
 test('preset metadata hydration updates accessible names without losing checkbox focus', async ({ page }) => {
   await setup(page);
   await page.goto('/?flatpaks=org.mozilla.firefox');
-  await page.locator('#apps-options > summary').click();
+  await openAppPlanner(page);
   await expect(page.getByRole('checkbox', { name: 'Include Firefox', exact: true })).toBeChecked();
   const checkbox = page.getByRole('checkbox', { name: 'Include Firefox', exact: true });
   await checkbox.focus();

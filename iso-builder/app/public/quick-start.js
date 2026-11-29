@@ -23,7 +23,7 @@
  *                instructions.
  * On a phone there is no route: it says a PC and a USB stick are needed and
  * offers to send the link to that computer.
- * For an installer cell there is no "Customize apps and settings": CI bakes
+ * For an installer cell there is no "Customize settings": CI bakes
  * the desktop's fixed Flatpak set into the image. The page lists that set
  * and says to add more apps from Flathub after install.
  * Whenever Media Writer has a release for this OS it is also offered under
@@ -150,6 +150,14 @@
 
   const facetLabel = (facet, id) => guidedModel?.facetPresentation[facet]?.values.find((v) => v.id === id)?.label || id;
   const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+  // Free disk space a build needs, in whole GB, rounded up. This is the
+  // helper's storage check (helper/internal/engine/space.go Requirement) for
+  // the usual case of one disk: the ISO is about IsoRatio × the compressed
+  // image, the work files stay about the ISO size while the ISO is written,
+  // and 1 GiB + 256 MiB is headroom. Change both together.
+  const ISO_RATIO = 8;
+  const BUILD_HEADROOM_BYTES = 1342177280;
+  const buildSpaceGB = (compressed) => Math.ceil((2 * compressed * ISO_RATIO + BUILD_HEADROOM_BYTES) / 1e9);
 
   // Plain, generic, amd64 images only: hardware-specific and driver editions
   // need a choice the full builder explains.
@@ -333,8 +341,25 @@
         ? `${blocked} You can build it on your computer instead.`
         : 'Not available as a one-click download yet. You can build it on your computer.';
     }
+    renderSpace(leaf, r);
     // Keep the full builder on the same image, so Customize starts from it.
     if (leaf && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
+  }
+
+  // Next to Download ISO and the app: the free disk space a build needs.
+  // Routes that build nothing (installer image, ready-made ISO) say their
+  // file size in the meta line instead.
+  function renderSpace(leaf, r) {
+    const line = $q('quick-space');
+    const compressed = leaf?.entry.facts?.compressedSize;
+    line.hidden = !(compressed > 0) || !['browser', 'app', 'local'].includes(r.kind);
+    if (line.hidden) return;
+    const need = buildSpaceGB(compressed);
+    line.textContent = r.kind === 'app'
+      ? `The app needs about ${need} GB of free disk space to build it.`
+      : r.kind === 'browser' && appAsset()
+        ? `Building it needs about ${need} GB of free disk space, in this tab or in the app.`
+        : `Building it needs about ${need} GB of free disk space.`;
   }
 
   // The catalog pin this cell carries: digest, receipt and size, plus the
