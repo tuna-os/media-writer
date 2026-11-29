@@ -112,7 +112,7 @@ public static class InstallProgressText
 
     public static string DoneBody(ConfigurationImage? image, Branding brand) =>
         $"Preparation for {(string.IsNullOrEmpty(image?.Name) ? brand.Name : image.Name)} {image?.DesktopName ?? ""} is complete. " +
-        "Click Reboot Now to begin the Linux installation. Keep your PC plugged in. " +
+        "Choose Restart now to begin the Linux installation. Keep your PC plugged in. " +
         "Installation time depends on your computer and any downloads it needs.";
 
     public const string DoneSafety =
@@ -127,6 +127,6 @@ public static class InstallProgressText
         $"{image.MokEnrollment}. Review the request before confirming enrollment.";
 
     public const string SaveWork = "Save any open work first — the restart closes other apps without asking.";
-    public const string RebootLater = "Reboot Later";
-    public const string RebootNow = "Reboot Now →";
+    public const string RebootLater = "Restart later";
+    public const string RebootNow = "Restart now";
 }

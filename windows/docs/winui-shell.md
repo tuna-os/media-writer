@@ -170,6 +170,39 @@ The Linux GTK tools own first-login import, target verification, and sign-in gui
 The Windows shell does not infer successful migration from a completed Linux install.
 Expose details progressively; keep the default journey short for a casual user.
 
+### The steps of "Move this PC"
+
+The window shows one page at a time, in the order of the Linux and macOS apps.
+`Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
+`MigrateFlowTests` tests them.
+
+1. Mode: "Move this PC to <distribution>" or "Write a USB installer".
+2. System: the list of systems from the engine, with stable systems first.
+   The window does not choose a system. Only the `DefaultImage` policy can.
+3. Account and disk: user name, password, computer name, drive, disk size
+   and encryption. Next asks the engine to check the plan.
+4. Review: the plan in plain words, the result of the check, and
+   **Restart and install**. The confirmation dialog has the same button.
+5. Progress: the engine steps, from its `install:progress` events.
+6. Done: **Restart now** or **Restart later**, and the way back to Windows.
+
+The window reads this PC by itself when the mode shows. The read is one
+elevation, then the startup status, then the list of systems for a new
+installation. These are the calls of the old buttons, in the same order.
+The E2E drive uses the same read.
+
+The status page shows the read. When Windows refuses the elevation, the page
+offers **Try again**. When the engine finds an installation, the manage page opens.
+
+The **Details** area at the bottom starts closed. It holds the engine status
+lines and the buttons **Read startup status**, **Disconnect engine** and
+**Read Linux configuration**. The status lines are `ConnectionStatus`,
+`StartupRoute`, `StartupObservations`, `WindowsReturnStatus`,
+`ConfigurationObservation`, `ImageFacts` and `StorageFacts`. UI Automation
+does not show the items of a closed area. The UI tests and the E2E observer
+open the area with its expand action first (`Wootc.Shell.UiTests/DetailsArea.cs`).
+Each control keeps its AutomationId.
+
 ## Write a USB installer
 
 The first screen offers two modes: "Move this PC to <distribution>" (the
@@ -331,6 +364,10 @@ The `native-build` job drives the gallery with UI Automation through each screen
 The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
+The screens are `startup` (the system step), `system`, `account`, `review`,
+`linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
+Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
+`startup-high-contrast`.
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
 
 ## Native shell E2E

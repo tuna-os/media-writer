@@ -70,11 +70,16 @@ public sealed class UacRefusalTests
                     await Task.Delay(100);
                 }
             }
-            Assert.Equal("Offline", Find("ConnectionStatus").Name);
+            // The first request starts by itself when the window shows; the
+            // second is the page's own Try again.
+            DetailsArea.Open(window);
             for (int attempt = 1; attempt <= 2; attempt++)
             {
-                Find("ConnectEngine").AsButton().Invoke();
+                if (attempt == 2) Find("StatusRetry").AsButton().Invoke();
                 await Expect("ConnectionStatus", Declined);
+                Assert.Equal(Declined["PermissionDeclined: ".Length..], Find("StatusBody").Name);
+                Assert.Equal("Try again", Find("StatusRetry").Name);
+                Assert.True(Find("StatusRetry").IsEnabled);
                 var retry = Find("ConnectEngine");
                 Assert.Equal("Retry administrator permission", retry.Name);
                 Assert.True(retry.IsEnabled);

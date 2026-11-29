@@ -548,14 +548,14 @@ sets the decision order and verification steps for a bad release.
 1. Download `wootc-Installer-Setup.exe` (or the branded setup for your
    distribution). It is not code-signed yet (alpha) — SmartScreen will warn;
    *More info → Run anyway*. The native shell does not need WebView2.
-2. The setup itself only requires 64-bit Windows 10 build 17763 or later.
+2. The setup itself only needs 64-bit Windows 10 build 17763 or later.
    The installed app checks the rest at startup: UEFI, Secure Boot, **BitLocker
    off** (alpha) and free space on `C:`. It needs at least 42 GB free for the
    smallest image (a 20 GB Linux disk plus a 22 GB install reserve). Larger
    images need more.
-3. Run the setup, pick Bluefin, set a username + password, and click Install.
-   Install creates the Linux disk file and changes the boot setup before you
-   click **Reboot Now**. Save your work before you restart.
+3. Run the setup, pick Bluefin, set a username + password, and choose
+   **Restart and install**. The install creates the Linux disk file and changes
+   the boot setup before you choose **Restart now**. Save your work before you restart.
 4. The one-time deployer boot prepares Linux. Windows normally returns after
    that boot. Open Manage and choose **Restart into Bluefin** to start Linux.
 

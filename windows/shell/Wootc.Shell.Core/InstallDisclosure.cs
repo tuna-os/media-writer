@@ -8,6 +8,9 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
 {
     public static string InstallVerb(Branding brand) => string.IsNullOrWhiteSpace(brand.InstallVerb) ? "Install" : brand.InstallVerb;
 
+    // The confirm button of the dialog and of the review page.
+    public static string ActionLabel(Branding brand) => $"Restart and {InstallVerb(brand).ToLowerInvariant()}";
+
     public static string DataSafety(Branding brand) =>
         $"Try Linux alongside Windows — no repartitioning, nothing deleted, and fully undoable. Pick a look, set a password, and {brand.ProductName} does the rest.";
 
@@ -36,6 +39,6 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
         lines.AddRange(grant.ProfileWarnings);
         foreach (var account in grant.ProfileAccounts)
             lines.Add($"Windows profile {account.WindowsDir} → Linux account {account.LinuxUser}.");
-        return new($"{InstallVerb(brand)} {brand.Name}", lines, $"Advanced: {InstallVerb(brand)} with reboot", "Cancel");
+        return new($"{InstallVerb(brand)} {brand.Name}", lines, ActionLabel(brand), "Cancel");
     }
 }

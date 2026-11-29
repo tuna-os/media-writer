@@ -15,7 +15,8 @@ public sealed class InstallDisclosureTests
         var plain = InstallDisclosure.For(Brand, new NativeInstallGrant());
         Assert.Equal("Switch Fixture OS", plain.Heading);
         Assert.Equal(new[] { InstallDisclosure.DataSafety(Brand) }, plain.Lines);
-        Assert.Equal("Advanced: Switch with reboot", plain.Action);
+        Assert.Equal("Restart and switch", plain.Action);
+        Assert.Equal("Restart and install", InstallDisclosure.ActionLabel(new Branding { ProductName = "P", Name = "N" }));
         Assert.Equal("Cancel", plain.Cancel);
         var full = InstallDisclosure.For(Brand, new NativeInstallGrant { BitLockerOn = true, BitLockerRecoveryKeyWarning = true, FastStartupOn = true, SecureBootChainWarning = "The firmware certificate list could not be read." });
         Assert.Equal(new[]

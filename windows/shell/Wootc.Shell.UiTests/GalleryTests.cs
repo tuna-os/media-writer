@@ -121,12 +121,6 @@ public sealed class GalleryTests
         shots.Add(new(screen, file, session.Scene, reached, palette));
     }
 
-    private async Task Connect(Session session)
-    {
-        await session.Press("ConnectEngine");
-        await session.WaitFor("ConnectionStatus", element => element.Name == "Ready");
-    }
-
     [Fact]
     public async Task EveryNativeScreenIsReachableByKeyboardAndCaptured()
     {
@@ -134,49 +128,59 @@ public sealed class GalleryTests
         {
             using (var fresh = new Session("fresh"))
             {
-                await Capture(fresh, "startup", "ConnectEngine", await fresh.Reach("ConnectEngine"));
-                await Connect(fresh);
-                await fresh.Press("ReadVMStatus");
-                await fresh.WaitFor("VMTitle", element => element.Name.StartsWith("Linux is shut down", StringComparison.Ordinal));
-                await Capture(fresh, "linux-window", "StartLinuxAgain", await fresh.Reach("StartLinuxAgain"));
-                await fresh.Press("ReadConfiguration");
-                await fresh.WaitFor("ConfigurationObservation", element => element.Name.Contains("storage: observed", StringComparison.Ordinal));
-                // The recorded configuration detects three apps (native-gallery/configuration.json).
-                var reached = await fresh.Reach("ImageChoice", "StorageChoice", "LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "LinuxEncryption", "LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2");
-                await Capture(fresh, "configuration", "ImageChoice", reached);
-                var images = fresh.Find("ImageChoice").AsComboBox(); images.Expand(); images.Select(0); images.Collapse();
-                var storage = fresh.Find("StorageChoice").AsComboBox(); storage.Expand(); storage.Select(0); storage.Collapse();
-                var encryption = fresh.Find("LinuxEncryption").AsComboBox(); encryption.Expand(); encryption.Select(1); encryption.Collapse();
+                // The startup read and the list of systems load without a click.
+                await fresh.WaitFor("ImageChoice0");
+                await Capture(fresh, "startup", "ImageChoice0", await fresh.Reach("ImageChoice0"));
+                // Step 1: the system. The recorded configuration detects three apps (native-gallery/configuration.json).
+                Keyboard.Type(VirtualKeyShort.SPACE);
+                await fresh.WaitFor("SystemNext", element => element.IsEnabled, 10);
+                await Capture(fresh, "system", "SystemNext", await fresh.Reach("LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2", "SystemNext"));
+                await fresh.Press("SystemNext");
+                // Step 2: the account and the disk.
+                await fresh.WaitFor("LinuxUsername");
                 foreach (var (id, text) in new[] { ("LinuxUsername", "gallery_user"), ("LinuxPassword", "public gallery password"), ("LinuxPasswordConfirmation", "public gallery password"), ("LinuxHostname", "gallery-pc") })
                 {
                     await fresh.TabTo(id);
                     Keyboard.Type(text);
                     await Task.Delay(100);
                 }
+                var storage = fresh.Find("StorageChoice").AsComboBox(); storage.Expand(); storage.Select(0); storage.Collapse();
+                var encryption = fresh.Find("LinuxEncryption").AsComboBox(); encryption.Expand(); encryption.Select(1); encryption.Collapse();
                 var size = fresh.Find("LinuxDiskSize");
                 if (size.Patterns.RangeValue.IsSupported) size.Patterns.RangeValue.Pattern.SetValue(20);
                 await fresh.WaitFor("PrepareInstall", element => element.IsEnabled, 10);
+                await Capture(fresh, "account", "PrepareInstall", await fresh.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "AccountBack", "PrepareInstall"));
                 await fresh.Press("PrepareInstall");
+                // Step 3: the plan in plain words, after the engine's check.
                 await fresh.WaitFor("InstallLinux", element => element.IsEnabled);
+                Assert.StartsWith("The app installs ", fresh.Find("ReviewLine0").Name, StringComparison.Ordinal);
+                await Capture(fresh, "review", "InstallLinux", await fresh.Reach("ReviewBack", "InstallLinux"));
+                await fresh.Press("ReadVMStatus");
+                await fresh.WaitFor("VMTitle", element => element.Name.StartsWith("Linux is shut down", StringComparison.Ordinal));
+                await Capture(fresh, "linux-window", "StartLinuxAgain", await fresh.Reach("StartLinuxAgain"));
                 await fresh.Press("InstallLinux");
                 await fresh.WaitFor("InstallConfirmation");
                 await Capture(fresh, "install-confirm", "PrimaryButton", await fresh.Reach("PrimaryButton"));
+                Assert.StartsWith("Restart and ", fresh.Find("PrimaryButton").Name, StringComparison.Ordinal);
                 Keyboard.Type(VirtualKeyShort.SPACE);
                 await fresh.WaitFor("ProgressTitle", element => element.Name.Length != 0);
                 await fresh.WaitFor("ProgressStep", element => element.Name != "Starting…" && element.Name.Length != 0);
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
                 await fresh.WaitFor("DoneTitle", element => element.Name.Length != 0, 45);
+                Assert.NotEmpty(fresh.Find("DoneWayBack").Name);
                 await Capture(fresh, "done", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
             }
             using (var interrupted = new Session("interrupted"))
             {
-                await Connect(interrupted);
                 await interrupted.WaitFor("InstallRecovery", element => element.Name.Length != 0);
+                // This shot shows the Details area open, with the engine status.
+                DetailsArea.Open(interrupted.Window);
+                await interrupted.WaitFor("ConnectionStatus", element => element.Name == "Ready");
                 await Capture(interrupted, "interrupted", "ReadConfiguration", await interrupted.Reach("DisconnectEngine", "ReadConfiguration"));
             }
             using (var manage = new Session("manage"))
             {
-                await Connect(manage);
+                await manage.WaitFor("ReadInstallation", element => element.IsEnabled);
                 await manage.Press("ReadInstallation");
                 await manage.WaitFor("ManageCardTitle");
                 var reached = await manage.Reach("DeleteLinuxData", "GiveSpaceBack", "RestartIntoLinux", "Reinstall", "UninstallLinux", "CloseWindow");
@@ -189,7 +193,6 @@ public sealed class GalleryTests
             }
             using (var recovery = new Session("recovery"))
             {
-                await Connect(recovery);
                 await recovery.WaitFor("RecoveryTitle");
                 await recovery.Press("ReadInstallation");
                 await recovery.WaitFor("RecoveryBootState");
@@ -201,7 +204,8 @@ public sealed class GalleryTests
                 await Task.Delay(2000);
                 using var contrast = new Session("fresh");
                 Assert.Equal("Palette: high-contrast", contrast.Find("ProductName").Properties.HelpText.ValueOrDefault);
-                await Capture(contrast, "startup-high-contrast", "ConnectEngine", await contrast.Reach("ConnectEngine"));
+                await contrast.WaitFor("ImageChoice0");
+                await Capture(contrast, "startup-high-contrast", "ImageChoice0", await contrast.Reach("ImageChoice0"));
             }
         }
         finally
@@ -209,7 +213,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "linux-window", "configuration", "install-confirm", "progress", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "account", "review", "linux-window", "install-confirm", "progress", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

@@ -66,6 +66,18 @@ function Observe($Journey, $Required) {
     }
     $actionId = $null
     if ($Mode -eq 'return') {
+        # The engine status and its actions are in the Details area, closed
+        # at start. Open it through its real UIA expand action, then observe
+        # the full tree again. The shell starts the startup read by itself;
+        # ConnectEngine below runs only when that read did not reach Ready.
+        if ($elements.ContainsKey('Details') -and $elements['Details'].Count -eq 1) {
+            $expand = $null
+            if ($elements['Details'][0].TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand) -and
+                $expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
+                $expand.Expand()
+                return $false
+            }
+        }
         $connection = @($controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
         if ($connection.Count -ne 1) { return $false }
         if ($connection[0].name -ne 'Ready') {

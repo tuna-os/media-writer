@@ -217,7 +217,7 @@ public sealed record VMView(IReadOnlyList<MaintenanceLine> Lines, IReadOnlyList<
 // What the Linux window panel shows for the session, its status and events.
 public static class VMScreen
 {
-    public const string ReadStatus = "Read Linux window status";
+    public const string ReadStatus = "Open Linux in a window";
     public const string RequestingPermission = "Requesting administrator permission";
     public const string Checking = "Checking this action with the engine";
 
