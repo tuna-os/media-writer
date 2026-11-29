@@ -5,8 +5,6 @@ test.beforeEach(async({page})=>{
  await page.route('**/wasm_exec.js',r=>r.fulfill({body:''}));
  await page.route('**/tbox.wasm',r=>r.abort());
  await page.route('https://**/*',r=>r.abort());
- // tunaOS ships no recommendations (#5195); hold the served config to that.
- await page.addInitScript(()=>{let config;Object.defineProperty(globalThis,'TBOX_BUILDER_CONFIG',{configurable:true,get:()=>config,set:value=>{value.selection.recommendations=[];config=value;}});});
 });
 test('the picker opens on the questions with no recommendation and browsing preserves a single catalog',async({page})=>{
  await page.goto('/?customize=1');

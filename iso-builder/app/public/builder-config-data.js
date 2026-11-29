@@ -1,12 +1,12 @@
 // Generated from builder-config.json; do not edit.
 globalThis.TBOX_BUILDER_CONFIG = {
   "brand": {
-    "documentation_url": "https://tunaos.org/download",
+    "documentation_url": "https://tunaos.org/docs/intro",
     "favicon_url": "/favicon-32.png",
     "homepage_url": "https://tunaos.org",
     "logo_url": "/wordmark.svg",
     "name": "TunaOS",
-    "support_url": "https://github.com/tuna-os"
+    "support_url": "https://github.com/tuna-os/tunaOS/discussions/categories/q-a"
   },
   "curated_app_sets": [
     {
@@ -101,7 +101,7 @@ globalThis.TBOX_BUILDER_CONFIG = {
   ],
   "default_selection": {
     "kind": "leaf",
-    "leaf_id": "yellowfin:gnome:linux/amd64"
+    "leaf_id": "bonito:gnome:linux/amd64"
   },
   "desktops": [
     {
@@ -191,38 +191,47 @@ globalThis.TBOX_BUILDER_CONFIG = {
         "label": "Base",
         "values": [
           {
-            "id": "yellowfin",
-            "label": "AlmaLinux Kitten 10 (flagship)"
-          },
-          {
+            "description": "Code name: Bonito",
             "id": "bonito",
             "label": "Fedora 44"
           },
           {
+            "description": "Code name: Yellowfin",
+            "id": "yellowfin",
+            "label": "AlmaLinux Kitten 10"
+          },
+          {
+            "description": "Code name: Sailfin",
             "id": "sailfin",
             "label": "openSUSE Tumbleweed"
           },
           {
+            "description": "Code name: Flounder",
             "id": "flounder",
-            "label": "Debian 13 Trixie"
+            "label": "Debian 13 (Trixie)"
           },
           {
+            "description": "Code name: Grouper",
             "id": "grouper",
             "label": "Ubuntu 26.04"
           },
           {
+            "description": "Code name: Marlin",
             "id": "marlin",
             "label": "Arch Linux"
           },
           {
+            "description": "Code name: Skipjack",
             "id": "skipjack",
             "label": "CentOS Stream 10"
           },
           {
+            "description": "Code name: Albacore",
             "id": "albacore",
             "label": "AlmaLinux 10"
           },
           {
+            "description": "Code name: Guppy",
             "id": "guppy",
             "label": "Gentoo (source-based)"
           }
@@ -331,12 +340,6 @@ globalThis.TBOX_BUILDER_CONFIG = {
         "label": "Start with a base"
       }
     ],
-    "recommendations": [
-      {
-        "label": "Recommended starting point",
-        "leaf_id": "yellowfin:gnome:linux/amd64",
-        "reason": "The flagship base with the GNOME desktop. Check your target computer architecture before continuing."
-      }
-    ]
+    "recommendations": []
   }
 };

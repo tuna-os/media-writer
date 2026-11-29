@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'../..');
 const config=require('../../tests/fixtures/guided/stock-config-v2.json');
 async function guided(page,edit=()=>{}){
- // tunaOS ships no recommendations (#5195): the picker opens on the questions.
+ // The fixture predates tunaOS#5195; strip its recommendation like the stock config.
  const copy=structuredClone(config);copy.selection.recommendations=[];edit(copy);
  await page.route('**/builder-config-data.js',route=>route.fulfill({contentType:'text/javascript',body:'globalThis.TBOX_BUILDER_CONFIG='+JSON.stringify(copy)+';'}));
  await page.goto('/?customize=1');await expect(page.locator('#guided-picker')).toBeVisible();

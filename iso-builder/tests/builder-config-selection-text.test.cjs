@@ -3,12 +3,15 @@ const assert=require('node:assert/strict');
 const {validate}=require('../app/public/builder-config.js');
 const stock=require('../app/public/builder-config.json');
 const fixture=require('./fixtures/builder-config-selection-text.json');
+// The stock config may have no recommendations (tunaOS shows every system
+// equally), so each case adds one to test the field's text rules.
+const recommendation=c=>(c.selection.recommendations[0]??=(c.selection.recommendations.push({label:'Example',leaf_id:c.default_selection.leaf_id,reason:'Example reason.'}),c.selection.recommendations[0]));
 const fields=[
  c=>[c.selection.facets[0],'label'], c=>[c.selection.facets[0],'description'],
  c=>[c.selection.facets[0].values[0],'label'], c=>[c.selection.facets[0].values[0],'description'],
  c=>[c.selection.facets[0].values[0].card={image_url:'/logo.png',image_alt:'Logo'},'image_alt'],
  c=>[c.selection.facets[0].values[0].card={image_url:'/logo.png',image_alt:'Logo'},'badge'],
- c=>[c.selection.paths[0],'label'],c=>[c.selection.recommendations[0],'label'],c=>[c.selection.recommendations[0],'reason'],
+ c=>[c.selection.paths[0],'label'],c=>[recommendation(c),'label'],c=>[recommendation(c),'reason'],
 ];
 for(const [i,field] of fields.entries())for(const {value,valid} of fixture.cases)test(`selection text field ${i}: ${JSON.stringify(value)}`,()=>{
  const c=structuredClone(stock),[object,key]=field(c);object[key]=value;

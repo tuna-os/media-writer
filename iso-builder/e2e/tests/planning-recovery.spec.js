@@ -1,8 +1,6 @@
 const {test,expect}=require('@playwright/test');
 test.beforeEach(async({page})=>{
  await page.route('**/wasm_exec.js',r=>r.fulfill({body:''}));await page.route('**/tbox.wasm',r=>r.abort());await page.route('https://**/*',r=>r.abort());
- // tunaOS ships no recommendations (#5195); hold the served config to that.
- await page.addInitScript(()=>{let config;Object.defineProperty(globalThis,'TBOX_BUILDER_CONFIG',{configurable:true,get:()=>config,set:value=>{value.selection.recommendations=[];config=value;}});});
  await page.goto('/?customize=1');await page.locator('#planning-recovery > summary').click();
 });
 test('refresh recovery restores supported choices only after explicit action',async({page})=>{
