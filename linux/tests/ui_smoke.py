@@ -102,19 +102,26 @@ def scenario(app: Application, out: str):
     assert win.selected_desktop() == "gnome", win.selected_desktop()
     shot("1-choose")
     assert win.lookup_action("open-request") is not None  # "Open a File From iso.tunaos.org…" in the menu
-    # A different desktop keeps the chosen base when that base offers it.
+    # The catalog default's base is preselected; a different desktop keeps the
+    # chosen base when that base offers it. Bases differ per architecture
+    # (no AlmaLinux Kitten on arm64), so the expectations come from the catalog.
+    catalog = flow.catalog
     selected_base = lambda: win._base_ids[win.base_row.get_selected()]  # noqa: E731
-    assert selected_base() == "yellowfin", selected_base()  # the defaultTarget's base
-    win.base_row.set_selected(win._base_ids.index("bonito"))
-    win.select_desktop("kde")
-    assert selected_base() == "bonito", selected_base()
-    win.select_desktop("gnome")
-    win.base_row.set_selected(win._base_ids.index("yellowfin"))
+    default_base = catalog.default_base_for("gnome", win.platform)
+    assert selected_base() == default_base, (selected_base(), default_base)
+    kde_bases = {b.id for b in catalog.bases_for("kde", win.platform)}
+    other = next((b.id for b in catalog.bases_for("gnome", win.platform) if b.id in kde_bases and b.id != default_base), None)
+    if other is not None:
+        win.base_row.set_selected(win._base_ids.index(other))
+        win.select_desktop("kde")
+        assert selected_base() == other, selected_base()
+        win.select_desktop("gnome")
+    win.base_row.set_selected(win._base_ids.index(default_base))
     win.continue_button.emit("clicked")
 
     yield lambda: flow.step is Step.DESTINATION and win.controller.drives
     subtitle = win.destination_title.get_subtitle()
-    assert subtitle == "TunaOS GNOME · based on AlmaLinux Kitten 10 (flagship)", subtitle
+    assert subtitle == f"TunaOS GNOME · based on {catalog.base(default_base).label}", subtitle
     shot("2-destination")
     win.confirm_erase(win.controller.drives[0])
     yield None
