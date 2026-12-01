@@ -35,13 +35,23 @@ EXPORT_TIMEOUT="${EXPORT_TIMEOUT:-1200}"
 NATIVE_TIMEOUT="${NATIVE_TIMEOUT:-900}"
 LINUX_USER="${LINUX_USER:-tuna}"
 LINUX_PASSWORD="${LINUX_PASSWORD:-tuna}"
+# HELPER_ACCEL=tcg runs the helper (install, export) under software
+# emulation, as a PC without usable hardware virtualization would. STOP_AFTER=
+# export ends the run there; it measures whether preparation is feasible.
+HELPER_ACCEL="${HELPER_ACCEL:-kvm}"
+STOP_AFTER="${STOP_AFTER:-}"
 mkdir -p "$WORK" "$EVIDENCE"
 
 log() { printf '[native-promotion] %s\n' "$*" >&2; }
 fail() { log "FAIL: $*"; exit 1; }
 pass() { log "PASS: $*"; }
+case "$HELPER_ACCEL" in
+    kvm) HELPER_ACCEL_ARGS="-accel kvm" ;;
+    tcg) HELPER_ACCEL_ARGS="-accel tcg,thread=multi" ;;
+    *) fail "HELPER_ACCEL must be kvm or tcg" ;;
+esac
 
-[ -c /dev/kvm ] || fail "no /dev/kvm"
+[ "$HELPER_ACCEL" = tcg ] || [ -c /dev/kvm ] || fail "no /dev/kvm"
 
 # The helper accepts only a digest-pinned image.
 digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE_TAG")
@@ -73,7 +83,8 @@ ACCOUNT="$WORK/account.json"
 
 log "1/6 install: helper VM installs the image into root.disk"
 start=$(date +%s)
-timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 -accel kvm -display none -m 3072 -smp 2 -machine q35 -cpu max \
+# shellcheck disable=SC2086  # HELPER_ACCEL_ARGS is a list of arguments
+timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 $HELPER_ACCEL_ARGS -display none -m 3072 -smp 2 -machine q35 -cpu max \
     -kernel "$BUILDER/builder-vmlinuz" -initrd "$BUILDER/builder-initramfs.img" \
     -append "console=ttyS0 quiet wootc.image=$IMAGE wootc.run_id=$RUN_ID wootc.install_id=$INSTALL_ID wootc.account_mode=create" \
     -fw_cfg "name=opt/wootc/install,file=$ACCOUNT" \
@@ -83,7 +94,8 @@ timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 -accel kvm -display none -m 3072 -
     -chardev "file,id=ipc,path=$EVIDENCE/install-ipc.log" -device virtserialport,chardev=ipc,name=wootc.ipc \
     -serial "file:$EVIDENCE/install-serial.log" || fail "install helper exited non-zero (see install-serial.log)"
 rm -f "$ACCOUNT" "$SCRATCH"
-log "install took $(( $(date +%s) - start ))s"
+log "install took $(( $(date +%s) - start ))s ($HELPER_ACCEL)"
+printf 'install_seconds=%s accel=%s\n' "$(( $(date +%s) - start ))" "$HELPER_ACCEL" >> "$EVIDENCE/timings.txt"
 result=$(grep -a '"type":"result"' "$EVIDENCE/install-ipc.log" | tail -1 || true)
 grep -aqx 'STATUS=SUCCESS' "$EVIDENCE/install-ipc.log" || fail "install helper did not report STATUS=SUCCESS"
 [ "$(jq -r .runId <<<"$result")" = "$RUN_ID" ] || fail "install result is for another run"
@@ -95,7 +107,9 @@ pass "install: diskId $DISK_ID, account $LINUX_USER created"
 log "2/6 export: helper VM builds the native initramfs from the installed image"
 EXPORT_TAR="$WORK/boot-inputs.tar"
 rm -f "$EXPORT_TAR"
-timeout "$EXPORT_TIMEOUT" qemu-system-x86_64 -accel kvm -display none -m 3072 -smp 2 -machine q35 -cpu max \
+start=$(date +%s)
+# shellcheck disable=SC2086  # HELPER_ACCEL_ARGS is a list of arguments
+timeout "$EXPORT_TIMEOUT" qemu-system-x86_64 $HELPER_ACCEL_ARGS -display none -m 3072 -smp 2 -machine q35 -cpu max \
     -kernel "$BUILDER/builder-vmlinuz" -initrd "$BUILDER/builder-initramfs.img" \
     -append "console=ttyS0 quiet wootc.image=$IMAGE wootc.run_id=$RUN_ID wootc.install_id=$INSTALL_ID wootc.operation=export-boot wootc.disk_id=$DISK_ID" \
     -drive "file=$ROOT_DISK,format=raw,if=virtio,serial=wootc-root,readonly=on" \
@@ -113,7 +127,12 @@ cp "$BUNDLE/manifest.json" "$BUNDLE/entry.conf" "$EVIDENCE/"
     [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ] || fail "export digest mismatch for $f"
   done )
 [ "$(jq -r .diskId "$BUNDLE/manifest.json")" = "$DISK_ID" ] || fail "export names another disk"
-pass "export: $(jq -c '{kernelVersion,rootUuid}' "$BUNDLE/manifest.json")"
+printf 'export_seconds=%s accel=%s\n' "$(( $(date +%s) - start ))" "$HELPER_ACCEL" >> "$EVIDENCE/timings.txt"
+pass "export: $(jq -c '{kernelVersion,rootUuid,efiVendor}' "$BUNDLE/manifest.json") in $(( $(date +%s) - start ))s ($HELPER_ACCEL)"
+if [ "$STOP_AFTER" = export ]; then
+    pass "stopping after export as asked; timings: $(tr '\n' ' ' < "$EVIDENCE/timings.txt")"
+    exit 0
+fi
 
 # ── 3. boot ledger (harness instrumentation, not part of the product) ────
 # A positive observation of each boot, written by the guest itself. The unit

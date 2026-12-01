@@ -66,3 +66,43 @@ jobs:
           name: vm-native-promotion-evidence
           path: vm-native-work/evidence
           if-no-files-found: warn
+
+  # A PC without usable hardware virtualization (VT-x off in firmware, or no
+  # Windows Hypervisor Platform) can still prepare the install under software
+  # emulation, then boot natively. This measures whether that is feasible:
+  # the helper's install and export under TCG, with their timings.
+  helper-under-emulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        uses: ublue-os/remove-unwanted-software@v9
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 skopeo jq cpio
+          nproc
+          df -h /
+
+      - name: Prepare under software emulation
+        env:
+          IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/bonito:gnome' }}
+          WORK: ${{ github.workspace }}/vm-native-work
+          HELPER_ACCEL: tcg
+          STOP_AFTER: export
+          INSTALL_TIMEOUT: "18000"
+          EXPORT_TIMEOUT: "3600"
+        run: bash windows/tests/vm-native/run-native-promotion.sh "$IMAGE"
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vm-native-helper-tcg-evidence
+          path: vm-native-work/evidence
+          if-no-files-found: warn
