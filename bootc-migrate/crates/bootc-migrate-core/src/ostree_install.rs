@@ -2576,6 +2576,13 @@ fn relabel_with_target_policy(
     if var_copied {
         jobs.push((stateroot.as_path(), var));
     }
+    // setfiles checks each context against the policy the running kernel
+    // loaded unless -c names a binary policy. A host whose policy is older
+    // than the target's (Fedora 44 Cloud ships 43.3, Bonito 44.12) or from
+    // another family (EL10 types on Fedora) then rejected the whole
+    // file_contexts and labelled nothing (#25). Check against the target's
+    // own policy instead.
+    let policy_file = target_binary_policy(deploy_root, &policy_type);
     let with_policy = |mut argv: Vec<String>| {
         if let Some(fc) = argv
             .iter_mut()
@@ -2583,17 +2590,45 @@ fn relabel_with_target_policy(
         {
             *fc = format!("/etc/selinux/{policy_type}/contexts/files/file_contexts");
         }
+        if let Some(policy) = &policy_file
+            && let Some(at) = argv.iter().position(|a| a == "setfiles")
+        {
+            argv.splice(at + 1..at + 1, ["-c".to_string(), policy.clone()]);
+        }
         println!("[selinux] {}", argv.join(" "));
         argv
     };
     let mut done = 0;
+    let mut incomplete = false;
     for argv in relabel_command_for_root(target_image, physical_root, &jobs) {
         let argv = with_policy(argv);
-        run_checked(
-            Command::new(&argv[0]).args(&argv[1..]),
-            "setfiles in the target image",
-        )?;
-        done += 1;
+        match run_setfiles(&argv)? {
+            SetfilesOutcome::Labelled => done += 1,
+            SetfilesOutcome::SomeFilesRefused => incomplete = true,
+        }
+    }
+    if incomplete {
+        // The kernel stores no context whose type its loaded policy lacks,
+        // so those files keep the host's label. The target loads its own
+        // policy on first boot: relabel there, before sysinit, as the
+        // cross-family route does.
+        let etc = deploy_root.join("etc");
+        let unit = cross_family::render_firstboot_unit(&[], true)
+            .expect("a relabel unit is always rendered");
+        cross_family::install_firstboot_unit(&etc, &unit)
+            .context("failed to stage the first-boot relabel")?;
+        // Label the unit and its marker with what this host can store.
+        let argv = with_policy(
+            relabel_command_for_root(target_image, physical_root, &[(deploy_root, etc.as_path())])
+                .pop()
+                .expect("one job gives one command"),
+        );
+        let _ = run_setfiles(&argv)?;
+        println!(
+            "[selinux] this host's policy lacks some of the target's types; those files keep \
+             their current label until {} relabels /etc and /var on first boot",
+            cross_family::FIRSTBOOT_UNIT
+        );
     }
     // Best-effort: bootc labelled what it needs to boot, and an error here
     // must not undo a migration whose /etc and /var are labelled.
@@ -2608,17 +2643,69 @@ fn relabel_with_target_policy(
             &boot,
             &mounts,
         ));
-        match run_checked(
-            Command::new(&argv[0]).args(&argv[1..]),
-            "setfiles on /boot in the target image",
-        ) {
-            Ok(()) => done += 1,
+        match run_setfiles(&argv) {
+            Ok(SetfilesOutcome::Labelled) => done += 1,
+            Ok(SetfilesOutcome::SomeFilesRefused) => eprintln!(
+                "Warning: some files in /boot kept their label; the target boots, but may deny access to them."
+            ),
             Err(e) => eprintln!(
                 "Warning: labelling /boot failed ({e:#}); the target boots, but may deny access to unlabeled files there."
             ),
         }
     }
     Ok(Some(done))
+}
+
+/// The target's binary policy (`policy.NN`, the highest version) as the
+/// relabel container sees it: the deployment ships the image's
+/// `/etc/selinux` under `usr/etc`, or under `etc` once merged.
+fn target_binary_policy(deploy_root: &Path, policy_type: &str) -> Option<String> {
+    ["usr/etc", "etc"].iter().find_map(|base| {
+        let dir = deploy_root
+            .join(base)
+            .join("selinux")
+            .join(policy_type)
+            .join("policy");
+        let newest = fs::read_dir(&dir)
+            .ok()?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter_map(|n| {
+                let v: u32 = n.strip_prefix("policy.")?.parse().ok()?;
+                Some((v, n))
+            })
+            .max()?;
+        Some(format!("/etc/selinux/{policy_type}/policy/{}", newest.1))
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SetfilesOutcome {
+    Labelled,
+    /// setfiles ran and labelled what it could, but the kernel refused
+    /// some contexts (a type the host's loaded policy does not define).
+    SomeFilesRefused,
+}
+
+/// Run a `podman run ... setfiles` argv. podman reports its own failures
+/// (no image, no runtime, no command) as exit 125, 126 and 127; those
+/// are errors. Any other failure exit came from setfiles itself.
+fn run_setfiles(argv: &[String]) -> Result<SetfilesOutcome> {
+    let status = Command::new(&argv[0])
+        .args(&argv[1..])
+        .status()
+        .with_context(|| "failed to execute setfiles in the target image")?;
+    classify_setfiles_exit(status.code())
+}
+
+fn classify_setfiles_exit(code: Option<i32>) -> Result<SetfilesOutcome> {
+    match code {
+        Some(0) => Ok(SetfilesOutcome::Labelled),
+        Some(c @ 125..=127) => {
+            bail!("setfiles in the target image could not run (podman exit {c})")
+        }
+        Some(_) => Ok(SetfilesOutcome::SomeFilesRefused),
+        None => bail!("setfiles in the target image was killed by a signal"),
+    }
 }
 
 fn which(tool: &str) -> Option<PathBuf> {
@@ -3488,6 +3575,41 @@ mod tests {
         assert!(joined.contains("-v /dev:/dev -v /sys:/sys quay.io/fedora/fedora-bootc:44 efibootmgr --create --disk /dev/vda --part 2 --loader"));
         assert_eq!(argv[argv.len() - 1], "Linux Boot Manager");
         assert_eq!(argv[argv.len() - 3], "\\EFI\\systemd\\systemd-bootx64.efi");
+    }
+
+    #[test]
+    fn setfiles_checks_contexts_against_the_target_policy_file() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(target_binary_policy(root.path(), "targeted"), None);
+        let dir = root.path().join("usr/etc/selinux/targeted/policy");
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["policy.9", "policy.35", "policy.tmp"] {
+            fs::write(dir.join(f), b"").unwrap();
+        }
+        assert_eq!(
+            target_binary_policy(root.path(), "targeted").as_deref(),
+            Some("/etc/selinux/targeted/policy/policy.35")
+        );
+    }
+
+    #[test]
+    fn a_refused_context_degrades_but_podman_failures_do_not() {
+        assert_eq!(
+            classify_setfiles_exit(Some(0)).unwrap(),
+            SetfilesOutcome::Labelled
+        );
+        assert_eq!(
+            classify_setfiles_exit(Some(255)).unwrap(),
+            SetfilesOutcome::SomeFilesRefused
+        );
+        assert_eq!(
+            classify_setfiles_exit(Some(1)).unwrap(),
+            SetfilesOutcome::SomeFilesRefused
+        );
+        for c in [125, 126, 127] {
+            assert!(classify_setfiles_exit(Some(c)).is_err());
+        }
+        assert!(classify_setfiles_exit(None).is_err());
     }
 
     #[test]
