@@ -168,10 +168,18 @@ The helper installs a stock image and exports its boot inputs. The harness
 copies `root.disk` into an NTFS volume. Then it boots the disk in a VM,
 natively from NTFS with the exported entry, and in a VM again.
 
+The export also carries the image's own signed boot chain: the
+Microsoft-signed shim, and the GRUB and MokManager of the distribution.
+It also carries up to eight certificates that the image signs its own
+modules with. The native boot uses that chain with Secure Boot on. The
+firmware loads the shim, the shim loads GRUB, and GRUB loads the kernel
+and native initramfs from the ESP. `vm_promotion_esp.go` makes that ESP
+plan for Windows arming.
+
 A test unit in the guest records each boot. The harness needs the same
-account and nonce in all three records, and a clean NTFS volume after the
-native boot. This proves the boot chain, not Windows arming or a
-Windows-hosted VM.
+account and nonce in all three records. The native boot must have Secure
+Boot on and must leave a clean NTFS volume. This proves the boot chain, not
+Windows arming or a Windows-hosted VM.
 
 ## Required runtime acceptance (not supplied by the helper receipt)
 

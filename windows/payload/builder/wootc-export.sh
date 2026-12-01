@@ -63,20 +63,30 @@ export_boot_inputs() {
     total=$(( $(stat -c %s "$boot_root$kernel") + $(stat -c %s "$boot_root$initramfs") + $(stat -c %s "$entry") ))
     [ "$total" -le 536805376 ] || failed 'installed boot inputs exceed size limit'
     prepare_native_initramfs
-    [ "$((total + $(stat -c %s "$export_root/bundle/native-initramfs")))" -le 536805376 ] || failed 'installed boot export exceeds size limit'
+    export_signed_chain
+    for extra in "$export_root"/bundle/native-initramfs "$export_root"/bundle/*.efi "$export_root"/bundle/mok-*.der; do
+        [ -f "$extra" ] && total=$((total + $(stat -c %s "$extra")))
+    done
+    [ "$total" -le 536805376 ] || failed 'installed boot export exceeds size limit'
     cp "$boot_root$kernel" "$export_root/bundle/kernel"
     cp "$boot_root$initramfs" "$export_root/bundle/initramfs"
     cp "$entry" "$export_root/bundle/entry.conf"
-    kernel_hash=$(sha256sum "$export_root/bundle/kernel"); kernel_hash=${kernel_hash%% *}
-    initramfs_hash=$(sha256sum "$export_root/bundle/initramfs"); initramfs_hash=${initramfs_hash%% *}
-    entry_hash=$(sha256sum "$export_root/bundle/entry.conf"); entry_hash=${entry_hash%% *}
-    native_hash=$(sha256sum "$export_root/bundle/native-initramfs"); native_hash=${native_hash%% *}
+    files_json='{}'
+    members=""
+    for member in kernel initramfs entry.conf native-initramfs shimx64.efi grubx64.efi mmx64.efi \
+        mok-0.der mok-1.der mok-2.der mok-3.der mok-4.der mok-5.der mok-6.der mok-7.der; do
+        [ -f "$export_root/bundle/$member" ] || continue
+        digest=$(sha256sum "$export_root/bundle/$member"); digest=${digest%% *}
+        files_json=$(printf '%s' "$files_json" | jq -c --arg name "$member" --arg digest "$digest" '. + {($name): $digest}')
+        members="$members $member"
+    done
     jq -nc --arg run "$RUN_ID" --arg install "$INSTALL_ID" --arg image "$IMAGE" \
-        --arg disk "$EXPORT_DISK_ID" --arg root "$root_uuid" --arg kernel "$kernel_hash" \
-        --arg initramfs "$initramfs_hash" --arg entry "$entry_hash" --arg native "$native_hash" --arg version "$kver" \
-        '{schemaVersion:1,runId:$run,installId:$install,image:$image,diskId:$disk,rootUuid:$root,kernelVersion:$version,nativeReady:false,nativeClosurePrepared:true,files:{kernel:$kernel,initramfs:$initramfs,"entry.conf":$entry,"native-initramfs":$native}}' > "$export_root/bundle/manifest.json"
+        --arg disk "$EXPORT_DISK_ID" --arg root "$root_uuid" --arg version "$kver" \
+        --arg vendor "$efi_vendor" --argjson files "$files_json" \
+        '{schemaVersion:1,runId:$run,installId:$install,image:$image,diskId:$disk,rootUuid:$root,kernelVersion:$version,nativeReady:false,nativeClosurePrepared:true,efiVendor:$vendor,files:$files}' > "$export_root/bundle/manifest.json"
     [ -c /dev/virtio-ports/wootc.export ] || failed 'private boot export channel unavailable'
-    tar -C "$export_root/bundle" -cf /dev/virtio-ports/wootc.export manifest.json entry.conf kernel initramfs native-initramfs
+    # shellcheck disable=SC2086  # fixed member names, no spaces
+    tar -C "$export_root/bundle" -cf /dev/virtio-ports/wootc.export manifest.json $members
     emit 'STATUS=SUCCESS'
     trap - EXIT
     stop_vm
@@ -151,4 +161,54 @@ prepare_native_initramfs() {
             failed 'native initramfs omitted the NTFS kernel module'
     fi
     cp "$overlay/run/wootc/native-initramfs.img" "$export_root/bundle/native-initramfs"
+}
+
+# The image's own signed boot chain, for native boot under Secure Boot:
+# Microsoft-signed shim, then the distribution's GRUB and MokManager, which
+# trust the distribution's kernel. Found the way the deployer's chain swap
+# finds it. No chain is not a failure: the host then refuses Secure Boot
+# arming and says why. Also exports up to eight certificates that the image
+# signs its own kernel or modules with; the host enrolls them as Machine
+# Owner Keys only for images that need it.
+export_signed_chain() {
+    efi_vendor=""
+    shim="" grub="" mm=""
+    for dir in "$deployment"/usr/lib/bootupd/updates/EFI/*/ "$deployment"/usr/lib/ostree-boot/efi/EFI/*/; do
+        [ -f "${dir}shimx64.efi" ] && [ -f "${dir}grubx64.efi" ] || continue
+        shim="${dir}shimx64.efi" grub="${dir}grubx64.efi"
+        [ -f "${dir}mmx64.efi" ] && mm="${dir}mmx64.efi"
+        efi_vendor=$(basename "$dir")
+        break
+    done
+    if [ -z "$shim" ]; then
+        # bootupd's newer Fedora layout keeps versioned shim and GRUB payloads
+        # apart; pair them by EFI vendor directory.
+        grub=$(find "$deployment/usr/lib/efi/grub2" -type f -name grubx64.efi 2>/dev/null | head -1)
+        if [ -n "$grub" ]; then
+            efi_vendor=$(basename "$(dirname "$grub")")
+            shim=$(find "$deployment/usr/lib/efi/shim" -type f -path "*/EFI/$efi_vendor/shimx64.efi" 2>/dev/null | head -1)
+            mm=$(find "$deployment/usr/lib/efi/shim" -type f -path "*/EFI/$efi_vendor/mmx64.efi" 2>/dev/null | head -1)
+        fi
+    fi
+    if [ -n "$shim" ] && [ -n "$grub" ]; then
+        printf '%s\n' "$efi_vendor" | grep -Eq '^[A-Za-z0-9_-]{1,32}$' || failed 'unsupported EFI vendor directory'
+        for file in "$shim" "$grub" $mm; do
+            resolved=$(readlink -f "$file")
+            case "$resolved" in "$deployment"/*) ;; *) failed 'signed boot chain escapes the deployment' ;; esac
+            [ "$(stat -c %s "$resolved")" -le 16777216 ] || failed 'signed boot chain file exceeds size limit'
+        done
+        cp "$shim" "$export_root/bundle/shimx64.efi"
+        cp "$grub" "$export_root/bundle/grubx64.efi"
+        [ -n "$mm" ] && cp "$mm" "$export_root/bundle/mmx64.efi"
+    else
+        efi_vendor=""
+    fi
+    n=0
+    for cert in $(find "$deployment/etc/pki/akmods/certs" "$deployment/usr/share/ublue-os" -maxdepth 3 -type f -name '*.der' 2>/dev/null | sort | head -8); do
+        resolved=$(readlink -f "$cert")
+        case "$resolved" in "$deployment"/*) ;; *) continue ;; esac
+        [ "$(stat -c %s "$resolved")" -le 65536 ] || continue
+        cp "$resolved" "$export_root/bundle/mok-$n.der"
+        n=$((n + 1))
+    done
 }

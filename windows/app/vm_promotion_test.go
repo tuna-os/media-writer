@@ -31,7 +31,13 @@ func vmExportFixture(t *testing.T, change func(*vmBootExportManifest, map[string
 	files["manifest.json"] = data
 	var output bytes.Buffer
 	writer := tar.NewWriter(&output)
-	for _, name := range []string{"manifest.json", "entry.conf", "kernel", "initramfs", "native-initramfs"} {
+	names := []string{"manifest.json"}
+	for _, name := range append(append([]string{}, vmBootExportRequired...), vmBootExportOptional...) {
+		if _, ok := files[name]; ok {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
 		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(files[name])), Typeflag: tar.TypeReg}); err != nil {
 			t.Fatal(err)
 		}
@@ -159,5 +165,82 @@ func TestVMPromotionCleanupPreservesDiskAndPublishedInputs(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 			t.Fatalf("cleanup removed %s: %v", name, err)
 		}
+	}
+}
+
+func withSignedChain(m *vmBootExportManifest, files map[string][]byte) {
+	files["shimx64.efi"] = []byte("microsoft signed shim")
+	files["grubx64.efi"] = []byte("distribution signed grub")
+	files["mmx64.efi"] = []byte("distribution signed mokmanager")
+	files["mok-0.der"] = []byte("image module signing certificate")
+	for _, name := range []string{"shimx64.efi", "grubx64.efi", "mmx64.efi", "mok-0.der"} {
+		m.Files[name] = fmtVMExportDigest(files[name])
+	}
+	m.EFIVendor = "fedora"
+}
+
+func TestVMBootExportCarriesTheImageSignedChain(t *testing.T) {
+	data, state := vmExportFixture(t, withSignedChain)
+	manifest, err := unpackVMBootExport(bytes.NewReader(data), t.TempDir(), state, "0123456789ABCDEF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !manifest.SignedChain() || manifest.EFIVendor != "fedora" {
+		t.Fatalf("signed chain not reported: %+v", manifest)
+	}
+	if got := manifest.MOKCertificates(); len(got) != 1 || got[0] != "mok-0.der" {
+		t.Fatalf("MOK certificates = %v", got)
+	}
+}
+
+func TestVMBootExportWithoutChainIsNotSecureBootReady(t *testing.T) {
+	data, state := vmExportFixture(t, nil)
+	manifest, err := unpackVMBootExport(bytes.NewReader(data), t.TempDir(), state, "0123456789ABCDEF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SignedChain() || len(manifest.MOKCertificates()) != 0 {
+		t.Fatalf("an export without a chain claims one: %+v", manifest)
+	}
+}
+
+func TestVMBootExportRejectsPartialOrMislabelledChains(t *testing.T) {
+	cases := map[string]func(*vmBootExportManifest, map[string][]byte){
+		"shim without grub": func(m *vmBootExportManifest, f map[string][]byte) {
+			withSignedChain(m, f)
+			delete(f, "grubx64.efi")
+			delete(m.Files, "grubx64.efi")
+		},
+		"mokmanager alone": func(m *vmBootExportManifest, f map[string][]byte) {
+			f["mmx64.efi"] = []byte("mm")
+			m.Files["mmx64.efi"] = fmtVMExportDigest(f["mmx64.efi"])
+		},
+		"chain without vendor": func(m *vmBootExportManifest, f map[string][]byte) {
+			withSignedChain(m, f)
+			m.EFIVendor = ""
+		},
+		"vendor without chain": func(m *vmBootExportManifest, f map[string][]byte) {
+			m.EFIVendor = "fedora"
+		},
+		"vendor path": func(m *vmBootExportManifest, f map[string][]byte) {
+			withSignedChain(m, f)
+			m.EFIVendor = "../Microsoft"
+		},
+		"undeclared member": func(m *vmBootExportManifest, f map[string][]byte) {
+			withSignedChain(m, f)
+			delete(m.Files, "mok-0.der")
+		},
+		"oversized certificate": func(m *vmBootExportManifest, f map[string][]byte) {
+			f["mok-1.der"] = bytes.Repeat([]byte("x"), 64<<10+1)
+			m.Files["mok-1.der"] = fmtVMExportDigest(f["mok-1.der"])
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			data, state := vmExportFixture(t, change)
+			if _, err := unpackVMBootExport(bytes.NewReader(data), t.TempDir(), state, "0123456789ABCDEF"); err == nil {
+				t.Fatal("accepted")
+			}
+		})
 	}
 }

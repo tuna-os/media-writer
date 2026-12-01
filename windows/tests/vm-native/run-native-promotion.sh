@@ -20,7 +20,8 @@
 #                NTFS volume must be clean (agent-lessons section 27).
 #
 # Usage: run-native-promotion.sh [image] (default ghcr.io/tuna-os/bonito:gnome)
-# Needs: /dev/kvm, podman, skopeo, qemu-system-x86_64, ntfs-3g, sgdisk, sudo.
+# Needs: /dev/kvm, podman, skopeo, qemu-system-x86_64, OVMF with Secure Boot
+# and Microsoft keys, ntfs-3g, sgdisk, dosfstools, mtools, sudo.
 # Evidence goes to $WORK/evidence.
 set -Eeuo pipefail
 
@@ -125,6 +126,9 @@ for candidate in /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share
     [ -f "$candidate" ] && { OVMF=$candidate; break; }
 done
 [ -n "$OVMF" ] || fail "no OVMF firmware on this host"
+SB_CODE=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+SB_VARS=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+[ -f "$SB_CODE" ] && [ -f "$SB_VARS" ] || fail "infra: no Secure Boot OVMF with Microsoft keys ($SB_CODE, $SB_VARS)"
 
 ROOT_MNT="$WORK/rootmnt"
 mkdir -p "$ROOT_MNT"
@@ -163,7 +167,7 @@ Description=wootc E2E boot ledger (test only)
 After=graphical.target display-manager.service
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'sleep 40; mode=vm; grep -q wootc.host_uuid= /proc/cmdline && mode=native; mkdir -p /var/lib/wootc-e2e; printf "%%s boot=%%s dm=%%s user=%%s nonce=%%s\\\\n" "\$mode" "\$(cat /proc/sys/kernel/random/boot_id)" "\$(systemctl is-active display-manager.service)" "\$(getent passwd $LINUX_USER | cut -d: -f1)" "\$(cat /var/lib/wootc-e2e/nonce 2>/dev/null || echo none)" >> /var/lib/wootc-e2e/ledger; [ -s /var/lib/wootc-e2e/nonce ] || od -An -N8 -tx1 /dev/urandom | tr -d " " > /var/lib/wootc-e2e/nonce; sync; systemctl --no-block poweroff'
+ExecStart=/bin/sh -c 'sleep 40; mode=vm; grep -q wootc.host_uuid= /proc/cmdline && mode=native; mkdir -p /var/lib/wootc-e2e; printf "%%s boot=%%s sb=%%s dm=%%s user=%%s nonce=%%s\\\\n" "\$mode" "\$(cat /proc/sys/kernel/random/boot_id)" "\$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d0-9d58-00a0c90ffe8a 2>/dev/null | tr -d " " || echo none)" "\$(systemctl is-active display-manager.service)" "\$(getent passwd $LINUX_USER | cut -d: -f1)" "\$(cat /var/lib/wootc-e2e/nonce 2>/dev/null || echo none)" >> /var/lib/wootc-e2e/ledger; [ -s /var/lib/wootc-e2e/nonce ] || od -An -N8 -tx1 /dev/urandom | tr -d " " > /var/lib/wootc-e2e/nonce; sync; systemctl --no-block poweroff'
 [Install]
 WantedBy=graphical.target
 UNIT
@@ -180,18 +184,20 @@ HOST_IMG="$WORK/host-ntfs.img"
 NTFS_MNT="$WORK/ntfs"
 rm -f "$HOST_IMG"
 truncate -s 60G "$HOST_IMG"
-sgdisk -q -n 1:2048:0 -t 1:0700 -c 1:Windows "$HOST_IMG"
+# A PC disk: the EFI system partition, then Windows.
+sgdisk -q -n 1:2048:+512M -t 1:ef00 -c 1:EFI -n 2:0:0 -t 2:0700 -c 2:Windows "$HOST_IMG"
 mkdir -p "$NTFS_MNT"
 # One writer at a time: the host mounts NTFS only while no guest runs.
 ntfs_attach() { hostloop=$(sudo losetup -f --show -P "$HOST_IMG"); sudo udevadm settle || true; }
 ntfs_detach() { sudo umount "$NTFS_MNT" 2>/dev/null || true; sudo losetup -d "$hostloop" 2>/dev/null || true; }
 ntfs_attach
-sudo mkntfs -q -f -L Windows "${hostloop}p1"
-sudo ntfs-3g -o big_writes "${hostloop}p1" "$NTFS_MNT"
+sudo mkntfs -q -f -L Windows "${hostloop}p2"
+sudo ntfs-3g -o big_writes "${hostloop}p2" "$NTFS_MNT"
 sudo mkdir -p "$NTFS_MNT/wootc/disks"
 sudo cp --sparse=always "$ROOT_DISK" "$NTFS_MNT/wootc/disks/root.disk"
 sync
-HOST_UUID=$(sudo blkid -o value -s UUID "${hostloop}p1")
+HOST_UUID=$(sudo blkid -o value -s UUID "${hostloop}p2")
+sudo mkfs.vfat -F 32 -n EFI "${hostloop}p1" >/dev/null
 ntfs_detach
 rm -f "$ROOT_DISK"
 HOSTED_DISK="$NTFS_MNT/wootc/disks/root.disk"
@@ -200,7 +206,7 @@ pass "host: NTFS UUID $HOST_UUID"
 # read_ledger: print the guest's ledger, read offline from the NTFS-hosted disk.
 read_ledger() {
     ntfs_attach
-    sudo ntfs-3g -o ro "${hostloop}p1" "$NTFS_MNT"
+    sudo ntfs-3g -o ro "${hostloop}p2" "$NTFS_MNT"
     mount_installed "$HOSTED_DISK" ro
     sudo cat "$ROOT_MNT$STATEROOT_VAR/lib/wootc-e2e/ledger" 2>/dev/null || true
     umount_installed
@@ -213,7 +219,8 @@ boot_guest() {
     local label=$1; shift
     local serial="$EVIDENCE/$label-serial.log" qmp="$WORK/$label-qmp.sock" frames="$EVIDENCE/frames-$label"
     mkdir -p "$frames"; rm -f "$serial" "$qmp"
-    qemu-system-x86_64 -accel kvm -m 4096 -smp 2 -machine q35 -cpu host -bios "$OVMF" \
+    # shellcheck disable=SC2086  # FIRMWARE is a list of QEMU arguments
+    qemu-system-x86_64 -accel kvm -m 4096 -smp 2 -cpu host $FIRMWARE \
         -vga virtio -display none -nic none -qmp "unix:$qmp,server,nowait" -serial "file:$serial" "$@" &
     local qpid=$! n=0 deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
     while kill -0 "$qpid" 2>/dev/null; do
@@ -242,10 +249,12 @@ expect_ledger() {
     case "$last" in *" user=$LINUX_USER "*) ;; *) fail "$2 boot lost the account $LINUX_USER: $last" ;; esac
 }
 
+VM_FIRMWARE="-machine q35 -bios $OVMF"
 vm_boot() {
+    FIRMWARE=$VM_FIRMWARE
     ntfs_attach
     # QEMU runs as this user; ntfs-3g ignores chmod, so map ownership.
-    sudo ntfs-3g -o "big_writes,uid=$(id -u),gid=$(id -g)" "${hostloop}p1" "$NTFS_MNT"
+    sudo ntfs-3g -o "big_writes,uid=$(id -u),gid=$(id -g)" "${hostloop}p2" "$NTFS_MNT"
     boot_guest "$1" -drive "file=$HOSTED_DISK,format=raw,if=virtio"
     ntfs_detach
 }
@@ -255,7 +264,7 @@ log "5/6 vm1: boot the installed disk in a VM, as Phase 1 does"
 vm_boot vm1
 expect_ledger 1 vm
 ntfs_attach
-sudo ntfs-3g -o ro "${hostloop}p1" "$NTFS_MNT"
+sudo ntfs-3g -o ro "${hostloop}p2" "$NTFS_MNT"
 mount_installed "$HOSTED_DISK" ro
 nonce=$(sudo cat "$ROOT_MNT$STATEROOT_VAR/lib/wootc-e2e/nonce" 2>/dev/null || true)
 umount_installed
@@ -263,16 +272,58 @@ ntfs_detach
 [ -n "$nonce" ] || fail "vm1 wrote no nonce"
 pass "vm1: VM boot recorded, nonce $nonce"
 
+# Stage the ESP the way arming does (vm_promotion_esp.go): the image's shim,
+# GRUB and MokManager in EFI/<vendor>, the kernel and native initramfs in
+# EFI/wootc/promotion, and a grub.cfg of the shape vmPromotionGrubMenu
+# writes. Arming points a one-shot BCD entry at EFI/<vendor>/shimx64.efi;
+# with no Windows here, the firmware's removable-media path stands in for
+# it: EFI/BOOT/BOOTX64.EFI is the same shim, which loads the GRUB beside it,
+# and that GRUB reads its grub.cfg from its built-in EFI/<vendor> prefix.
+vendor=$(jq -r '.efiVendor // empty' "$BUNDLE/manifest.json")
+[ -n "$vendor" ] || fail "export: the image's signed boot chain was not exported (no efiVendor)"
 options=$(awk '$1 == "options" { $1 = ""; sub(/^ /, ""); print }' "$BUNDLE/entry.conf")
 [ -n "$options" ] || fail "installed entry has no options line"
-cmdline="$options wootc.host_uuid=${HOST_UUID^^} loop=/wootc/disks/root.disk console=tty0 console=ttyS0,115200"
-printf '%s\n' "$cmdline" > "$EVIDENCE/native-cmdline.txt"
-log "5/6 native: boot the exported kernel + native initramfs from the NTFS disk"
+# The serial console is test-only, as WOOTC_E2E_DRIVE adds it on Windows.
+options="$options wootc.host_uuid=${HOST_UUID^^} loop=/wootc/disks/root.disk console=tty0 console=ttyS0,115200"
+printf '%s\n' "$options" > "$EVIDENCE/native-cmdline.txt"
+cat > "$WORK/grub.cfg" <<GRUB
+# wootc native promotion
+set default=0
+set timeout=5
+
+menuentry "Linux" {
+    linux /EFI/wootc/promotion/kernel $options
+    initrd /EFI/wootc/promotion/native-initramfs
+}
+GRUB
+cp "$WORK/grub.cfg" "$EVIDENCE/grub.cfg"
+ESP_IMG="$WORK/esp.img"
+ntfs_attach
+sudo dd if="${hostloop}p1" of="$ESP_IMG" bs=4M status=none
+ntfs_detach
+sudo chown "$(id -u):$(id -g)" "$ESP_IMG"
+mmd -i "$ESP_IMG" ::/EFI ::/EFI/BOOT "::/EFI/$vendor" ::/EFI/wootc ::/EFI/wootc/promotion
+mcopy -i "$ESP_IMG" "$BUNDLE/shimx64.efi" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP_IMG" "$BUNDLE/grubx64.efi" ::/EFI/BOOT/grubx64.efi
+for member in shimx64.efi grubx64.efi mmx64.efi; do
+    [ -f "$BUNDLE/$member" ] && mcopy -i "$ESP_IMG" "$BUNDLE/$member" "::/EFI/$vendor/$member"
+done
+[ -f "$BUNDLE/mmx64.efi" ] && mcopy -i "$ESP_IMG" "$BUNDLE/mmx64.efi" ::/EFI/BOOT/mmx64.efi
+mcopy -i "$ESP_IMG" "$WORK/grub.cfg" "::/EFI/$vendor/grub.cfg"
+mcopy -i "$ESP_IMG" "$BUNDLE/kernel" ::/EFI/wootc/promotion/kernel
+mcopy -i "$ESP_IMG" "$BUNDLE/native-initramfs" ::/EFI/wootc/promotion/native-initramfs
+ntfs_attach
+sudo dd if="$ESP_IMG" of="${hostloop}p1" bs=4M conv=fsync status=none
+ntfs_detach
+rm -f "$ESP_IMG"
+cp "$SB_VARS" "$WORK/sb-vars.fd"
+log "5/6 native: Secure Boot on; firmware → image shim → image GRUB → native initramfs → root.disk on NTFS"
+FIRMWARE="-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,unit=0,readonly=on,file=$SB_CODE -drive if=pflash,format=raw,unit=1,file=$WORK/sb-vars.fd"
 # The host disk is on AHCI, the controller of a typical PC, not VirtIO.
-boot_guest native -kernel "$BUNDLE/kernel" -initrd "$BUNDLE/native-initramfs" -append "$cmdline" \
-    -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0
+boot_guest native -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0
 grep -aq 'wootc: attached raw root.disk' "$EVIDENCE/native-serial.log" || fail "native: the initramfs never attached root.disk from NTFS"
 expect_ledger 2 native
+case "$(read_ledger | tail -1)" in *" sb=1 "*) ;; *) fail "native boot did not run with Secure Boot on: $(read_ledger | tail -1)" ;; esac
 case "$(read_ledger | tail -1)" in *" nonce=$nonce") ;; *) fail "native boot did not see the VM's nonce" ;; esac
 pass "native: booted the same installed system from NTFS and read the VM nonce"
 
@@ -280,7 +331,7 @@ pass "native: booted the same installed system from NTFS and read the VM nonce"
 # even read-only, which makes it the discriminator here.
 sudo modprobe ntfs3 || fail "infra: this host has no ntfs3 to check the dirty flag"
 ntfs_attach
-if sudo mount -t ntfs3 -o ro "${hostloop}p1" "$NTFS_MNT" 2>"$EVIDENCE/ntfs3-mount.err"; then
+if sudo mount -t ntfs3 -o ro "${hostloop}p2" "$NTFS_MNT" 2>"$EVIDENCE/ntfs3-mount.err"; then
     ntfs_detach
     pass "native: the Windows volume was handed back clean"
 else
