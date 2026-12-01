@@ -25,8 +25,12 @@ type vmPromotionRecord struct {
 	RunID         string `json:"runId"`
 	Phase         string `json:"phase"`
 	ExportPath    string `json:"exportPath,omitempty"`
-	Error         string `json:"error,omitempty"`
-	UpdatedAt     string `json:"updatedAt"`
+	// Set when native boot is armed: the EFI path BCD boots once, and how
+	// many Machine Owner Keys wait for confirmation at that boot.
+	EFIPath   string `json:"efiPath,omitempty"`
+	MOKQueued int    `json:"mokQueued,omitempty"`
+	Error     string `json:"error,omitempty"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 type vmBootExportManifest struct {
@@ -250,4 +254,70 @@ func vmNativeBootEntry(generic, rootUUID, hostUUID string) (string, error) {
 		return "", fmt.Errorf("generic boot entry has no measured root UUID")
 	}
 	return "title wootc native (same installed system)\nlinux /EFI/wootc/promotion/kernel\ninitrd /EFI/wootc/promotion/native-initramfs\noptions " + options + " wootc.host_uuid=" + strings.ToUpper(hostUUID) + " loop=/wootc/disks/root.disk\n", nil
+}
+
+// readVerifiedVMBootExport re-reads a published export at arm time. The
+// files sat on the Windows volume since export, so their digests, the
+// manifest identity and the host volume are checked again before any of
+// them reaches the ESP. The native entry is derived again rather than read.
+func readVerifiedVMBootExport(dir string, expected VMState, hostUUID string) (vmBootExportManifest, string, error) {
+	var manifest vmBootExportManifest
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return manifest, "", err
+	}
+	if len(data) > 64<<10 {
+		return manifest, "", fmt.Errorf("boot export metadata exceeds bound")
+	}
+	if err := strictQMPDecode(data, &manifest); err != nil {
+		return manifest, "", err
+	}
+	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || manifest.NativeReady || !manifest.NativeClosurePrepared {
+		return manifest, "", fmt.Errorf("verified boot inputs belong to another installation or run")
+	}
+	allowed := map[string]bool{}
+	for _, name := range append(append([]string{}, vmBootExportRequired...), vmBootExportOptional...) {
+		allowed[name] = true
+	}
+	for _, name := range vmBootExportRequired {
+		if manifest.Files[name] == "" {
+			return manifest, "", fmt.Errorf("verified boot inputs are incomplete")
+		}
+	}
+	for name, want := range manifest.Files {
+		if !allowed[name] {
+			return manifest, "", fmt.Errorf("verified boot inputs name an unexpected file")
+		}
+		got, err := hashFile(filepath.Join(dir, name))
+		if err != nil || got != want {
+			return manifest, "", fmt.Errorf("verified boot input %s changed since export", name)
+		}
+	}
+	entry, err := os.ReadFile(filepath.Join(dir, "entry.conf"))
+	if err != nil {
+		return manifest, "", err
+	}
+	native, err := vmNativeBootEntry(string(entry), manifest.RootUUID, hostUUID)
+	if err != nil {
+		return manifest, "", err
+	}
+	return manifest, native, nil
+}
+
+func readVMPromotionRecord(path string) (vmPromotionRecord, error) {
+	var record vmPromotionRecord
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return record, err
+	}
+	if len(data) > 64<<10 {
+		return record, fmt.Errorf("promotion record exceeds bound")
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return record, err
+	}
+	if record.SchemaVersion != 1 {
+		return record, fmt.Errorf("unsupported promotion record")
+	}
+	return record, nil
 }

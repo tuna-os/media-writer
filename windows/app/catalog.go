@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // imageNeedsMok reports whether the embedded catalog requires MOK enrollment.
@@ -138,4 +139,39 @@ func brandCatalogImages(catalog []Image, ids []string) []Image {
 		}
 	}
 	return picked
+}
+
+// vmImageMokPassword returns the MokManager password for a digest-pinned
+// image whose catalog entry asks for MOK enrollment, matched by repository
+// because the VM pins the digest while the catalog lists a tag. An image the
+// catalog does not ask for gets "": its certificates are not enrolled, so
+// the person sees no MokManager screen for it.
+func vmImageMokPassword(image string) string {
+	catalog, err := catalogForBrand(brandFS, brandID)
+	if err != nil {
+		return ""
+	}
+	return mokPasswordFor(catalog, image)
+}
+
+func mokPasswordFor(catalog []Image, image string) string {
+	repo := imageRepository(image)
+	for _, img := range catalog {
+		if img.MokEnroll != "" && imageRepository(img.ImageRef) == repo {
+			return img.MokEnroll
+		}
+	}
+	return ""
+}
+
+// imageRepository strips a digest or tag: "ghcr.io/x/y:gnome" and
+// "ghcr.io/x/y@sha256:…" are both "ghcr.io/x/y". A registry port stays.
+func imageRepository(ref string) string {
+	if at := strings.Index(ref, "@"); at >= 0 {
+		ref = ref[:at]
+	}
+	if colon := strings.LastIndex(ref, ":"); colon > strings.LastIndex(ref, "/") {
+		ref = ref[:colon]
+	}
+	return ref
 }

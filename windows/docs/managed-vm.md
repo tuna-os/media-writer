@@ -140,7 +140,7 @@ a desktop probe, and promotion of the same system to native boot.
 The shutdown evidence follows the [QEMU QMP reference](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#event-SHUTDOWN).
 A guest request to power off does not prove that each application saved its documents.
 
-### Same-image native boot-input export is not promotion
+### Native promotion of the same installed system
 
 Current source can try an export that does not arm boot from a VM with verified stopped state.
 It uses the signed builder's advertised `export-boot` operation.
@@ -157,10 +157,31 @@ The bounded export contains fixed boot files and validated digests, bound to
 the current run, installation and GPT disk identity. Artifacts stay under
 `vm/native-boot-<run>`; `vm/promotion.json` records `exporting`,
 `export-failed` or `boot-inputs-verified`, while VM state remains stopped.
-The separate entry for native boot preserves the installed root/ostree options. A successful
-export still returns **not armed**: it does not write the ESP/BCD, prove Secure
-Boot/hardware readiness, or establish a native login. VM execution, filesystem
-immutability and same-image native boot still need real runtime acceptance.
+The separate entry for native boot keeps the installed root/ostree options.
+An export alone does not change the ESP or BCD.
+
+Arming (`armVMNativeBoot`) follows a verified export. It does these steps:
+
+1. It checks the export again: digests, run, installation, disk and the
+   Windows volume.
+2. It needs firmware trust for the Microsoft CA that signed the image's
+   shim, with the same refusals as an install. A Secured-core PC that
+   trusts only Windows gets a plain-language refusal.
+3. It turns off Fast Startup and hibernation.
+4. It stages the plan from `vm_promotion_esp.go` through the ESP
+   ownership guard. The image's shim, GRUB and MokManager go in
+   `EFI\<vendor>`. The kernel and native initramfs go in
+   `EFI\wootc\promotion`. A `grub.cfg` also has a Windows entry.
+5. Some catalog images have `mokEnroll`. Under Secure Boot, arming asks
+   MokManager to enroll their certificates (`MokNew`, `MokAuth`), except
+   the keys that MokListRT already holds. MokManager asks the person to
+   confirm at the next boot. That one screen cannot be automated.
+6. It arms a one-time boot through the install's BCD transaction.
+
+Windows stays the default boot. A refused chain or any later restart
+starts Windows. `root.disk` does not change. `vm/promotion.json` then
+records `armed`, the EFI path and the number of queued keys. Real runtime
+acceptance on Windows hardware is still necessary.
 
 `tests/vm-native/run-native-promotion.sh` tests this chain on Linux KVM,
 without Windows. The workflow is `windows-vm-native-promotion.yml`.
@@ -200,9 +221,9 @@ Keep the account and disk disposable, not a user's live PC.
 4. `BootInVM` must reuse the same disk path/GPT identity and firmware variables.
    Reopen the nonce/preference graphically. Confirm Windows boot identity and
    boot configuration did not change: this must not need a host native reboot.
-5. Current native promotion may export boot inputs, but must report **not armed**.
-   It must leave BCD/ESP and bytes on the target disk unchanged.
-   A future positive gate for promotion needs native login into the **same installed system**.
+5. Native promotion arms a one-time boot and must leave the bytes of the
+   target disk unchanged. Its gate needs a native login into the **same
+   installed system**.
    Read the VM nonce/preference, then create a second native nonce.
    Return cleanly to Windows, launch the VM again, and read both markers.
    Do not mark that gate passed from export or a redeployed image.

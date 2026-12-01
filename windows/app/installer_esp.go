@@ -444,7 +444,14 @@ func configureBCD(cfg InstallConfig) error {
 		// grubx64.efi (embedded prefix \EFI\fedora) → deployer menu.
 		efiRelPath = `\EFI\fedora\shimx64.efi`
 	}
+	return configureBCDPath(cfg, efiRelPath)
+}
 
+// configureBCDPath backs up BCD, records the installation identity and
+// recovery state, registers the recovery tasks, and builds an inert,
+// verified one-shot entry for efiRelPath. Native promotion calls it with the
+// installed image's own shim.
+func configureBCDPath(cfg InstallConfig, efiRelPath string) error {
 	// Snapshot the boot configuration BEFORE touching it. Modifying BCD is the
 	// most dangerous thing wootc does to a working Windows install, and the
 	// product's whole promise is that the machine stays recoverable. tunic
