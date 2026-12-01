@@ -1,0 +1,68 @@
+name: windows-vm-native-promotion
+
+# Proof on Linux KVM of the VM-first path to native boot. The helper VM
+# installs a stock bootc image into root.disk, then exports a native
+# initramfs. root.disk goes onto an NTFS volume, and QEMU boots it natively.
+# See windows/tests/vm-native/run-native-promotion.sh.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Stock bootc image (tag; the harness pins its digest)"
+        default: ghcr.io/tuna-os/bonito:gnome
+        type: string
+  pull_request:
+    paths:
+      - windows/payload/builder/**
+      - windows/platform/dracut/99wootc-boot/**
+      - windows/tests/vm-native/**
+      - .github/workflows/windows-vm-native-promotion.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-vm-native-promotion-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-promotion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        uses: ublue-os/remove-unwanted-software@v9
+
+      - name: Enable KVM and install tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 ntfs-3g gdisk skopeo socat jq cpio imagemagick
+          df -h /
+
+      - name: Run the native promotion proof
+        env:
+          IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/bonito:gnome' }}
+          WORK: ${{ github.workspace }}/vm-native-work
+        run: bash windows/tests/vm-native/run-native-promotion.sh "$IMAGE"
+
+      - name: Convert screenshots
+        if: always()
+        run: |
+          cd vm-native-work/evidence 2>/dev/null || exit 0
+          for f in native-desktop.ppm frames/*.ppm; do [ -f "$f" ] && convert "$f" "${f%.ppm}.png" && rm -f "$f"; done
+          find frames -name "*.png" | wc -l
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vm-native-promotion-evidence
+          path: vm-native-work/evidence
+          if-no-files-found: warn
