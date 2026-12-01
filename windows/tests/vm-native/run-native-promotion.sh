@@ -8,11 +8,16 @@
 #   2. export    The helper VM attaches root.disk read-only and exports the
 #                image kernel, plus a native initramfs that the image's own
 #                dracut builds with 99wootc-boot.
-#   3. host      root.disk is copied into an NTFS volume at
+#   3. ledger    A test-only unit in the deployment /etc records each boot
+#                (mode, boot ID, display manager, account, nonce), then
+#                powers off.
+#   4. host      root.disk is copied into an NTFS volume at
 #                /wootc/disks/root.disk, as on a Windows C: drive.
-#   4. native    QEMU boots the exported kernel and native initramfs with the
-#                entry that vm_promotion.go writes. The initramfs must attach
-#                root.disk from NTFS and boot the same installed system.
+#   5. boots     VM boot, then native boot of the exported kernel and native
+#                initramfs with the entry that vm_promotion.go writes, then
+#                VM boot again. The ledger must show all three boots of the
+#                same system (ADR 0004, slice 5). After the native boot, the
+#                NTFS volume must be clean (agent-lessons section 27).
 #
 # Usage: run-native-promotion.sh [image] (default ghcr.io/tuna-os/bonito:gnome)
 # Needs: /dev/kvm, podman, skopeo, qemu-system-x86_64, ntfs-3g, sgdisk, sudo.
@@ -65,7 +70,7 @@ ACCOUNT="$WORK/account.json"
       --arg hash "$(openssl passwd -6 "$LINUX_PASSWORD")" \
       '{schemaVersion:1,runId:$run,installId:$install,username:$user,passwordHash:$hash}' > "$ACCOUNT" )
 
-log "1/4 install: helper VM installs the image into root.disk"
+log "1/6 install: helper VM installs the image into root.disk"
 start=$(date +%s)
 timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 -accel kvm -display none -m 3072 -smp 2 -machine q35 -cpu max \
     -kernel "$BUILDER/builder-vmlinuz" -initrd "$BUILDER/builder-initramfs.img" \
@@ -86,7 +91,7 @@ DISK_ID=$(jq -r .diskId <<<"$result")
 pass "install: diskId $DISK_ID, account $LINUX_USER created"
 
 # ── 2. export ────────────────────────────────────────────────────────────
-log "2/4 export: helper VM builds the native initramfs from the installed image"
+log "2/6 export: helper VM builds the native initramfs from the installed image"
 EXPORT_TAR="$WORK/boot-inputs.tar"
 rm -f "$EXPORT_TAR"
 timeout "$EXPORT_TIMEOUT" qemu-system-x86_64 -accel kvm -display none -m 3072 -smp 2 -machine q35 -cpu max \
@@ -109,68 +114,181 @@ cp "$BUNDLE/manifest.json" "$BUNDLE/entry.conf" "$EVIDENCE/"
 [ "$(jq -r .diskId "$BUNDLE/manifest.json")" = "$DISK_ID" ] || fail "export names another disk"
 pass "export: $(jq -c '{kernelVersion,rootUuid}' "$BUNDLE/manifest.json")"
 
-# ── 3. host NTFS volume ──────────────────────────────────────────────────
-log "3/4 host: copy root.disk into an NTFS volume at /wootc/disks/root.disk"
+# ── 3. boot ledger (harness instrumentation, not part of the product) ────
+# A positive observation of each boot, written by the guest itself. The unit
+# records the boot mode, boot ID, display manager state and the account, then
+# powers off. A clean poweroff is part of the evidence: the native boot must
+# release the Windows volume (agent-lessons §27).
+log "3/6 ledger: add a test unit that records each boot and powers off"
+OVMF=""
+for candidate in /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/qemu/OVMF.fd; do
+    [ -f "$candidate" ] && { OVMF=$candidate; break; }
+done
+[ -n "$OVMF" ] || fail "no OVMF firmware on this host"
+
+ROOT_MNT="$WORK/rootmnt"
+mkdir -p "$ROOT_MNT"
+# mount_installed <disk file> <ro|rw>: mount the installed root partition.
+mount_installed() {
+    local roflag=()
+    [ "$2" = ro ] && roflag=(-r)
+    rootloop=$(sudo losetup -f --show -P "${roflag[@]}" "$1")
+    sudo udevadm settle || true
+    local part
+    for part in "${rootloop}"p*; do
+        if [ "$(sudo blkid -o value -s UUID "$part")" = "$ROOT_UUID" ]; then
+            case "$(sudo blkid -o value -s TYPE "$part")" in
+                xfs) opts=$([ "$2" = ro ] && echo ro,norecovery || echo rw) ;;
+                ext4) opts=$([ "$2" = ro ] && echo ro,noload || echo rw) ;;
+                *) opts=$2 ;;
+            esac
+            sudo mount -o "$opts" "$part" "$ROOT_MNT" && return 0
+        fi
+    done
+    sudo losetup -d "$rootloop"
+    fail "installed root $ROOT_UUID not found in $1"
+}
+umount_installed() { sudo umount "$ROOT_MNT"; sudo losetup -d "$rootloop"; }
+
+ROOT_UUID=$(jq -r .rootUuid "$BUNDLE/manifest.json")
+mount_installed "$ROOT_DISK" rw
+deploy_dir=$(sudo sh -c "ls -d '$ROOT_MNT'/ostree/deploy/*/deploy/*.0" | head -1)
+[ -d "$deploy_dir/etc" ] || { umount_installed; fail "no ostree deployment /etc in root.disk"; }
+STATEROOT_VAR="${deploy_dir%/deploy/*}/var"
+STATEROOT_VAR="${STATEROOT_VAR#"$ROOT_MNT"}"
+unit=wootc-e2e-boot-ledger.service
+sudo tee "$deploy_dir/etc/systemd/system/$unit" >/dev/null <<UNIT
+[Unit]
+Description=wootc E2E boot ledger (test only)
+After=graphical.target display-manager.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'sleep 40; mode=vm; grep -q wootc.host_uuid= /proc/cmdline && mode=native; mkdir -p /var/lib/wootc-e2e; printf "%%s boot=%%s dm=%%s user=%%s nonce=%%s\\\\n" "\$mode" "\$(cat /proc/sys/kernel/random/boot_id)" "\$(systemctl is-active display-manager.service)" "\$(getent passwd $LINUX_USER | cut -d: -f1)" "\$(cat /var/lib/wootc-e2e/nonce 2>/dev/null || echo none)" >> /var/lib/wootc-e2e/ledger; [ -s /var/lib/wootc-e2e/nonce ] || od -An -N8 -tx1 /dev/urandom | tr -d " " > /var/lib/wootc-e2e/nonce; sync; systemctl --no-block poweroff'
+[Install]
+WantedBy=graphical.target
+UNIT
+sudo mkdir -p "$deploy_dir/etc/systemd/system/graphical.target.wants"
+sudo ln -sf "../$unit" "$deploy_dir/etc/systemd/system/graphical.target.wants/$unit"
+sudo setfattr -n security.selinux -v system_u:object_r:systemd_unit_file_t:s0 \
+    "$deploy_dir/etc/systemd/system/$unit" 2>/dev/null || log "could not label the test unit (no SELinux xattr support)"
+umount_installed
+pass "ledger unit installed in the deployment /etc"
+
+# ── 4. host NTFS volume ──────────────────────────────────────────────────
+log "4/6 host: copy root.disk into an NTFS volume at /wootc/disks/root.disk"
 HOST_IMG="$WORK/host-ntfs.img"
+NTFS_MNT="$WORK/ntfs"
 rm -f "$HOST_IMG"
 truncate -s 60G "$HOST_IMG"
 sgdisk -q -n 1:2048:0 -t 1:0700 -c 1:Windows "$HOST_IMG"
-loopdev=$(sudo losetup -f --show -P "$HOST_IMG")
-cleanup_loop() { sudo umount "$WORK/ntfs" 2>/dev/null || true; sudo losetup -d "$loopdev" 2>/dev/null || true; }
-trap cleanup_loop EXIT
-sudo mkntfs -q -f -L Windows "${loopdev}p1"
-mkdir -p "$WORK/ntfs"
-sudo ntfs-3g -o big_writes "${loopdev}p1" "$WORK/ntfs"
-sudo mkdir -p "$WORK/ntfs/wootc/disks"
-sudo cp --sparse=always "$ROOT_DISK" "$WORK/ntfs/wootc/disks/root.disk"
+mkdir -p "$NTFS_MNT"
+# One writer at a time: the host mounts NTFS only while no guest runs.
+ntfs_attach() { hostloop=$(sudo losetup -f --show -P "$HOST_IMG"); sudo udevadm settle || true; }
+ntfs_detach() { sudo umount "$NTFS_MNT" 2>/dev/null || true; sudo losetup -d "$hostloop" 2>/dev/null || true; }
+ntfs_attach
+sudo mkntfs -q -f -L Windows "${hostloop}p1"
+sudo ntfs-3g -o big_writes "${hostloop}p1" "$NTFS_MNT"
+sudo mkdir -p "$NTFS_MNT/wootc/disks"
+sudo cp --sparse=always "$ROOT_DISK" "$NTFS_MNT/wootc/disks/root.disk"
 sync
-HOST_UUID=$(sudo blkid -o value -s UUID "${loopdev}p1")
-cleanup_loop; trap - EXIT
+HOST_UUID=$(sudo blkid -o value -s UUID "${hostloop}p1")
+ntfs_detach
 rm -f "$ROOT_DISK"
+HOSTED_DISK="$NTFS_MNT/wootc/disks/root.disk"
 pass "host: NTFS UUID $HOST_UUID"
 
-# ── 4. native boot ───────────────────────────────────────────────────────
-# The same entry that vm_promotion.go writes: the installed options, plus the
-# Windows volume and the root.disk path.
+# read_ledger: print the guest's ledger, read offline from the NTFS-hosted disk.
+read_ledger() {
+    ntfs_attach
+    sudo ntfs-3g -o ro "${hostloop}p1" "$NTFS_MNT"
+    mount_installed "$HOSTED_DISK" ro
+    sudo cat "$ROOT_MNT$STATEROOT_VAR/lib/wootc-e2e/ledger" 2>/dev/null || true
+    umount_installed
+    ntfs_detach
+}
+
+# boot_guest <label> <qemu args...>: boot until the guest powers itself off.
+BOOT_TIMEOUT="${BOOT_TIMEOUT:-$NATIVE_TIMEOUT}"
+boot_guest() {
+    local label=$1; shift
+    local serial="$EVIDENCE/$label-serial.log" qmp="$WORK/$label-qmp.sock" frames="$EVIDENCE/frames-$label"
+    mkdir -p "$frames"; rm -f "$serial" "$qmp"
+    qemu-system-x86_64 -accel kvm -m 4096 -smp 2 -machine q35 -cpu host -bios "$OVMF" \
+        -vga virtio -display none -nic none -qmp "unix:$qmp,server,nowait" -serial "file:$serial" "$@" &
+    local qpid=$! n=0 deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
+    while kill -0 "$qpid" 2>/dev/null; do
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/timeout.ppm"}}\n{"execute":"quit"}\n' "$frames" |
+                timeout 5 socat - "UNIX-CONNECT:$qmp" >/dev/null 2>&1 || kill "$qpid"
+            wait "$qpid" 2>/dev/null || true
+            fail "$label: the guest did not power itself off within ${BOOT_TIMEOUT}s (see $label-serial.log)"
+        fi
+        sleep 10
+        n=$((n + 1))
+        printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/%05d.ppm"}}\n' "$frames" "$n" |
+            timeout 5 socat - "UNIX-CONNECT:$qmp" >/dev/null 2>&1 || true
+    done
+    wait "$qpid" 2>/dev/null || true
+}
+
+# expect_ledger <lines> <last mode>: the ledger grew by one positive record.
+expect_ledger() {
+    ledger=$(read_ledger)
+    printf '%s\n' "$ledger" > "$EVIDENCE/ledger-after-$2-$1.txt"
+    [ "$(printf '%s\n' "$ledger" | grep -c .)" = "$1" ] || fail "ledger has $(printf '%s\n' "$ledger" | grep -c .) entries, expected $1: $ledger"
+    last=$(printf '%s\n' "$ledger" | tail -1)
+    case "$last" in "$2 "*) ;; *) fail "last boot was not $2: $last" ;; esac
+    case "$last" in *" dm=active "*) ;; *) fail "$2 boot had no active display manager: $last" ;; esac
+    case "$last" in *" user=$LINUX_USER "*) ;; *) fail "$2 boot lost the account $LINUX_USER: $last" ;; esac
+}
+
+vm_boot() {
+    ntfs_attach
+    # QEMU runs as this user; ntfs-3g ignores chmod, so map ownership.
+    sudo ntfs-3g -o "big_writes,uid=$(id -u),gid=$(id -g)" "${hostloop}p1" "$NTFS_MNT"
+    boot_guest "$1" -drive "file=$HOSTED_DISK,format=raw,if=virtio"
+    ntfs_detach
+}
+
+# ── 5. VM boot, native boot, VM boot ─────────────────────────────────────
+log "5/6 vm1: boot the installed disk in a VM, as Phase 1 does"
+vm_boot vm1
+expect_ledger 1 vm
+ntfs_attach
+sudo ntfs-3g -o ro "${hostloop}p1" "$NTFS_MNT"
+mount_installed "$HOSTED_DISK" ro
+nonce=$(sudo cat "$ROOT_MNT$STATEROOT_VAR/lib/wootc-e2e/nonce" 2>/dev/null || true)
+umount_installed
+ntfs_detach
+[ -n "$nonce" ] || fail "vm1 wrote no nonce"
+pass "vm1: VM boot recorded, nonce $nonce"
+
 options=$(awk '$1 == "options" { $1 = ""; sub(/^ /, ""); print }' "$BUNDLE/entry.conf")
 [ -n "$options" ] || fail "installed entry has no options line"
 cmdline="$options wootc.host_uuid=${HOST_UUID^^} loop=/wootc/disks/root.disk console=tty0 console=ttyS0,115200"
 printf '%s\n' "$cmdline" > "$EVIDENCE/native-cmdline.txt"
-log "4/4 native: boot the exported kernel + native initramfs from the NTFS disk"
-SERIAL="$EVIDENCE/native-serial.log"
-QMP="$WORK/qmp.sock"
-FRAMES="$EVIDENCE/frames"
-mkdir -p "$FRAMES"
-rm -f "$SERIAL" "$QMP"
+log "5/6 native: boot the exported kernel + native initramfs from the NTFS disk"
 # The host disk is on AHCI, the controller of a typical PC, not VirtIO.
-qemu-system-x86_64 -accel kvm -m 4096 -smp 2 -machine q35 -cpu host \
-    -kernel "$BUNDLE/kernel" -initrd "$BUNDLE/native-initramfs" -append "$cmdline" \
-    -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0 \
-    -vga virtio -display none -nic none \
-    -qmp "unix:$QMP,server,nowait" -serial "file:$SERIAL" &
-qpid=$!
-qmp() { printf '{"execute":"qmp_capabilities"}\n%s\n' "$1" | timeout 5 socat - "UNIX-CONNECT:$QMP" >/dev/null 2>&1 || true; }
-deadline=$(( $(date +%s) + NATIVE_TIMEOUT ))
-n=0 attached=false rooted=false graphical=false
-while kill -0 "$qpid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
-    sleep 5
-    n=$((n + 1))
-    qmp "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$FRAMES/$(printf %05d "$n").ppm\"}}"
-    grep -aq 'wootc: attached raw root.disk' "$SERIAL" 2>/dev/null && attached=true
-    grep -aqE 'Reached target .*(Switch Root|initrd-switch-root)|Switching root' "$SERIAL" 2>/dev/null && rooted=true
-    if grep -aqE 'Reached target .*[Gg]raphical|Started .*(gdm|GNOME Display Manager)' "$SERIAL" 2>/dev/null; then
-        graphical=true
-        sleep 45   # let the greeter or gnome-setup draw for the screenshots
-        qmp "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$EVIDENCE/native-desktop.ppm\"}}"
-        break
-    fi
-done
-qmp '{"execute":"quit"}'
-wait "$qpid" 2>/dev/null || true
-grep -aE 'wootc:|Reached target|emergency|Failed' "$SERIAL" | tail -60 > "$EVIDENCE/native-summary.txt" || true
-$attached || fail "native: the initramfs did not attach root.disk from NTFS (see native-serial.log)"
-pass "native: root.disk attached from NTFS"
-$rooted || fail "native: no switch to the installed root"
-pass "native: switched to the installed root"
-$graphical || fail "native: no graphical target or display manager"
-pass "native: graphical target reached on the same installed system"
+boot_guest native -kernel "$BUNDLE/kernel" -initrd "$BUNDLE/native-initramfs" -append "$cmdline" \
+    -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0
+grep -aq 'wootc: attached raw root.disk' "$EVIDENCE/native-serial.log" || fail "native: the initramfs never attached root.disk from NTFS"
+expect_ledger 2 native
+case "$(read_ledger | tail -1)" in *" nonce=$nonce") ;; *) fail "native boot did not see the VM's nonce" ;; esac
+pass "native: booted the same installed system from NTFS and read the VM nonce"
+
+# Windows needs the volume back closed. Kernel ntfs3 refuses a dirty volume
+# even read-only, which makes it the discriminator here.
+sudo modprobe ntfs3 || fail "infra: this host has no ntfs3 to check the dirty flag"
+ntfs_attach
+if sudo mount -t ntfs3 -o ro "${hostloop}p1" "$NTFS_MNT" 2>"$EVIDENCE/ntfs3-mount.err"; then
+    ntfs_detach
+    pass "native: the Windows volume was handed back clean"
+else
+    ntfs_detach
+    fail "native: the Windows volume is dirty after shutdown ($(cat "$EVIDENCE/ntfs3-mount.err"))"
+fi
+
+log "6/6 vm2: boot the same disk in a VM again"
+vm_boot vm2
+expect_ledger 3 vm
+pass "vm2: the VM path still boots after native promotion; ledger: $(read_ledger | cut -d' ' -f1 | tr '\n' ' ')"

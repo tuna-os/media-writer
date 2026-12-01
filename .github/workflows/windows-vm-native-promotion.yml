@@ -43,7 +43,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 ntfs-3g gdisk skopeo socat jq cpio imagemagick
+          sudo apt-get install -yq qemu-system-x86 ovmf ntfs-3g gdisk skopeo socat jq cpio attr imagemagick
           df -h /
 
       - name: Run the native promotion proof
@@ -56,8 +56,8 @@ jobs:
         if: always()
         run: |
           cd vm-native-work/evidence 2>/dev/null || exit 0
-          for f in native-desktop.ppm frames/*.ppm; do [ -f "$f" ] && convert "$f" "${f%.ppm}.png" && rm -f "$f"; done
-          find frames -name "*.png" | wc -l
+          find . -name "*.ppm" -exec sh -c 'convert "$1" "${1%.ppm}.png" && rm -f "$1"' _ {} \;
+          find . -name "*.png" | wc -l
 
       - name: Upload evidence
         if: always()

@@ -162,6 +162,17 @@ export still returns **not armed**: it does not write the ESP/BCD, prove Secure
 Boot/hardware readiness, or establish a native login. VM execution, filesystem
 immutability and same-image native boot still need real runtime acceptance.
 
+`tests/vm-native/run-native-promotion.sh` tests this chain on Linux KVM,
+without Windows. The workflow is `windows-vm-native-promotion.yml`.
+The helper installs a stock image and exports its boot inputs. The harness
+copies `root.disk` into an NTFS volume. Then it boots the disk in a VM,
+natively from NTFS with the exported entry, and in a VM again.
+
+A test unit in the guest records each boot. The harness needs the same
+account and nonce in all three records, and a clean NTFS volume after the
+native boot. This proves the boot chain, not Windows arming or a
+Windows-hosted VM.
+
 ## Required runtime acceptance (not supplied by the helper receipt)
 
 Use an isolated Windows 11/WHPX fixture with at least 8 GiB of host RAM.
