@@ -35,3 +35,14 @@ func TestVMDiskUsesRawAndEscapesKeyval(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestHelperDiskPutsTheSerialOnTheDevice(t *testing.T) {
+	got := strings.Join(vmHelperDisk(`C:\Users\A,B\root.disk`, "wootc-root", true), " ")
+	want := `-drive file=C:\Users\A,,B\root.disk,format=raw,if=none,id=wootc-root,readonly=on -device virtio-blk-pci,drive=wootc-root,serial=wootc-root`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if strings.Contains(strings.Split(got, " -device ")[0], "serial=") {
+		t.Fatal("serial= on -drive: current QEMU refuses it")
+	}
+}

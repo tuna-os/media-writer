@@ -20,6 +20,8 @@
 #                NTFS volume must be clean (agent-lessons section 27).
 #
 # Usage: run-native-promotion.sh [image] (default ghcr.io/tuna-os/bonito:gnome)
+# The helper disks carry their serial on the device, as vmHelperDisk does:
+# current QEMU refuses serial= on -drive.
 # Needs: /dev/kvm, podman, skopeo, qemu-system-x86_64, OVMF with Secure Boot
 # and Microsoft keys, ntfs-3g, sgdisk, dosfstools, mtools, sudo.
 # Evidence goes to $WORK/evidence.
@@ -88,8 +90,8 @@ timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 $HELPER_ACCEL_ARGS -display none -
     -kernel "$BUILDER/builder-vmlinuz" -initrd "$BUILDER/builder-initramfs.img" \
     -append "console=ttyS0 quiet wootc.image=$IMAGE wootc.run_id=$RUN_ID wootc.install_id=$INSTALL_ID wootc.account_mode=create" \
     -fw_cfg "name=opt/wootc/install,file=$ACCOUNT" \
-    -drive "file=$ROOT_DISK,format=raw,if=virtio,serial=wootc-root" \
-    -drive "file=$SCRATCH,format=raw,if=virtio,serial=wootc-scratch" \
+    -drive "file=$ROOT_DISK,format=raw,if=none,id=root" -device virtio-blk-pci,drive=root,serial=wootc-root \
+    -drive "file=$SCRATCH,format=raw,if=none,id=scratch" -device virtio-blk-pci,drive=scratch,serial=wootc-scratch \
     -nic user -device virtio-serial \
     -chardev "file,id=ipc,path=$EVIDENCE/install-ipc.log" -device virtserialport,chardev=ipc,name=wootc.ipc \
     -serial "file:$EVIDENCE/install-serial.log" || fail "install helper exited non-zero (see install-serial.log)"
@@ -112,7 +114,7 @@ start=$(date +%s)
 timeout "$EXPORT_TIMEOUT" qemu-system-x86_64 $HELPER_ACCEL_ARGS -display none -m 3072 -smp 2 -machine q35 -cpu max \
     -kernel "$BUILDER/builder-vmlinuz" -initrd "$BUILDER/builder-initramfs.img" \
     -append "console=ttyS0 quiet wootc.image=$IMAGE wootc.run_id=$RUN_ID wootc.install_id=$INSTALL_ID wootc.operation=export-boot wootc.disk_id=$DISK_ID" \
-    -drive "file=$ROOT_DISK,format=raw,if=virtio,serial=wootc-root,readonly=on" \
+    -drive "file=$ROOT_DISK,format=raw,if=none,id=root,readonly=on" -device virtio-blk-pci,drive=root,serial=wootc-root \
     -nic none -device virtio-serial \
     -chardev "file,id=ipc,path=$EVIDENCE/export-ipc.log" -device virtserialport,chardev=ipc,name=wootc.ipc \
     -chardev "file,id=export,path=$EXPORT_TAR" -device virtserialport,chardev=export,name=wootc.export \

@@ -66,6 +66,19 @@ func vmDiskDrive(path string) string {
 	return "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=virtio"
 }
 
+// vmHelperDisk attaches an image file to the helper VM as a VirtIO disk with
+// a serial number the helper checks (wootc-root, wootc-scratch). The serial
+// belongs on the device: current QEMU refuses `serial=` on -drive ("Block
+// format 'raw' does not support the option 'serial'", hosted run
+// 46737918210), and the bundled Windows QEMU is current.
+func vmHelperDisk(path, serial string, readonly bool) []string {
+	drive := "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=none,id=" + serial
+	if readonly {
+		drive += ",readonly=on"
+	}
+	return []string{"-drive", drive, "-device", "virtio-blk-pci,drive=" + serial + ",serial=" + serial}
+}
+
 func builderStepMessage(step string) string {
 	switch step {
 	case "pulling":

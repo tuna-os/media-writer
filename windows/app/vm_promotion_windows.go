@@ -98,10 +98,10 @@ func (a *App) prepareVMNativeExport() (resultErr error) {
 	args := []string{"-accel", cap.Accelerator, "-display", "none", "-m", "3072", "-smp", "2", "-machine", "q35", "-cpu", "max",
 		"-kernel", builderKernel(), "-initrd", builderInitrd(),
 		"-append", "console=ttyS0 quiet wootc.image=" + state.Image + " wootc.run_id=" + state.RunID + " wootc.install_id=" + state.InstallID + " wootc.operation=export-boot wootc.disk_id=" + state.DiskID,
-		"-drive", vmDiskDrive(state.DiskPath) + ",serial=wootc-root,readonly=on",
 		"-nic", "none", "-device", "virtio-serial", "-chardev", "file,id=ipc,path=" + qemuEscape(progressPath),
 		"-device", "virtserialport,chardev=ipc,name=wootc.ipc", "-chardev", "file,id=export,path=" + qemuEscape(archivePath),
 		"-device", "virtserialport,chardev=export,name=wootc.export", "-serial", "file:" + filepath.Join(stage, "serial.log")}
+	args = append(args, vmHelperDisk(state.DiskPath, "wootc-root", true)...)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	ctx, stopSpaceGuard := guardVMFreeSpace(ctx, vmWindowsReserveBytes, 100*time.Millisecond, func() (uint64, error) {
