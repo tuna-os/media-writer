@@ -183,6 +183,23 @@ starts Windows. `root.disk` does not change. `vm/promotion.json` then
 records `armed`, the EFI path and the number of queued keys. Real runtime
 acceptance on Windows hardware is still necessary.
 
+#### Open design: updates and PCs without virtualization
+
+An update in Linux changes the installed kernel and deployment. The
+exported kernel and native initramfs on the ESP then do not match the
+system. The deployer's `wootc-esp-sync` copies the system's own
+initramfs, and that initramfs cannot attach `root.disk`. So a promoted
+install needs another refresh. The proposed refresh: before each armed
+native boot, Windows runs the read-only export again if the installed
+deployment changed. The image and `root.disk` stay unchanged, and no
+Linux service writes to the Windows ESP.
+
+Some PCs have hardware virtualization turned off in their firmware.
+Others do not use the hypervisor feature of Windows. The preparation
+can then run under software emulation, then boot natively. The VM window
+stays hardware-only. The `helper-under-emulation` job measures the time
+of that preparation.
+
 `tests/vm-native/run-native-promotion.sh` tests this chain on Linux KVM,
 without Windows. The workflow is `windows-vm-native-promotion.yml`.
 The helper installs a stock image and exports its boot inputs. The harness
