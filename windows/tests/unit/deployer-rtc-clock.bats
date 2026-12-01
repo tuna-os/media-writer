@@ -152,6 +152,10 @@ load_clock() {
     [ -n "$wait_line" ] && [ -n "$write_line" ] && [ -n "$reboot_line" ]
     [ "$wait_line" -lt "$write_line" ]
     [ "$write_line" -lt "$reboot_line" ]
+    # The zone cache is cleared before the offset is read (#24).
+    clear_line=$(grep -n 'TimeZoneInfo\]::ClearCachedData()' "$ps1" | head -1 | cut -d: -f1)
+    offset_line=$(grep -n 'TimeZoneInfo\]::Local.GetUtcOffset' "$ps1" | head -1 | cut -d: -f1)
+    [ -n "$clear_line" ] && [ -n "$offset_line" ] && [ "$clear_line" -lt "$offset_line" ]
     # The fields correct_rtc_local_clock and write_rtc_adjtime read.
     for field in schemaVersion rtcLocal utcOffsetSeconds timezone; do
         grep -q "$field = " "$ps1"

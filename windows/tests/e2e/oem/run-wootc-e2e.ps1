@@ -119,6 +119,9 @@ try {
     if ($clockDir) {
         $tzKey = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\TimeZoneInformation'
         $rtcLocal = -not ($tzKey.RealTimeIsUniversal -eq 1)
+        # .NET caches the local zone per process, and this process started
+        # before the seed set Tokyo time: without this it wrote offset 0.
+        [System.TimeZoneInfo]::ClearCachedData()
         $offset = [int][System.TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now).TotalSeconds
         $iana = ''
         try {
