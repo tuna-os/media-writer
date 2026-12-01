@@ -1936,6 +1936,13 @@ heal_image_name_from_downloaded_iso() {
     info "  image: $derived"
     WIN_IMAGE_NAME="$derived"
     inject_image_name "$RENDERED_ANSWER" "$WIN_IMAGE_NAME"
+    # The stamp must name the answer file Setup ran. A reuse run injects
+    # this name before it hashes, so the stamp written before this heal
+    # refused every --skip-install after a fresh-runner install.
+    ANSWER_SHA=$( { sha256sum < "$RENDERED_ANSWER"; echo "$WIN_VERSION"; } | sha256sum | awk '{print $1}')
+    if [ "${ANSWER_REFRESH:-false}" = true ]; then
+        printf '%s\n' "$ANSWER_SHA" > "$STORAGE_DIR/.wootc-autounattend.sha256"
+    fi
     cache_downloaded_iso "$ISO_CACHE_DIR" "$WINDOWS_ISO_CACHE" "$STORAGE_DIR"
     # Dockur re-reads /custom.xml at start; the downloaded ISO stays in
     # /storage, so this costs a restart and not another multi-GB download.
