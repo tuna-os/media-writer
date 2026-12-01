@@ -96,7 +96,21 @@ export_boot_inputs() {
 # its config/scripts can modify the person's read-only image or generic initrd.
 prepare_native_initramfs() {
     [ -n "$deployment" ] || failed 'installed deployment is unavailable for native closure'
-    kver=$(awk '$1 == "version" { if (NF != 2) exit 1; print $2 }' "$entry")
+    # An ostree BLS "version" is the OS version, not the kernel release. Take
+    # the release from the entry's vmlinuz-<release> path, else from the one
+    # module tree the deployment ships; the cmp below proves they match.
+    kver=${kernel##*/}
+    case "$kver" in
+        vmlinuz-?*) kver=${kver#vmlinuz-} ;;
+        *)
+            kver=""
+            for tree in "$deployment"/usr/lib/modules/*/vmlinuz; do
+                [ -f "$tree" ] || continue
+                [ -z "$kver" ] || failed 'installed image ships more than one kernel'
+                kver=${tree%/vmlinuz}; kver=${kver##*/}
+            done
+            ;;
+    esac
     printf '%s\n' "$kver" | grep -Eq '^[A-Za-z0-9_+.-]{1,128}$' || failed 'unsupported installed kernel version'
     [ -f "$deployment/usr/lib/modules/$kver/vmlinuz" ] || failed 'installed kernel has no matching module tree'
     modules=$(readlink -f "$deployment/usr/lib/modules/$kver")

@@ -127,14 +127,15 @@ mount() { echo MOUNTED; exit 92; }
             modules = deployment / 'usr/lib/modules/6.1'
             modules.mkdir(parents=True)
             (modules / 'vmlinuz').write_bytes(b'another kernel')
-            (root / 'kernel').write_bytes(b'boot entry kernel')
-            (root / 'entry.conf').write_text('version 6.1\n')
+            (root / 'vmlinuz-6.1').write_bytes(b'boot entry kernel')
+            # ostree writes the OS version here, never the kernel release.
+            (root / 'entry.conf').write_text('version 43.20261201.0\n')
             source = '. "' + str(ROOT / 'payload/builder/wootc-export.sh') + '"\n'
             script = source + f'''
 deployment="{deployment}"
 entry="{root / 'entry.conf'}"
 boot_root="{root}"
-kernel=/kernel
+kernel=/vmlinuz-6.1
 mount() {{ echo MOUNTED; exit 92; }}
 prepare_native_initramfs
 '''
@@ -142,7 +143,7 @@ prepare_native_initramfs
             self.assertEqual(result.returncode, 91, result.stderr)
             self.assertIn('kernel and module tree differ', result.stdout)
             self.assertNotIn('MOUNTED', result.stdout)
-            self.assertEqual((root / 'kernel').read_bytes(), b'boot entry kernel')
+            self.assertEqual((root / 'vmlinuz-6.1').read_bytes(), b'boot entry kernel')
 
     def test_no_deployment_cannot_be_verified(self):
         with tempfile.TemporaryDirectory() as temporary:
