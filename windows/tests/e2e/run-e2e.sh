@@ -2699,6 +2699,17 @@ fi
 heal_image_name_from_downloaded_iso
 
 qga_wait_windows "${WOOTC_E2E_WINDOWS_QGA_TIMEOUT:-2700}"
+# Dockur starts QEMU with -rtc base=localtime in a UTC container, so the
+# hardware clock starts at UTC. Windows reads it in its own zone, and a
+# reused disk is already in the seed's zone (Tokyo): Windows ran 9 hours
+# slow, the deployer took that clock, and the layer gate rejected its
+# evidence (#24). Set the guest clock from this host. Windows writes the
+# RTC in its zone from it, which the clock handoff then describes.
+if qga_call settime >/dev/null 2>&1; then
+    pass "Windows clock set from the host over QGA"
+else
+    warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
+fi
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
