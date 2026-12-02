@@ -562,9 +562,17 @@ fn running_package_managers(proc_root: &Path) -> Vec<String> {
             let pid: u32 = e.file_name().to_str()?.parse().ok()?;
             let comm = std::fs::read_to_string(e.path().join("comm")).ok()?;
             let comm = comm.trim().to_string();
-            PACKAGE_MANAGERS
-                .contains(&comm.as_str())
-                .then_some((pid, comm))
+            if !PACKAGE_MANAGERS.contains(&comm.as_str()) {
+                return None;
+            }
+            // comm is cut to 15 bytes: Ubuntu's idle
+            // `unattended-upgrade-shutdown --wait-for-signal` daemon, which
+            // runs on every boot, shares `unattended-upgr` with a real run.
+            let cmdline = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+            if String::from_utf8_lossy(&cmdline).contains("unattended-upgrade-shutdown") {
+                return None;
+            }
+            Some((pid, comm))
         })
         .collect();
     found.sort();
@@ -908,18 +916,35 @@ mod tests {
     #[test]
     fn package_managers_are_found_by_comm() {
         let dir = tempfile::tempdir().unwrap();
-        for (pid, comm) in [
-            ("1", "systemd"),
-            ("42", "dnf5"),
-            ("7", "apt-get"),
-            ("x", "dnf"),
+        for (pid, comm, cmdline) in [
+            ("1", "systemd", "/usr/lib/systemd/systemd"),
+            ("42", "dnf5", "dnf5\0upgrade"),
+            ("7", "apt-get", "apt-get\0install"),
+            ("x", "dnf", "dnf"),
+            (
+                "864",
+                "unattended-upgr",
+                "/usr/bin/python3\0/usr/share/unattended-upgrades/unattended-upgrade-shutdown\0--wait-for-signal",
+            ),
+            (
+                "900",
+                "unattended-upgr",
+                "/usr/bin/python3\0/usr/bin/unattended-upgrade",
+            ),
         ] {
             std::fs::create_dir_all(dir.path().join(pid)).unwrap();
             std::fs::write(dir.path().join(pid).join("comm"), format!("{comm}\n")).unwrap();
+            std::fs::write(dir.path().join(pid).join("cmdline"), cmdline).unwrap();
         }
+        // The idle shutdown helper (864) is not a transaction; a real
+        // unattended-upgrade run (900) is.
         assert_eq!(
             running_package_managers(dir.path()),
-            vec!["apt-get (pid 7)".to_string(), "dnf5 (pid 42)".to_string()]
+            vec![
+                "apt-get (pid 7)".to_string(),
+                "dnf5 (pid 42)".to_string(),
+                "unattended-upgr (pid 900)".to_string()
+            ]
         );
     }
 
