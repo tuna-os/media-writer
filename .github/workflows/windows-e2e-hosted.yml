@@ -75,6 +75,9 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # Deployer-less lane (run-e2e.sh --vm-native): the app prepares Linux in
+      # its helper VM, promotes it, and the same root.disk boots natively.
+      vm_native: { type: boolean, default: false }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
       # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
@@ -551,10 +554,26 @@ jobs:
               echo "::error::the native-shell job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
           esac
 
+      # The VM-native lane needs the app's signed runtime: the pinned QEMU
+      # for Windows plus the helper, signed with this run's manifest key.
+      - name: Build the signed VM runtime
+        if: ${{ inputs.vm_native }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq ntfs-3g
+          helper=$(mktemp -d "$RUNNER_TEMP/wootc-helper.XXXXXX")
+          bash payload/builder/build-builder.sh "$helper"
+          python3 packaging/build-vm-runtime.py --helper-dir "$helper" \
+              --signing-seed "$WOOTC_E2E_MANIFEST_KEY" \
+              --output tests/e2e/wootc-files/wootc-vm-runtime.zip
+          ls -lh tests/e2e/wootc-files/wootc-vm-runtime.zip
+
       - name: Run the E2E (restores base image if pulled, else full install)
         env:
-          # 16 GB runner: leave headroom for podman + the deployer build.
-          WOOTC_E2E_RAM_SIZE: 6G
+          # 16 GB runner: leave headroom for podman + the deployer build. The
+          # VM-native lane needs the app's 6 GB floor inside Windows.
+          WOOTC_E2E_RAM_SIZE: ${{ inputs.vm_native && '8G' || '6G' }}
+          WOOTC_E2E_VMN_EVIDENCE: /tmp/evidence/vm-native
           # 4 vCPU hosted runners are slower than the laptop runners;
           # the laptops themselves hit the 45 min default on big images.
           WOOTC_E2E_DEPLOY_TIMEOUT: '5400'   # 90 min
@@ -619,6 +638,7 @@ jobs:
           [ "${{ inputs.offline }}" = "true" ] && FLAGS+=(--offline)
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
+          [ "${{ inputs.vm_native }}" = "true" ] && FLAGS+=(--vm-native)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be
