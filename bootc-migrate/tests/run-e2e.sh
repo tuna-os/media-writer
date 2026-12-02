@@ -259,7 +259,9 @@ hold_timed_updaters() {
             systemctl stop apt-daily.timer apt-daily-upgrade.timer dnf-makecache.timer 2>/dev/null
             systemctl stop packagekit.service 2>/dev/null
             for _ in $(seq 1 120); do
-                pgrep -x "unattended-upgr|apt-get|apt|dpkg|dnf|dnf5|rpm|packagekitd" >/dev/null || exit 0
+                # unattended-upgrade-shutdown idles on every Ubuntu boot.
+                pgrep -x "apt-get|apt|dpkg|dnf|dnf5|rpm|packagekitd" >/dev/null \
+                    || pgrep -f "bin/unattended-upgrade( |$)" >/dev/null || exit 0
                 sleep 5
             done
             echo "package manager still busy after 600s:"; pgrep -a "unattended-upgr|apt|dpkg|dnf|rpm|packagekitd"' \
