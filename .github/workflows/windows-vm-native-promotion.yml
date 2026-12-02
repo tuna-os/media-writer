@@ -17,6 +17,7 @@ on:
       - windows/payload/builder/**
       - windows/platform/dracut/99wootc-boot/**
       - windows/tests/vm-native/**
+      - windows/app/mok*.go
       - .github/workflows/windows-vm-native-promotion.yml
 
 permissions:
@@ -64,6 +65,54 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: vm-native-promotion-evidence
+          path: vm-native-work/evidence
+          if-no-files-found: warn
+
+  # The Machine Owner Key path, for an image whose kernel its own key signs
+  # (Universal Blue). The app's request is queued in the Secure Boot NVRAM,
+  # MokManager is answered once, and the native boot must run that kernel
+  # with Secure Boot lockdown on. Nothing in it opens the firmware setup.
+  native-promotion-mok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        uses: ublue-os/remove-unwanted-software@v9
+
+      - name: Enable KVM and install tools
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 ovmf ntfs-3g gdisk dosfstools mtools skopeo socat jq cpio attr imagemagick sbsigntool
+          pipx install virt-firmware
+          # The image's Go fetches the go.mod toolchain (GOTOOLCHAIN=auto);
+          # setup-go is not in this workflow's actions.lock pins.
+          go version
+          df -h /
+
+      - name: Run the native promotion proof with MOK enrollment
+        env:
+          WORK: ${{ github.workspace }}/vm-native-work
+          MOK_PASSWORD: universalblue
+        run: bash windows/tests/vm-native/run-native-promotion.sh ghcr.io/projectbluefin/bluefin:stable
+
+      - name: Convert screenshots
+        if: always()
+        run: |
+          cd vm-native-work/evidence 2>/dev/null || exit 0
+          find . -name "*.ppm" -exec sh -c 'convert "$1" "${1%.ppm}.png" && rm -f "$1"' _ {} \;
+          find . -name "*.png" | wc -l
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vm-native-promotion-mok-evidence
           path: vm-native-work/evidence
           if-no-files-found: warn
 

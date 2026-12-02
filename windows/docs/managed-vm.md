@@ -196,6 +196,12 @@ Arming (`armVMNativeBoot`) follows a verified export. It does these steps:
    MokManager to enroll their certificates (`MokNew`, `MokAuth`), except
    the keys that MokListRT already holds. MokManager asks the person to
    confirm at the next boot. That one screen cannot be automated.
+   The `native-promotion-mok` job in `windows-vm-native-promotion.yml`
+   tests this path with Bluefin. It queues the app's own request in the
+   Secure Boot NVRAM and answers MokManager with QMP key presses. The
+   native boot must then run the kernel that the image key signs, with
+   lockdown on. The variable write from Windows still needs a run on
+   Windows.
 6. It arms a one-time boot through the install's BCD transaction.
 
 Windows stays the default boot. A refused chain or any later restart

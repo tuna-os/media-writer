@@ -10,6 +10,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +108,33 @@ func TestMOKPasswordMatchesTheCatalogRepositoryNotTheTag(t *testing.T) {
 	for _, image := range []string{"ghcr.io/tuna-os/bonito" + digest, "ghcr.io/ublue-os/bazzite-dx" + digest, "localhost:5000/bazzite" + digest} {
 		if got := mokPasswordFor(catalog, image); got != "" {
 			t.Errorf("%s: %q", image, got)
+		}
+	}
+}
+
+// TestMOKRequestFixture writes the app's MokNew and MokAuth for the native
+// promotion proof (tests/vm-native), which queues them in OVMF and drives
+// MokManager. It runs only when that harness sets WOOTC_MOK_REQUEST_OUT.
+func TestMOKRequestFixture(t *testing.T) {
+	out := os.Getenv("WOOTC_MOK_REQUEST_OUT")
+	if out == "" {
+		t.Skip("set by tests/vm-native/run-native-promotion.sh")
+	}
+	var certs [][]byte
+	for _, path := range strings.Split(os.Getenv("WOOTC_MOK_CERTS"), ":") {
+		der, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certs = append(certs, der)
+	}
+	mokNew, mokAuth, err := mokRequest(certs, os.Getenv("WOOTC_MOK_PASSWORD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"MokNew": mokNew, "MokAuth": mokAuth} {
+		if err := os.WriteFile(filepath.Join(out, name), data, 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

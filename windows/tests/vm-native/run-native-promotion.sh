@@ -20,6 +20,13 @@
 #                NTFS volume must be clean (agent-lessons section 27).
 #
 # Usage: run-native-promotion.sh [image] (default ghcr.io/tuna-os/bonito:gnome)
+#
+# MOK_PASSWORD=<catalog mokEnroll> adds the Machine Owner Key path, for an
+# image whose kernel is signed by its own key (Universal Blue): the app's
+# mokRequest builds MokNew and MokAuth from the exported certificates, the
+# harness queues them in the Secure Boot NVRAM as the app does on Windows,
+# and drives MokManager's one confirmation screen with QMP send-key. The
+# native boot must then run that kernel with Secure Boot lockdown on.
 # The helper disks carry their serial on the device, as vmHelperDisk does:
 # current QEMU refuses serial= on -drive.
 # Needs: /dev/kvm, podman, skopeo, qemu-system-x86_64, OVMF with Secure Boot
@@ -42,6 +49,8 @@ LINUX_PASSWORD="${LINUX_PASSWORD:-tuna}"
 # export ends the run there; it measures whether preparation is feasible.
 HELPER_ACCEL="${HELPER_ACCEL:-kvm}"
 STOP_AFTER="${STOP_AFTER:-}"
+MOK_PASSWORD="${MOK_PASSWORD:-}"
+MOK_DRIVE=""
 mkdir -p "$WORK" "$EVIDENCE"
 
 log() { printf '[native-promotion] %s\n' "$*" >&2; }
@@ -54,6 +63,8 @@ case "$HELPER_ACCEL" in
 esac
 
 [ "$HELPER_ACCEL" = tcg ] || [ -c /dev/kvm ] || fail "no /dev/kvm"
+# The driver types the password as QEMU key codes.
+printf '%s' "$MOK_PASSWORD" | grep -Eq '^[a-z0-9]{0,16}$' || fail "MOK_PASSWORD must be up to 16 lowercase letters or digits"
 
 # The helper accepts only a digest-pinned image.
 digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE_TAG")
@@ -253,6 +264,44 @@ read_ledger() {
 
 # boot_guest <label> <qemu args...>: boot until the guest powers itself off.
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-$NATIVE_TIMEOUT}"
+# qmp_key <socket> <frames> <label> <qcode>...: press each key, one frame after.
+qmp_key() {
+    local sock=$1 frames=$2 label=$3 key; shift 3
+    for key in "$@"; do
+        printf '{"execute":"qmp_capabilities"}\n{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"%s"}]}}\n' "$key" |
+            timeout 5 socat - "UNIX-CONNECT:$sock" >/dev/null 2>&1 || true
+        sleep 1
+    done
+    sleep 2
+    printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/mok-%s.ppm"}}\n' "$frames" "$label" |
+        timeout 5 socat - "UNIX-CONNECT:$sock" >/dev/null 2>&1 || true
+}
+
+# mok_drive <qmp> <serial> <frames>: answer MokManager as a person would.
+# Each step waits for its own screen text on the serial console, so a key
+# never lands on a later screen (agent-lessons: the Windows MokManager driver).
+mok_drive() {
+    local sock=$1 serial=$2 frames=$3 chars
+    mok_wait() {
+        for _ in $(seq 1 15); do grep -aq "$1" "$serial" && return 0; sleep 1; done
+        log "MOK: no '$1' on the console"
+        return 1
+    }
+    qmp_key "$sock" "$frames" 1-menu ret
+    mok_wait 'Enroll MOK' || return 1
+    qmp_key "$sock" "$frames" 2-enroll down ret
+    mok_wait 'View key' || return 1
+    qmp_key "$sock" "$frames" 3-continue down ret
+    mok_wait 'Enroll the key' || return 1
+    qmp_key "$sock" "$frames" 4-yes down ret
+    mok_wait 'Password' || return 1
+    chars=$(printf '%s' "$MOK_PASSWORD" | sed 's/./& /g')
+    # shellcheck disable=SC2086
+    qmp_key "$sock" "$frames" 5-password $chars ret
+    mok_wait 'Reboot' || return 1
+    qmp_key "$sock" "$frames" 6-reboot ret
+}
+
 boot_guest() {
     local label=$1; shift
     local serial="$EVIDENCE/$label-serial.log" qmp="$WORK/$label-qmp.sock" frames="$EVIDENCE/frames-$label"
@@ -262,15 +311,20 @@ boot_guest() {
         -vga virtio -display none -nic none -qmp "unix:$qmp,server,nowait" -serial "file:$serial" "$@" &
     local qpid=$! n=0 deadline=$(( $(date +%s) + BOOT_TIMEOUT ))
     while kill -0 "$qpid" 2>/dev/null; do
+        if [ "$MOK_DRIVE" = pending ] && grep -aq 'perform MOK management' "$serial" 2>/dev/null; then
+            mok_drive "$qmp" "$serial" "$frames" && MOK_DRIVE="done" || MOK_DRIVE=failed
+        fi
         if [ "$(date +%s)" -ge "$deadline" ]; then
             printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/timeout.ppm"}}\n{"execute":"quit"}\n' "$frames" |
                 timeout 5 socat - "UNIX-CONNECT:$qmp" >/dev/null 2>&1 || kill "$qpid"
             wait "$qpid" 2>/dev/null || true
             fail "$label: the guest did not power itself off within ${BOOT_TIMEOUT}s (see $label-serial.log)"
         fi
-        sleep 10
+        # Shim's MOK countdown lasts 10 s, so poll every 2 s; a frame every 10 s.
+        sleep 2
         n=$((n + 1))
-        printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/%05d.ppm"}}\n' "$frames" "$n" |
+        [ $((n % 5)) = 0 ] || continue
+        printf '{"execute":"qmp_capabilities"}\n{"execute":"screendump","arguments":{"filename":"%s/%05d.ppm"}}\n' "$frames" "$((n / 5))" |
             timeout 5 socat - "UNIX-CONNECT:$qmp" >/dev/null 2>&1 || true
     done
     wait "$qpid" 2>/dev/null || true
@@ -358,10 +412,37 @@ sudo dd if="$ESP_IMG" of="${hostloop}p1" bs=4M conv=fsync status=none
 ntfs_detach
 rm -f "$ESP_IMG"
 cp "$SB_VARS" "$WORK/sb-vars.fd"
+if [ -n "$MOK_PASSWORD" ]; then
+    certs=$(find "$BUNDLE" -maxdepth 1 -name 'mok-*.der' | sort | paste -sd:)
+    [ -n "$certs" ] || fail "MOK: the export carries no image signing certificate"
+    [ -f "$BUNDLE/mmx64.efi" ] || fail "MOK: the export carries no MokManager"
+    command -v virt-fw-vars >/dev/null || fail "infra: no virt-fw-vars"
+    mkdir -p "$WORK/mok"
+    ( cd "$WIN/app" && WOOTC_MOK_REQUEST_OUT="$WORK/mok" WOOTC_MOK_CERTS="$certs" WOOTC_MOK_PASSWORD="$MOK_PASSWORD" \
+        go test -count=1 -run '^TestMOKRequestFixture$' . ) >"$EVIDENCE/mok-request.log" 2>&1 ||
+        fail "MOK: the app could not build the enrollment request"
+    hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
+    # The attributes the app writes: non-volatile, boot and runtime access.
+    jq -n --arg new "$(hex "$WORK/mok/MokNew")" --arg auth "$(hex "$WORK/mok/MokAuth")" \
+        '{version: 2, variables: [
+            {name: "MokNew", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: "7", data: $new},
+            {name: "MokAuth", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: "7", data: $auth}]}' > "$WORK/mok/vars.json"
+    virt-fw-vars -i "$WORK/sb-vars.fd" -o "$WORK/sb-vars-mok.fd" --set-json "$WORK/mok/vars.json" >"$EVIDENCE/mok-vars.log" 2>&1 ||
+        fail "MOK: could not queue the request in the Secure Boot NVRAM"
+    mv "$WORK/sb-vars-mok.fd" "$WORK/sb-vars.fd"
+    for cert in ${certs//:/ }; do openssl x509 -inform der -in "$cert" -noout -subject; done > "$EVIDENCE/mok-certs.txt" 2>&1 || true
+    sbverify --list "$BUNDLE/kernel" > "$EVIDENCE/kernel-signers.txt" 2>&1 || true
+    MOK_DRIVE=pending
+    log "MOK: queued $(grep -c . "$EVIDENCE/mok-certs.txt") certificate(s); MokManager must ask once"
+fi
 log "5/6 native: Secure Boot on; firmware → image shim → image GRUB → native initramfs → root.disk on NTFS"
 FIRMWARE="-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,unit=0,readonly=on,file=$SB_CODE -drive if=pflash,format=raw,unit=1,file=$WORK/sb-vars.fd"
 # The host disk is on AHCI, the controller of a typical PC, not VirtIO.
 boot_guest native -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0
+if [ -n "$MOK_PASSWORD" ]; then
+    [ "$MOK_DRIVE" = "done" ] || fail "MOK: MokManager was not driven to enrollment (state: ${MOK_DRIVE:-never shown})"
+    pass "MOK: MokManager asked once and enrolled the image key"
+fi
 grep -aq 'wootc: attached raw root.disk' "$EVIDENCE/native-serial.log" || fail "native: the initramfs never attached root.disk from NTFS"
 expect_ledger 2 native
 # The kernel's own view: Fedora kernels lock down only when the firmware
