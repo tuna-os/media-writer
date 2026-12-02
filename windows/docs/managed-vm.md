@@ -224,6 +224,17 @@ account and nonce in all three records. The native boot must have Secure
 Boot on and must leave a clean NTFS volume. This proves the boot chain, not
 Windows arming or a Windows-hosted VM.
 
+The guest cannot read the `SecureBoot` variable from its service. So the
+harness reads the kernel lockdown mode. Fedora kernels lock down only when
+the firmware reports Secure Boot. The VM boot must show `[none]` as the
+control, and the native boot must show `[integrity]` or `[confidentiality]`.
+
+Run 46809564425 passed all three boots with Bonito. The native boot went
+through the Fedora shim and GRUB with Secure Boot on, and the kernel showed
+`[integrity]`. All three records show the account `tuna`. The native and the
+second VM boot show the nonce of the first VM boot. The NTFS volume was clean
+after the native boot.
+
 ## Required runtime acceptance (not supplied by the helper receipt)
 
 Use an isolated Windows 11/WHPX fixture with at least 8 GiB of host RAM.
