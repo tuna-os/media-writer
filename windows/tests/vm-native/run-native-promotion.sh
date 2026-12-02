@@ -425,11 +425,17 @@ if [ -n "$MOK_PASSWORD" ]; then
     # The attributes the app writes: non-volatile, boot and runtime access.
     jq -n --arg new "$(hex "$WORK/mok/MokNew")" --arg auth "$(hex "$WORK/mok/MokAuth")" \
         '{version: 2, variables: [
-            {name: "MokNew", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: "7", data: $new},
-            {name: "MokAuth", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: "7", data: $auth}]}' > "$WORK/mok/vars.json"
+            {name: "MokNew", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: 7, data: $new},
+            {name: "MokAuth", guid: "605dab50-e046-4300-abb6-3dd810dd8b23", attr: 7, data: $auth}]}' > "$WORK/mok/vars.json"
     virt-fw-vars -i "$WORK/sb-vars.fd" -o "$WORK/sb-vars-mok.fd" --set-json "$WORK/mok/vars.json" >"$EVIDENCE/mok-vars.log" 2>&1 ||
         fail "MOK: could not queue the request in the Secure Boot NVRAM"
     mv "$WORK/sb-vars-mok.fd" "$WORK/sb-vars.fd"
+    # virt-fw-vars --output-json writes attr as a string but --set-json needs
+    # a number (run 46906227107). Read the queued request back.
+    virt-fw-vars -i "$WORK/sb-vars.fd" --print > "$EVIDENCE/sb-vars.txt" 2>&1 || true
+    for name in MokNew MokAuth; do
+        grep -q "^$name " "$EVIDENCE/sb-vars.txt" || fail "MOK: $name is not in the Secure Boot NVRAM after queuing"
+    done
     for cert in ${certs//:/ }; do openssl x509 -inform der -in "$cert" -noout -subject; done > "$EVIDENCE/mok-certs.txt" 2>&1 || true
     sbverify --list "$BUNDLE/kernel" > "$EVIDENCE/kernel-signers.txt" 2>&1 || true
     MOK_DRIVE=pending
