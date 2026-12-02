@@ -308,6 +308,9 @@ nonce=$(sudo cat "$ROOT_MNT$STATEROOT_VAR/lib/wootc-e2e/nonce" 2>/dev/null || tr
 umount_installed
 ntfs_detach
 [ -n "$nonce" ] || fail "vm1 wrote no nonce"
+# The control for the Secure Boot check below: without Secure Boot, the
+# kernel does not lock down.
+case "$(read_ledger | tail -1)" in *" lockdown=[none],"*) ;; *) fail "vm1: lockdown is on without Secure Boot, so it cannot prove Secure Boot: $(read_ledger | tail -1)" ;; esac
 pass "vm1: VM boot recorded, nonce $nonce"
 
 # Stage the ESP the way arming does (vm_promotion_esp.go): the image's shim,
@@ -361,7 +364,10 @@ FIRMWARE="-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=
 boot_guest native -drive "file=$HOST_IMG,format=raw,if=none,id=host" -device ide-hd,drive=host,bus=ide.0
 grep -aq 'wootc: attached raw root.disk' "$EVIDENCE/native-serial.log" || fail "native: the initramfs never attached root.disk from NTFS"
 expect_ledger 2 native
-case "$(read_ledger | tail -1)" in *" sb=1 "*) ;; *) fail "native boot did not run with Secure Boot on: $(read_ledger | tail -1)" ;; esac
+# The kernel's own view: Fedora kernels lock down only when the firmware
+# reports Secure Boot. The unit could not read efivarfs (sb=none in run
+# 46803144353), so sb= is evidence only.
+case "$(read_ledger | tail -1)" in *",[integrity],"*|*",[confidentiality]"*) ;; *) fail "native boot did not run with Secure Boot on: $(read_ledger | tail -1)" ;; esac
 case "$(read_ledger | tail -1)" in *" nonce=$nonce") ;; *) fail "native boot did not see the VM's nonce" ;; esac
 pass "native: booted the same installed system from NTFS and read the VM nonce"
 
