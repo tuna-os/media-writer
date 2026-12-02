@@ -124,8 +124,8 @@ public static class InstallProgressText
     // image's own MokManager password from the engine's catalogue.
     public static string? MokEnrollment(ConfigurationImage? image) => string.IsNullOrEmpty(image?.MokEnrollment) ? null :
         $"Driver trust for {(image.Name.Length != 0 ? image.Name : "this system")}: after setup, your PC may show a blue \"MOK management\" screen asking " +
-        $"permission to trust {(image.Name.Length != 0 ? image.Name : "the")} drivers — choose Enroll MOK → Continue → Yes, and type the password " +
-        $"{image.MokEnrollment}. Review the request before confirming enrollment.";
+        $"permission to trust {(image.Name.Length != 0 ? image.Name : "the")} drivers — choose Enroll MOK → Continue → Yes, type the password " +
+        $"{image.MokEnrollment}, then choose Reboot. Review the request before confirming enrollment.";
 
     public const string SaveWork = "Save any open work first — the restart closes other apps without asking.";
     public const string RebootLater = "Restart later";

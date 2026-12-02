@@ -216,7 +216,8 @@ Arming (`armVMNativeBoot`) follows a verified export. It does these steps:
    lockdown on. `windows-mok-firmware.yml` covers the write from
    Windows. On a hosted Windows runner, `queueMOKEnrollment` writes the
    request to the UEFI variables. The test reads both variables back,
-   compares them with the request bytes, and deletes them.
+   compares them with the request bytes, and deletes them. Run
+   46959737137 passed on UEFI firmware with Secure Boot off.
 6. It arms a one-time boot through the install's BCD transaction.
 
 Windows stays the default boot. A refused chain or any later restart
