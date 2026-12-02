@@ -171,10 +171,13 @@ $fw = cmd.exe /d /c "bcdedit /enum {fwbootmgr}" | Out-String
 Write-Output ("bootsequence=" + [bool]($fw -match "bootsequence"))
 $bm = cmd.exe /d /c "bcdedit /enum {bootmgr}" | Out-String
 Write-Output ("default-windows=" + [bool]($bm -match "default\s+\{current\}|default\s+\{[0-9a-f-]+\}"))
-mountvol S: /S | Out-Null
-foreach ($p in @("S:\EFI\fedora\shimx64.efi","S:\EFI\fedora\grubx64.efi","S:\EFI\fedora\grub.cfg","S:\EFI\wootc\promotion\kernel","S:\EFI\wootc\promotion\native-initramfs")) { Write-Output ("esp:" + $p + "=" + (Test-Path $p)) }
-Get-Content S:\EFI\fedora\grub.cfg
-mountvol S: /D | Out-Null
+$esp = Get-Partition -DiskNumber (Get-Partition -DriveLetter C).DiskNumber | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" } | Select-Object -First 1
+$m = "C:\wootc-e2e\esp\"
+New-Item -ItemType Directory -Force $m | Out-Null
+$esp | Add-PartitionAccessPath -AccessPath $m
+foreach ($p in @("EFI\fedora\shimx64.efi","EFI\fedora\grubx64.efi","EFI\fedora\grub.cfg","EFI\wootc\promotion\kernel","EFI\wootc\promotion\native-initramfs")) { Write-Output ("esp:" + $p + "=" + (Test-Path (Join-Path $m $p))) }
+Get-Content (Join-Path $m "EFI\fedora\grub.cfg")
+$esp | Remove-PartitionAccessPath -AccessPath $m
 Write-Output ("dirty=" + (fsutil dirty query C:))')
     printf '%s\n' "$armed" > "$VMN_EVIDENCE/armed.txt"
     sed 's/^/    /' "$VMN_EVIDENCE/armed.txt"
