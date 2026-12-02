@@ -60,6 +60,30 @@ Get-ChildItem C:\wootc\vm -Filter *.log | ForEach-Object { Write-Output "=== $($
     sed 's/^/    guest: /' "$VMN_EVIDENCE/guest-logs.txt" | tail -80
 }
 
+# vmn_ps1 NAME ARGS [PASSWORD]: copy a script that runs wootc.exe ARGS to
+# completion. wootc.exe is a GUI-subsystem program, so neither PowerShell's &
+# nor cmd.exe /c is a reliable wait (run 46840014916 read C:\wootc\qemu
+# before the install ended); Start-Process -Wait -PassThru is. The script
+# writes NAME.out, NAME.err and NAME.exit under C:\wootc-e2e.
+vmn_ps1() {
+    local name=$1 args=$2 password=${3:-} host="$SCRIPT_DIR/wootc-files/vmn-$1.ps1"
+    {
+        printf '$ErrorActionPreference = "Stop"\n'
+        printf '$a = @{ FilePath = "C:\\wootc-e2e\\wootc.exe"; ArgumentList = "%s"; Wait = $true; PassThru = $true; NoNewWindow = $true;\n' "$args"
+        printf '  RedirectStandardOutput = "C:\\wootc-e2e\\%s.out"; RedirectStandardError = "C:\\wootc-e2e\\%s.err" }\n' "$name" "$name"
+        if [ -n "$password" ]; then
+            printf 'Set-Content -NoNewline -Path C:\\wootc-e2e\\%s.in -Value "%s`n"\n' "$name" "$password"
+            printf '$a.RedirectStandardInput = "C:\\wootc-e2e\\%s.in"\n' "$name"
+        fi
+        printf '$p = Start-Process @a\n'
+        [ -z "$password" ] || printf 'Remove-Item -Force C:\\wootc-e2e\\%s.in\n' "$name"
+        printf 'Set-Content -Path C:\\wootc-e2e\\%s.exit -Value $p.ExitCode\n' "$name"
+        printf 'Write-Output ("exit=" + $p.ExitCode)\n'
+    } > "$host"
+    qga_call write "/shared/vmn-$name.ps1" "C:\\wootc-e2e\\$name.ps1" >/dev/null ||
+        { infra_fail "vm-native: cannot copy $name.ps1 into the guest"; exit 1; }
+}
+
 vmn_stage() {
     step "vm-native: stage the app and the signed runtime"
     [ -s "$SCRIPT_DIR/wootc-files/wootc.exe" ] || { infra_fail "vm-native: wootc-files/wootc.exe is missing"; exit 1; }
@@ -93,7 +117,9 @@ Write-Output ("free-gib=" + [math]::Floor((Get-Volume C).SizeRemaining / 1GB))')
     # inherits C:'s ACL and the app refuses it (run 46833968318).
     local staged sum
     sum=$(sha256sum "$SCRIPT_DIR/wootc-files/wootc-vm-runtime.zip" | cut -d' ' -f1)
-    staged=$(vmn_guest_long 900 "& C:\\wootc-e2e\\wootc.exe vm install-runtime -archive C:\\wootc-e2e\\wootc-vm-runtime.zip -sha256 $sum 2>&1
+    vmn_ps1 install-runtime "vm install-runtime -archive C:\\wootc-e2e\\wootc-vm-runtime.zip -sha256 $sum"
+    staged=$(vmn_guest_long 900 "& C:\\wootc-e2e\\install-runtime.ps1
+Get-Content C:\\wootc-e2e\\install-runtime.out, C:\\wootc-e2e\\install-runtime.err -ErrorAction SilentlyContinue
 Write-Output (\"qemu=\" + (Test-Path C:\\wootc\\qemu\\qemu-system-x86_64.exe))
 Write-Output (\"sums=\" + (Test-Path C:\\wootc\\qemu\\SHA256SUMS.sig))
 Write-Output (\"sb=\" + (Confirm-SecureBootUEFI))")
@@ -108,7 +134,8 @@ Write-Output (\"sb=\" + (Confirm-SecureBootUEFI))")
 vmn_prepare() {
     step "vm-native: wootc.exe vm prepare (helper VM installs $IMAGE_REF)"
     vmn_frame prepare-start
-    vmn_guest "Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/d /v:on /c \"echo $VMN_PASSWORD| C:\\wootc-e2e\\wootc.exe vm prepare -image $IMAGE_REF -username $VMN_USER -password-stdin > C:\\wootc-e2e\\prepare.out 2> C:\\wootc-e2e\\prepare.err & echo !errorlevel! > C:\\wootc-e2e\\prepare.exit\"'" >/dev/null
+    vmn_ps1 prepare "vm prepare -image $IMAGE_REF -username $VMN_USER -password-stdin" "$VMN_PASSWORD"
+    vmn_guest "Start-Process -WindowStyle Hidden -FilePath powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\wootc-e2e\\prepare.ps1'" >/dev/null
     local started deadline now out
     started=$(date +%s); deadline=$((started + VMN_PREPARE_BUDGET))
     while :; do
@@ -132,7 +159,8 @@ Get-Content -Tail 1 C:\wootc-e2e\prepare.err -ErrorAction SilentlyContinue') || 
 vmn_promote() {
     step "vm-native: wootc.exe vm promote (export, ESP, one-shot BCD)"
     local out
-    out=$(vmn_guest_long 2400 '& cmd.exe /d /c "C:\wootc-e2e\wootc.exe vm promote > C:\wootc-e2e\promote.out 2> C:\wootc-e2e\promote.err"; Write-Output ("exit=" + $LASTEXITCODE)
+    vmn_ps1 promote "vm promote"
+    out=$(vmn_guest_long 2400 '& C:\wootc-e2e\promote.ps1
 Get-Content C:\wootc-e2e\promote.out
 Get-Content -Tail 5 C:\wootc-e2e\promote.err')
     printf '%s\n' "$out" | sed 's/^/    /'
