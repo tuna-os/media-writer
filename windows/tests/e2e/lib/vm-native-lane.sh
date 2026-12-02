@@ -38,6 +38,11 @@ vmn_frame() {
 # SilentlyContinue error still makes it 1, run 46819596360); every caller
 # checks the output it needs.
 vmn_guest() { { qga_powershell "$1" 2>&1 || true; } | tr -d '\r'; }
+# vmn_guest_long SECONDS SCRIPT: qga.py waits 60 s for a guest process unless
+# told otherwise (run 46829016972: the runtime unpack outlived it).
+vmn_guest_long() {
+    { WOOTC_QGA_CALL_TIMEOUT=$(( $1 + 60 )) qga_call --exec-timeout "$1" powershell "$2" 2>&1 || true; } | tr -d '\r'
+}
 
 vmn_fail() {
     product_fail "vm-native: $*"
@@ -84,7 +89,7 @@ Write-Output ("free-gib=" + [math]::Floor((Get-Volume C).SizeRemaining / 1GB))')
     WOOTC_QGA_CALL_TIMEOUT=600 qga_call write /shared/wootc.exe 'C:\wootc-e2e\wootc.exe' >/dev/null ||
         { infra_fail "vm-native: cannot copy wootc.exe into the guest"; exit 1; }
     local staged
-    staged=$(WOOTC_QGA_CALL_TIMEOUT=900 vmn_guest '$ErrorActionPreference = "Stop"
+    staged=$(vmn_guest_long 900 '$ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force C:\wootc | Out-Null
 Expand-Archive -LiteralPath C:\wootc-e2e\wootc-vm-runtime.zip -DestinationPath C:\wootc -Force
 Copy-Item C:\wootc-e2e\wootc.exe C:\wootc\wootc.exe -Force
@@ -126,7 +131,7 @@ Get-Content -Tail 1 C:\wootc-e2e\prepare.err -ErrorAction SilentlyContinue') || 
 vmn_promote() {
     step "vm-native: wootc.exe vm promote (export, ESP, one-shot BCD)"
     local out
-    out=$(WOOTC_QGA_CALL_TIMEOUT=2400 vmn_guest '& cmd.exe /d /c "C:\wootc\wootc.exe vm promote > C:\wootc-e2e\promote.out 2> C:\wootc-e2e\promote.err"; Write-Output ("exit=" + $LASTEXITCODE)
+    out=$(vmn_guest_long 2400 '& cmd.exe /d /c "C:\wootc\wootc.exe vm promote > C:\wootc-e2e\promote.out 2> C:\wootc-e2e\promote.err"; Write-Output ("exit=" + $LASTEXITCODE)
 Get-Content C:\wootc-e2e\promote.out
 Get-Content -Tail 5 C:\wootc-e2e\promote.err')
     printf '%s\n' "$out" | sed 's/^/    /'
