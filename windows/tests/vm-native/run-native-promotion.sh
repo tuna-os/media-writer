@@ -245,7 +245,10 @@ ntfs_attach
 sudo mkntfs -q -f -L Windows "${hostloop}p2"
 sudo ntfs-3g -o big_writes "${hostloop}p2" "$NTFS_MNT"
 sudo mkdir -p "$NTFS_MNT/wootc/disks"
-sudo cp --sparse=always "$ROOT_DISK" "$NTFS_MNT/wootc/disks/root.disk"
+# Fully allocated: with a sparse root.disk, a block that ntfs3 (native boot)
+# allocated read back as zeros through ntfs-3g (vm2 XFS inode corruption,
+# run 46915549023), and the reverse lost a VM write (run 46910556401).
+sudo cp --sparse=never "$ROOT_DISK" "$NTFS_MNT/wootc/disks/root.disk"
 sync
 HOST_UUID=$(sudo blkid -o value -s UUID "${hostloop}p2")
 sudo mkfs.vfat -F 32 -n EFI "${hostloop}p1" >/dev/null
