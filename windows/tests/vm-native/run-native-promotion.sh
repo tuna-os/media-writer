@@ -206,11 +206,14 @@ NTFS_MNT="$WORK/ntfs"
 rm -f "$HOST_IMG"
 truncate -s 60G "$HOST_IMG"
 # A PC disk: the EFI system partition, then Windows.
-sgdisk -q -n 1:2048:+512M -t 1:ef00 -c 1:EFI -n 2:0:0 -t 2:0700 -c 2:Windows "$HOST_IMG"
+# No -q: sgdisk 1.0.10 has no such option and then exits 0 without writing a
+# table (run 46788647159). Check that the GPT really holds both partitions.
+sgdisk -n 1:2048:+512M -t 1:ef00 -c 1:EFI -n 2:0:0 -t 2:0700 -c 2:Windows "$HOST_IMG" >/dev/null
+[ "$(sgdisk -p "$HOST_IMG" | awk '$1 ~ /^[0-9]+$/' | wc -l)" = 2 ] || fail "host: GPT was not written to $HOST_IMG"
 mkdir -p "$NTFS_MNT"
 # One writer at a time: the host mounts NTFS only while no guest runs.
-# losetup -P returns before the kernel's partition nodes appear (run
-# 46774277181: "/dev/loop0p2 doesn't exist"); wait for both, then ask partx.
+# losetup -P can return before the kernel creates the partition nodes;
+# wait for both, then ask partx.
 ntfs_attach() {
     hostloop=$(sudo losetup -f --show -P "$HOST_IMG")
     local n=0
