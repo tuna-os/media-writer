@@ -1611,10 +1611,7 @@ impl InstallConfig<'_> {
         let carry_root_containers =
             self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
-        run_checked(
-            Command::new("podman").args(["pull", "--policy", "always", self.target_image]),
-            "podman pull",
-        )?;
+        pull_target(self.target_image)?;
 
         // ---- Source boot snapshot ----
         let snapshot_kind = if self.source == InstallSource::Package {
@@ -2639,6 +2636,80 @@ fn which(tool: &str) -> Option<PathBuf> {
     })
 }
 
+/// `podman pull` the target. A registry that refuses the ranged blob reads
+/// of a zstd:chunked partial pull (ghcr.io answers `501 Unsupported client
+/// range`) fails the whole pull, so one retry turns partial pulls off.
+fn pull_target(target_image: &str) -> Result<()> {
+    let pull = |conf: Option<&Path>| {
+        let mut cmd = Command::new("podman");
+        cmd.args(["pull", "--policy", "always", target_image]);
+        if let Some(conf) = conf {
+            cmd.env("CONTAINERS_STORAGE_CONF", conf);
+        }
+        run_checked(&mut cmd, "podman pull")
+    };
+    let Err(first) = pull(None) else {
+        return Ok(());
+    };
+    let current = [
+        "/etc/containers/storage.conf",
+        "/usr/share/containers/storage.conf",
+    ]
+    .iter()
+    .find_map(|path| fs::read_to_string(path).ok());
+    let Some(conf) = current
+        .as_deref()
+        .and_then(storage_conf_without_partial_pulls)
+    else {
+        return Err(first);
+    };
+    let path = Path::new("/run/bootc-rebase/storage-no-partial-pulls.conf");
+    fs::create_dir_all(path.parent().expect("absolute path"))?;
+    fs::write(path, conf)?;
+    eprintln!("[pull] {first:#}; retrying once without partial (zstd:chunked) pulls");
+    pull(Some(path))
+}
+
+/// The containers-storage.conf text with `enable_partial_images = "false"`.
+/// None when the file sets `pull_options` inline without the key, where an
+/// edit could break the TOML; the first pull error then stands.
+pub fn storage_conf_without_partial_pulls(text: &str) -> Option<String> {
+    let set = r#"enable_partial_images = "false""#;
+    let is_key = |line: &str| line.trim_start().starts_with("enable_partial_images");
+    if text.lines().any(is_key) {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_key(line) {
+                    set.to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
+    if text
+        .lines()
+        .any(|line| line.trim() == "[storage.options.pull_options]")
+    {
+        let mut out = String::new();
+        for line in text.lines() {
+            out.push_str(line);
+            out.push('\n');
+            if line.trim() == "[storage.options.pull_options]" {
+                out.push_str(set);
+                out.push('\n');
+            }
+        }
+        return Some(out);
+    }
+    if text.contains("pull_options") {
+        return None;
+    }
+    Some(format!("{text}\n[storage.options.pull_options]\n{set}\n"))
+}
+
 fn run_checked(cmd: &mut Command, what: &str) -> Result<()> {
     let status = cmd
         .status()
@@ -3372,6 +3443,28 @@ mod tests {
             )
         );
         assert_eq!(argv.last().map(String::as_str), Some("efibootmgr"));
+    }
+
+    #[test]
+    fn storage_conf_turns_off_partial_pulls_in_each_layout() {
+        let table = "[storage]\ndriver = \"overlay\"\n[storage.options.pull_options]\n# enable_partial_images = \"false\"\n";
+        let out = storage_conf_without_partial_pulls(table).unwrap();
+        assert!(
+            out.contains("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let set = "[storage.options.pull_options]\nenable_partial_images = \"true\"\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(set).unwrap(),
+            "[storage.options.pull_options]\nenable_partial_images = \"false\"\n"
+        );
+        let bare = "[storage]\ndriver = \"overlay\"\n";
+        assert!(
+            storage_conf_without_partial_pulls(bare)
+                .unwrap()
+                .ends_with("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let inline = "[storage.options]\npull_options = {use_hard_links = \"false\"}\n";
+        assert_eq!(storage_conf_without_partial_pulls(inline), None);
     }
 
     #[test]
