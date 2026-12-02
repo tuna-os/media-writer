@@ -182,13 +182,16 @@ deploy_dir=$(sudo sh -c "ls -d '$ROOT_MNT'/ostree/deploy/*/deploy/*.0" | head -1
 STATEROOT_VAR="${deploy_dir%/deploy/*}/var"
 STATEROOT_VAR="${STATEROOT_VAR#"$ROOT_MNT"}"
 unit=wootc-e2e-boot-ledger.service
+# SecureBoot is read through a pipe: od -j seeks by file size, and efivarfs
+# can report 0, which left sb= empty (run 46794394893). lockdown= is the
+# kernel's own view: Fedora kernels lock down when Secure Boot is on.
 sudo tee "$deploy_dir/etc/systemd/system/$unit" >/dev/null <<UNIT
 [Unit]
 Description=wootc E2E boot ledger (test only)
 After=graphical.target display-manager.service
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'sleep 40; mode=vm; grep -q wootc.host_uuid= /proc/cmdline && mode=native; mkdir -p /var/lib/wootc-e2e; printf "%%s boot=%%s sb=%%s dm=%%s user=%%s nonce=%%s\\\\n" "\$mode" "\$(cat /proc/sys/kernel/random/boot_id)" "\$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d0-9d58-00a0c90ffe8a 2>/dev/null | tr -d " " || echo none)" "\$(systemctl is-active display-manager.service)" "\$(getent passwd $LINUX_USER | cut -d: -f1)" "\$(cat /var/lib/wootc-e2e/nonce 2>/dev/null || echo none)" >> /var/lib/wootc-e2e/ledger; [ -s /var/lib/wootc-e2e/nonce ] || od -An -N8 -tx1 /dev/urandom | tr -d " " > /var/lib/wootc-e2e/nonce; sync; systemctl --no-block poweroff'
+ExecStart=/bin/sh -c 'sleep 40; mode=vm; grep -q wootc.host_uuid= /proc/cmdline && mode=native; mkdir -p /var/lib/wootc-e2e; sb=\$(cat /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d0-9d58-00a0c90ffe8a 2>/dev/null | tail -c1 | od -An -tu1 | tr -d " "); [ -n "\$sb" ] || sb=none; lk=\$(tr -s " " , < /sys/kernel/security/lockdown 2>/dev/null); [ -n "\$lk" ] || lk=none; printf "%%s boot=%%s sb=%%s lockdown=%%s dm=%%s user=%%s nonce=%%s\\\\n" "\$mode" "\$(cat /proc/sys/kernel/random/boot_id)" "\$sb" "\$lk" "\$(systemctl is-active display-manager.service)" "\$(getent passwd $LINUX_USER | cut -d: -f1)" "\$(cat /var/lib/wootc-e2e/nonce 2>/dev/null || echo none)" >> /var/lib/wootc-e2e/ledger; [ -s /var/lib/wootc-e2e/nonce ] || od -An -N8 -tx1 /dev/urandom | tr -d " " > /var/lib/wootc-e2e/nonce; sync; systemctl --no-block poweroff'
 [Install]
 WantedBy=graphical.target
 UNIT
