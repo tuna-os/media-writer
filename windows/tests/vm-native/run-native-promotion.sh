@@ -64,7 +64,7 @@ esac
 
 [ "$HELPER_ACCEL" = tcg ] || [ -c /dev/kvm ] || fail "no /dev/kvm"
 # The driver types the password as QEMU key codes.
-printf '%s' "$MOK_PASSWORD" | grep -Eq '^[a-z0-9]{0,16}$' || fail "MOK_PASSWORD must be up to 16 lowercase letters or digits"
+[[ "$MOK_PASSWORD" =~ ^[a-z0-9]{0,16}$ ]] || fail "MOK_PASSWORD must be up to 16 lowercase letters or digits"
 
 # The helper accepts only a digest-pinned image.
 digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE_TAG")
