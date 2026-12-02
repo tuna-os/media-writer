@@ -109,6 +109,21 @@ Native redeployment refuses a managed image until promotion can preserve it.
 Uninstall locks each drive that it will clean. It keeps the disk and VM record
 unless the user chooses to delete them.
 
+## Headless commands
+
+`wootc.exe vm` runs the same App methods as the GUI, for managed
+deployments and the hosted E2E lane:
+
+| Command | Result |
+|---|---|
+| `vm prepare -image REF -username NAME -password-stdin` | Prepares the system and waits for the worker. The password comes from one line of standard input. |
+| `vm promote` | Exports the boot inputs and arms one native start. |
+| `vm status` | Prints the recorded state as JSON. |
+
+Each command prints the state. It exits 0 only for `ready`, `stopped` or
+`running`. With software emulation, `vm prepare` stops at `ready`. It does
+not open the Linux window.
+
 ## Stop, restart and recovery
 
 The viewer disables an abrupt quit through GTK.

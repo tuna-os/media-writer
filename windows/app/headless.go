@@ -24,7 +24,7 @@ func isHeadlessInvocation(args []string) bool {
 		return false
 	}
 	switch args[1] {
-	case "install", "status", "uninstall", "recover", "serve", "assess":
+	case "install", "status", "uninstall", "recover", "serve", "assess", "vm":
 		return true
 	}
 	return false
@@ -51,6 +51,8 @@ func runHeadless(args []string) int {
 		return headlessUninstall(args[2:])
 	case "recover":
 		return headlessRecover(args[2:])
+	case "vm":
+		return headlessVM(args[2:])
 	}
 	return 2
 }

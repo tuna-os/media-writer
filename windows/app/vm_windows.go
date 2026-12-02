@@ -264,6 +264,13 @@ func (a *App) PrepareVM(cfg VMInstallConfig) error {
 		if err == nil {
 			err = ctx.Err()
 		}
+		if err == nil && cap.Accelerator == "tcg" {
+			// Prepared under software emulation: this PC cannot show the
+			// Linux window, so the system is ready for a native start.
+			release()
+			a.emitVM(VMEvent{Stage: "prepared", Message: "Linux is ready. This PC cannot show it in a window; it starts when you restart into it."})
+			return
+		}
 		if err == nil {
 			err = a.launchManagedDesktop(cap, state, release)
 		}

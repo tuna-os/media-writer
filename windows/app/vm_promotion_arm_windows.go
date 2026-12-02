@@ -29,7 +29,7 @@ func (a *App) armVMNativeBoot() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	if state.Phase != vmStopped {
+	if state.Phase != vmStopped && state.Phase != vmReady {
 		return fmt.Errorf("native boot needs the VM stopped cleanly first; it is %s", state.Phase)
 	}
 	if err := vmLaunchAllowed(state, managedVMRootDisk()); err != nil {

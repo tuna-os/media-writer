@@ -55,7 +55,10 @@ func (a *App) prepareVMNativeExport() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	if state.Phase != vmStopped {
+	// ready: the helper's verified receipt and power-off left the disk
+	// closed; stopped: the VM shut down cleanly. Both have no writer, which
+	// verifyVMDiskReleased checks again below.
+	if state.Phase != vmStopped && state.Phase != vmReady {
 		return fmt.Errorf("native preparation requires verified clean guest shutdown; the disk is %s", state.Phase)
 	}
 	if err := vmLaunchAllowed(state, managedVMRootDisk()); err != nil {
