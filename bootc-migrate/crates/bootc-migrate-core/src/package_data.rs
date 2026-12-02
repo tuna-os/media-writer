@@ -347,7 +347,11 @@ pub fn stage(
     for (source_rel, destination_rel) in [("opt", "opt"), ("usr/local", "usrlocal")] {
         let source = source_root.join(source_rel);
         let destination = target_var.join(destination_rel);
-        if source.exists() || source.is_symlink() {
+        // An empty tree carries nothing and needs no link or bind entry.
+        let empty = source.is_dir()
+            && !source.is_symlink()
+            && fs::read_dir(&source).is_ok_and(|mut entries| entries.next().is_none());
+        if !empty && (source.exists() || source.is_symlink()) {
             if let Some(tree) = copy_tree(&source, &destination, &format!("/{source_rel}"))? {
                 report.add_tree(tree);
             }
@@ -463,16 +467,11 @@ fn ensure_persistent_path(
         std::os::unix::fs::symlink(&target, &path)
             .with_context(|| format!("linking {} to {target}", path.display()))?;
         return Ok(());
-    } else if path.is_dir() && fs::read_dir(&path)?.next().is_none() {
-        fs::remove_dir(&path)?;
-        std::os::unix::fs::symlink(&target, &path)
-            .with_context(|| format!("linking {} to {target}", path.display()))?;
-        return Ok(());
     }
 
-    // A target image may intentionally ship a real directory.  A bind entry
-    // still makes the carried package-host tree visible without deleting the
-    // target's files while staging.
+    // A target image may ship a real directory, even an empty one
+    // (fedora-bootc 43's /opt). The deployment root is immutable by now, so
+    // a bind entry makes the carried tree visible without touching it.
     append_fstab_entry(
         &deploy_root.join("etc/fstab"),
         &format!("{target} /{source_rel} none bind 0 0\n"),
@@ -774,6 +773,26 @@ mod tests {
         assert_eq!(
             fs::read_link(root.path().join("opt")).unwrap(),
             Path::new("var/opt")
+        );
+    }
+
+    #[test]
+    fn persistent_path_binds_over_an_empty_image_directory_without_touching_the_root() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("opt")).unwrap();
+        fs::create_dir_all(root.path().join("etc")).unwrap();
+        fs::write(root.path().join("etc/fstab"), "").unwrap();
+        let mode = |p: &Path, m| {
+            fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap()
+        };
+        mode(root.path(), 0o555);
+        let result = ensure_persistent_path(root.path(), "opt", "opt");
+        mode(root.path(), 0o755);
+        result.unwrap();
+        assert!(root.path().join("opt").is_dir());
+        assert_eq!(
+            fs::read_to_string(root.path().join("etc/fstab")).unwrap(),
+            "/var/opt /opt none bind 0 0\n"
         );
     }
 }

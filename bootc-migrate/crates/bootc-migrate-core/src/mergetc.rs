@@ -229,15 +229,14 @@ pub fn merge_etc_files_with_policy(
     all_paths.sort();
     all_paths.dedup();
 
+    let mut skipped_under: std::collections::BTreeMap<String, usize> = Default::default();
     for rel_path in &all_paths {
         // Paths sort parents first. When the merged tree already holds a
         // symlink where this path needs a directory (Ubuntu's real
         // /etc/ssl/certs under fedora-bootc's ssl/certs -> ../pki/tls/certs),
         // the target's layout wins and the path below it cannot be written.
         if let Some(link) = symlinked_ancestor(output_dir, rel_path) {
-            eprintln!(
-                "[etc] skipped {rel_path}: {link} is a symlink in the merged /etc, not a directory"
-            );
+            *skipped_under.entry(link).or_insert(0) += 1;
             continue;
         }
         let old_entry = old_entries.get(rel_path);
@@ -368,6 +367,11 @@ pub fn merge_etc_files_with_policy(
         }
     }
 
+    for (link, count) in &skipped_under {
+        eprintln!(
+            "[etc] skipped {count} path(s) under {link}: a symlink in the target's /etc, not a directory"
+        );
+    }
     Ok(carried_paths)
 }
 
