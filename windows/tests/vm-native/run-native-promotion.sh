@@ -209,7 +209,18 @@ truncate -s 60G "$HOST_IMG"
 sgdisk -q -n 1:2048:+512M -t 1:ef00 -c 1:EFI -n 2:0:0 -t 2:0700 -c 2:Windows "$HOST_IMG"
 mkdir -p "$NTFS_MNT"
 # One writer at a time: the host mounts NTFS only while no guest runs.
-ntfs_attach() { hostloop=$(sudo losetup -f --show -P "$HOST_IMG"); sudo udevadm settle || true; }
+# losetup -P returns before the kernel's partition nodes appear (run
+# 46774277181: "/dev/loop0p2 doesn't exist"); wait for both, then ask partx.
+ntfs_attach() {
+    hostloop=$(sudo losetup -f --show -P "$HOST_IMG")
+    local n=0
+    while [ ! -b "${hostloop}p1" ] || [ ! -b "${hostloop}p2" ]; do
+        sudo udevadm settle || true
+        [ "$n" -eq 5 ] && { sudo partx -a "$hostloop" 2>/dev/null || true; }
+        [ "$n" -ge 20 ] && fail "host: partition nodes for $hostloop never appeared"
+        n=$((n + 1)); sleep 0.5
+    done
+}
 ntfs_detach() { sudo umount "$NTFS_MNT" 2>/dev/null || true; sudo losetup -d "$hostloop" 2>/dev/null || true; }
 ntfs_attach
 sudo mkntfs -q -f -L Windows "${hostloop}p2"
