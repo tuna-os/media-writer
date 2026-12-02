@@ -197,8 +197,13 @@ Linux service writes to the Windows ESP.
 Some PCs have hardware virtualization turned off in their firmware.
 Others do not use the hypervisor feature of Windows. The preparation
 can then run under software emulation, then boot natively. The VM window
-stays hardware-only. The `helper-under-emulation` job measures the time
-of that preparation.
+stays hardware-only.
+
+The `helper-under-emulation` job measures the time
+of that preparation. On a hosted runner with 4 vCPUs, run 46774277181
+measured the Bonito install at 2779 seconds and the export at 193 seconds.
+With KVM, the same run measured 358 seconds and 43 seconds. The emulated
+preparation is slow, but it completes.
 
 `tests/vm-native/run-native-promotion.sh` tests this chain on Linux KVM,
 without Windows. The workflow is `windows-vm-native-promotion.yml`.
