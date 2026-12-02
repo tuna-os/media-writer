@@ -407,6 +407,32 @@ fn append_fstab_entry(path: &Path, entry: &str) -> Result<()> {
     fs::write(path, out).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Whether the symlink at `/<source_rel>` with contents `link` resolves to
+/// the absolute `target`, read lexically (no filesystem access).
+fn link_lands_on(source_rel: &str, link: &Path, target: &Path) -> bool {
+    use std::path::Component;
+    let base = Path::new("/").join(source_rel);
+    let joined = if link.is_absolute() {
+        link.to_path_buf()
+    } else {
+        base.parent().unwrap_or(Path::new("/")).join(link)
+    };
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in joined.components() {
+        match component {
+            Component::Normal(part) => parts.push(part),
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    let resolved: std::path::PathBuf = std::iter::once(std::ffi::OsStr::new("/"))
+        .chain(parts)
+        .collect();
+    resolved == target
+}
+
 fn ensure_persistent_path(
     deploy_root: &Path,
     source_rel: &str,
@@ -415,7 +441,13 @@ fn ensure_persistent_path(
     let path = deploy_root.join(source_rel);
     let target = format!("/var/{destination_rel}");
     if path.is_symlink() {
-        if fs::read_link(&path).ok().as_deref() == Some(Path::new(&target)) {
+        // fedora-bootc ships `/opt -> var/opt` and `/usr/local ->
+        // ../var/usrlocal`. The deployment root is immutable once `bootc
+        // install` returns, so a link that already lands on the target must
+        // stay as it is.
+        if fs::read_link(&path)
+            .is_ok_and(|link| link_lands_on(source_rel, &link, Path::new(&target)))
+        {
             return Ok(());
         }
         fs::remove_file(&path)?;
@@ -680,5 +712,57 @@ mod tests {
         .unwrap();
         assert!(!target_var.join("lib/containers").exists());
         assert!(target_var.join("lib/flatpak/app").is_file());
+    }
+
+    #[test]
+    fn relative_links_of_fedora_bootc_land_on_the_var_targets() {
+        assert!(link_lands_on(
+            "opt",
+            Path::new("var/opt"),
+            Path::new("/var/opt")
+        ));
+        assert!(link_lands_on(
+            "usr/local",
+            Path::new("../var/usrlocal"),
+            Path::new("/var/usrlocal")
+        ));
+        assert!(link_lands_on(
+            "opt",
+            Path::new("/var/opt"),
+            Path::new("/var/opt")
+        ));
+        assert!(!link_lands_on(
+            "opt",
+            Path::new("var/other"),
+            Path::new("/var/opt")
+        ));
+        assert!(!link_lands_on(
+            "usr/local",
+            Path::new("var/usrlocal"),
+            Path::new("/var/usrlocal")
+        ));
+    }
+
+    #[test]
+    fn persistent_path_keeps_a_relative_link_that_already_lands_on_var() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("usr")).unwrap();
+        std::os::unix::fs::symlink("var/opt", root.path().join("opt")).unwrap();
+        std::os::unix::fs::symlink("../var/usrlocal", root.path().join("usr/local")).unwrap();
+        // Read-only, as the immutable deployment root: any rewrite fails.
+        let ro = |p: &Path, mode| {
+            fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap()
+        };
+        ro(root.path(), 0o555);
+        ro(&root.path().join("usr"), 0o555);
+        let kept = ensure_persistent_path(root.path(), "opt", "opt")
+            .and_then(|()| ensure_persistent_path(root.path(), "usr/local", "usrlocal"));
+        ro(root.path(), 0o755);
+        ro(&root.path().join("usr"), 0o755);
+        kept.unwrap();
+        assert_eq!(
+            fs::read_link(root.path().join("opt")).unwrap(),
+            Path::new("var/opt")
+        );
     }
 }

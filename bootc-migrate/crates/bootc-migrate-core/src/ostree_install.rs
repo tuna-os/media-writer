@@ -2642,7 +2642,9 @@ fn which(tool: &str) -> Option<PathBuf> {
 fn pull_target(target_image: &str) -> Result<()> {
     let pull = |conf: Option<&Path>| {
         let mut cmd = Command::new("podman");
-        cmd.args(["pull", "--policy", "always", target_image]);
+        // `podman pull` always contacts the registry; podman 4 (Ubuntu)
+        // has no `--policy` flag.
+        cmd.args(["pull", target_image]);
         if let Some(conf) = conf {
             cmd.env("CONTAINERS_STORAGE_CONF", conf);
         }
@@ -2670,12 +2672,45 @@ fn pull_target(target_image: &str) -> Result<()> {
     pull(Some(path))
 }
 
-/// The containers-storage.conf text with `enable_partial_images = "false"`.
-/// None when the file sets `pull_options` inline without the key, where an
-/// edit could break the TOML; the first pull error then stands.
+/// The containers-storage.conf text with `enable_partial_images = "false"`,
+/// for the table form and for the inline `pull_options = {…}` form. None
+/// when an inline table spans lines, where an edit could break the TOML; the
+/// first pull error then stands.
 pub fn storage_conf_without_partial_pulls(text: &str) -> Option<String> {
     let set = r#"enable_partial_images = "false""#;
     let is_key = |line: &str| line.trim_start().starts_with("enable_partial_images");
+    let is_inline = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("pull_options") && line.contains('{')
+    };
+    if let Some(inline) = text.lines().find(|line| is_inline(line)) {
+        if !inline.contains('}') {
+            return None;
+        }
+        let open = inline.find('{')?;
+        let close = inline.rfind('}')?;
+        let kept: Vec<&str> = inline[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty() && !pair.starts_with("enable_partial_images"))
+            .collect();
+        let pairs = std::iter::once(set)
+            .chain(kept)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rewritten = format!("{}{{{pairs}}}{}", &inline[..open], &inline[close + 1..]);
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_inline(line) {
+                    rewritten.clone()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
     if text.lines().any(is_key) {
         let lines: Vec<String> = text
             .lines()
@@ -3463,8 +3498,18 @@ mod tests {
                 .unwrap()
                 .ends_with("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
         );
-        let inline = "[storage.options]\npull_options = {use_hard_links = \"false\"}\n";
-        assert_eq!(storage_conf_without_partial_pulls(inline), None);
+        let inline = "[storage.options]\npull_options = {enable_partial_images = \"true\", use_hard_links = \"false\", ostree_repos=\"\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(inline).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\", ostree_repos=\"\"}\n"
+        );
+        let without = "[storage.options]\npull_options = {use_hard_links = \"false\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(without).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\"}\n"
+        );
+        let spans = "[storage.options]\npull_options = {\n  use_hard_links = \"false\"\n}\n";
+        assert_eq!(storage_conf_without_partial_pulls(spans), None);
     }
 
     #[test]
