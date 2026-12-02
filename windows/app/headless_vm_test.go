@@ -22,3 +22,11 @@ func TestVMIsAHeadlessVerb(t *testing.T) {
 		t.Fatal("vm must not start the webview")
 	}
 }
+
+func TestVMInstallRuntimeNeedsArchiveAndDigest(t *testing.T) {
+	for _, args := range [][]string{{"install-runtime"}, {"install-runtime", "-archive", "x.zip"}, {"install-runtime", "-sha256", "ab"}} {
+		if code := headlessVM(args); code != 2 {
+			t.Fatalf("vm %v = %d, want usage error 2", args, code)
+		}
+	}
+}

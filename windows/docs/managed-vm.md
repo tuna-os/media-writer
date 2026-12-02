@@ -116,6 +116,7 @@ deployments and the hosted E2E lane:
 
 | Command | Result |
 |---|---|
+| `vm install-runtime -archive FILE -sha256 HEX` | Installs a local runtime archive through the verified installer of `InstallVMRuntime`. Only the download is skipped. |
 | `vm prepare -image REF -username NAME -password-stdin` | Prepares the system and waits for the worker. The password comes from one line of standard input. |
 | `vm promote` | Exports the boot inputs and arms one native start. |
 | `vm status` | Prints the recorded state as JSON. |

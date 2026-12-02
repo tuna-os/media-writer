@@ -88,14 +88,15 @@ Write-Output ("free-gib=" + [math]::Floor((Get-Volume C).SizeRemaining / 1GB))')
         { infra_fail "vm-native: cannot copy the runtime into the guest"; exit 1; }
     WOOTC_QGA_CALL_TIMEOUT=600 qga_call write /shared/wootc.exe 'C:\wootc-e2e\wootc.exe' >/dev/null ||
         { infra_fail "vm-native: cannot copy wootc.exe into the guest"; exit 1; }
-    local staged
-    staged=$(vmn_guest_long 900 '$ErrorActionPreference = "Stop"
-New-Item -ItemType Directory -Force C:\wootc | Out-Null
-Expand-Archive -LiteralPath C:\wootc-e2e\wootc-vm-runtime.zip -DestinationPath C:\wootc -Force
-Copy-Item C:\wootc-e2e\wootc.exe C:\wootc\wootc.exe -Force
-Write-Output ("qemu=" + (Test-Path C:\wootc\qemu\qemu-system-x86_64.exe))
-Write-Output ("sums=" + (Test-Path C:\wootc\qemu\SHA256SUMS.sig))
-Write-Output ("sb=" + (Confirm-SecureBootUEFI))')
+    # The app creates C:\wootc itself with a protected DACL and installs the
+    # runtime through its verified installer. A harness-made C:\wootc
+    # inherits C:'s ACL and the app refuses it (run 46833968318).
+    local staged sum
+    sum=$(sha256sum "$SCRIPT_DIR/wootc-files/wootc-vm-runtime.zip" | cut -d' ' -f1)
+    staged=$(vmn_guest_long 900 "& C:\\wootc-e2e\\wootc.exe vm install-runtime -archive C:\\wootc-e2e\\wootc-vm-runtime.zip -sha256 $sum 2>&1
+Write-Output (\"qemu=\" + (Test-Path C:\\wootc\\qemu\\qemu-system-x86_64.exe))
+Write-Output (\"sums=\" + (Test-Path C:\\wootc\\qemu\\SHA256SUMS.sig))
+Write-Output (\"sb=\" + (Confirm-SecureBootUEFI))")
     printf '%s\n' "$staged" | sed 's/^/    /'
     case "$staged" in *qemu=True*sums=True*) ;; *) infra_fail "vm-native: runtime did not unpack"; exit 1 ;; esac
     case "$staged" in *sb=True*) ;; *) infra_fail "vm-native: the Windows guest does not run with Secure Boot on"; exit 1 ;; esac
@@ -107,7 +108,7 @@ Write-Output ("sb=" + (Confirm-SecureBootUEFI))')
 vmn_prepare() {
     step "vm-native: wootc.exe vm prepare (helper VM installs $IMAGE_REF)"
     vmn_frame prepare-start
-    vmn_guest "Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/d /v:on /c \"echo $VMN_PASSWORD| C:\\wootc\\wootc.exe vm prepare -image $IMAGE_REF -username $VMN_USER -password-stdin > C:\\wootc-e2e\\prepare.out 2> C:\\wootc-e2e\\prepare.err & echo !errorlevel! > C:\\wootc-e2e\\prepare.exit\"'" >/dev/null
+    vmn_guest "Start-Process -WindowStyle Hidden -FilePath cmd.exe -ArgumentList '/d /v:on /c \"echo $VMN_PASSWORD| C:\\wootc-e2e\\wootc.exe vm prepare -image $IMAGE_REF -username $VMN_USER -password-stdin > C:\\wootc-e2e\\prepare.out 2> C:\\wootc-e2e\\prepare.err & echo !errorlevel! > C:\\wootc-e2e\\prepare.exit\"'" >/dev/null
     local started deadline now out
     started=$(date +%s); deadline=$((started + VMN_PREPARE_BUDGET))
     while :; do
@@ -131,7 +132,7 @@ Get-Content -Tail 1 C:\wootc-e2e\prepare.err -ErrorAction SilentlyContinue') || 
 vmn_promote() {
     step "vm-native: wootc.exe vm promote (export, ESP, one-shot BCD)"
     local out
-    out=$(vmn_guest_long 2400 '& cmd.exe /d /c "C:\wootc\wootc.exe vm promote > C:\wootc-e2e\promote.out 2> C:\wootc-e2e\promote.err"; Write-Output ("exit=" + $LASTEXITCODE)
+    out=$(vmn_guest_long 2400 '& cmd.exe /d /c "C:\wootc-e2e\wootc.exe vm promote > C:\wootc-e2e\promote.out 2> C:\wootc-e2e\promote.err"; Write-Output ("exit=" + $LASTEXITCODE)
 Get-Content C:\wootc-e2e\promote.out
 Get-Content -Tail 5 C:\wootc-e2e\promote.err')
     printf '%s\n' "$out" | sed 's/^/    /'

@@ -12,6 +12,7 @@ import (
 // headlessVM drives the same App methods as the GUI's VM-first journey, for
 // managed deployments and the hosted E2E lane:
 //
+//	vm install-runtime -archive FILE -sha256 HEX
 //	vm prepare -image REF -username NAME -password-stdin
 //	vm promote
 //	vm status
@@ -20,12 +21,26 @@ import (
 // stopped system's boot inputs and arms a one-time native start.
 func headlessVM(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "vm: expected prepare, promote or status")
+		fmt.Fprintln(os.Stderr, "vm: expected install-runtime, prepare, promote or status")
 		return 2
 	}
 	app := NewApp()
 	app.SetEmitter(vmEventPrinter{os.Stderr})
 	switch args[0] {
+	case "install-runtime":
+		fs := newHeadlessFlagSet("vm install-runtime", os.Stderr)
+		archive := fs.String("archive", "", "local wootc-vm-runtime.zip (required)")
+		sum := fs.String("sha256", "", "expected SHA-256 of the archive (required)")
+		if err := fs.Parse(args[1:]); err != nil || *archive == "" || *sum == "" {
+			fmt.Fprintln(os.Stderr, "vm install-runtime: -archive and -sha256 are required")
+			return 2
+		}
+		if err := app.installVMRuntimeArchive(*archive, strings.ToLower(*sum)); err != nil {
+			fmt.Fprintf(os.Stderr, "vm install-runtime: %v\n", err)
+			return 1
+		}
+		fmt.Println(`{"runtime":"installed"}`)
+		return 0
 	case "prepare":
 		return headlessVMPrepare(app, args[1:], os.Stdin)
 	case "promote":
