@@ -183,6 +183,19 @@ false
         self.assertEqual(self.rows()[-1]['verdict'], 'passed')
         self.assertFalse(self.marker.exists())
 
+    def test_vm_native_passes_on_its_own_lane_assertions(self):
+        # Run 46886544899: every lane check passed but the OEM scenario left
+        # it inconclusive. A lane missing its native boot must still fail.
+        lane = ['vmn-staged', 'vmn-prepared', 'vmn-armed', 'vmn-grub', 'vmn-windows-back', 'vmn-native-journal']
+        for record in (lane[:-1], lane):
+            self.ledger.unlink(missing_ok=True)
+            self.assertEqual(self.call('init', '--scenario', 'vm-native').returncode, 0)
+            for name in record:
+                self.assertEqual(self.call('record', '--kind', 'assertion', '--domain', 'product', '--assertion', name).returncode, 0)
+            result = self.call('finish', '--legacy', str(self.legacy))
+            self.assertEqual((result.returncode == 0), record == lane)
+        self.assertEqual(self.rows()[-1]['verdict'], 'passed')
+
     def test_secure_boot_refusal_needs_the_words_and_the_untouched_disk(self):
         # The refusal cell (#322) passes on a refusal, so it must not be able
         # to pass on half of one: a refusal with something written is a bug.

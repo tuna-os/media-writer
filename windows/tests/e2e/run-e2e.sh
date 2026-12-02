@@ -163,6 +163,9 @@ WOOTC_RESULT_LEDGER="${TMPDIR:-/tmp}/wootc-e2e-results.$$.jsonl"
 RESULT_SCENARIO=full-cycle
 if [ "${RUN_PHASE3:-false}" = true ]; then RESULT_SCENARIO=native-cycle; fi
 if [ "$RECOVERY_CHECK" = true ]; then RESULT_SCENARIO=recovery; fi
+# The deployer-less lane never records the OEM install's assertions (run
+# 46886544899 passed every lane check and still finished inconclusive).
+if [ "${VM_NATIVE:-false}" = true ]; then RESULT_SCENARIO=vm-native; fi
 # GUI_PROCESS is the frontend's process name in the guest: the single-instance
 # proof, the crash checks and the post-mortem all count THAT process, so a
 # native run in which the Wails app answered (or vice versa) cannot pass.
