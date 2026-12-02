@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func currentVMStoragePlan() (vmStoragePlan, vmStorageMinimums, error) {
@@ -48,35 +49,39 @@ func createVMImageFiles(selection vmStorageSelection) error {
 	if err := plan.admit(minimums, available); err != nil {
 		return err
 	}
-	for _, disk := range []struct {
-		path     string
-		capacity uint64
-	}{
-		{managedVMRootDisk(), plan.Target},
-		{filepath.Join(previewDir(), "scratch.disk"), plan.Scratch},
-	} {
-		path, capacity := disk.path, disk.capacity
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if err != nil {
-			return err
+	// root.disk is allocated and its Valid Data Length extended, as the
+	// deployer path does (createRootDisk): native boot mounts it through Linux
+	// ntfs3, which must only overwrite clusters Windows already settled. With
+	// a sparse root.disk, blocks one NTFS driver allocated read back as zeros
+	// through another (XFS inode corruption, run 46915549023).
+	root := managedVMRootDisk()
+	if err := allocateNewRootDiskFile(root, int64(plan.Target), func(path string) error {
+		if out, err := runCmd("fsutil", "file", "setvaliddata", path, fmt.Sprintf("%d", plan.Target)); err != nil {
+			return fmt.Errorf("fsutil setvaliddata (VDL extension): %w: %s", err, strings.TrimSpace(out))
 		}
-		var returned uint32
-		// Sparse files are safe here: QEMU uses Windows file APIs. Native promotion
-		// must separately prove allocation/NTFS compatibility before mounting offline.
-		err = windows.DeviceIoControl(windows.Handle(file.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil)
-		if err == nil {
-			err = file.Truncate(int64(capacity))
-		}
-		if err == nil {
-			err = file.Sync()
-		}
-		closeErr := file.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	// Scratch is only ever used by the helper through Windows file APIs.
+	file, err := os.OpenFile(filepath.Join(previewDir(), "scratch.disk"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	var returned uint32
+	err = windows.DeviceIoControl(windows.Handle(file.Fd()), windows.FSCTL_SET_SPARSE, nil, 0, nil, 0, &returned, nil)
+	if err == nil {
+		err = file.Truncate(int64(plan.Scratch))
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
 	}
 	return nil
 }

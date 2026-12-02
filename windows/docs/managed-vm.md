@@ -78,10 +78,16 @@ A process does not prove acceleration, guest boot, or a usable desktop.
 | Result transport | Private file-backed virtio channel owned by this QEMU launch; no public socket |
 
 The 88 GiB gate is a conservative trial limit, not a measured physical minimum.
-The files are sparse. The helper stops if free space falls below the Windows reserve.
+The scratch file is sparse. The helper stops if free space falls below the Windows reserve.
 Product defaults still need a measurement of peak physical space on Windows.
 A lighter image with a 2 GiB helper also needs proof for older PCs.
 These are P0 requirements for the consumer path.
+
+The app allocates all of `root.disk` and extends its Valid Data Length
+(`fsutil file setvaliddata`), as the deployer path does. Native boot mounts
+the file through Linux `ntfs3`, which then only overwrites clusters that
+Windows settled. With a sparse `root.disk`, a block from the native boot
+read back as zeros in the next VM boot (run 46915549023).
 
 The host sends account input through private `fw_cfg` data.
 The file contains a password hash, never a plaintext password.
