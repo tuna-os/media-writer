@@ -19,6 +19,18 @@ stage() {
     printf 'wootc-builder: stage=%s\n' "$STAGE"
 }
 
+# root_filesystem_args: bootc install refuses an image that names no root
+# filesystem ("No root filesystem specified": Bluefin, Aurora and Bazzite,
+# run 46904161532). Reads the image's /usr/lib/bootc/install/*.toml on
+# standard input; prints the option to add, or nothing.
+root_filesystem_args() {
+    if grep -Eq '^[[:space:]]*type[[:space:]]*='; then
+        return 0
+    fi
+    # xfs: the root filesystem that the native boot path is proven with.
+    printf '%s\n' '--filesystem xfs'
+}
+
 stop_vm() {
     sync
     poweroff -f
@@ -275,14 +287,17 @@ builder_main() {
     stage pulling
     podman pull "$IMAGE" || failed 'image download failed'
     stage installing
+    filesystem_args=$(podman run --rm --network=none --entrypoint sh "$IMAGE" \
+        -c 'cat /usr/lib/bootc/install/*.toml 2>/dev/null; true' | root_filesystem_args)
     # TARGET is a real guest block device. --via-loopback is for FILE targets.
     # Disk-backed /var/tmp is also needed INSIDE the installation container.
+    # shellcheck disable=SC2086  # filesystem_args is empty or two words
     podman run --rm --privileged --pid=host --ipc=host --network=host \
         --security-opt label=disable \
         -v /dev:/dev -v /sys:/sys -v /run/udev:/run/udev \
         -v /var/lib/containers:/var/lib/containers \
         -v /var/tmp:/var/tmp \
-        "$IMAGE" bootc install to-disk --generic-image "$TARGET" || failed 'bootc install failed'
+        "$IMAGE" bootc install to-disk --generic-image $filesystem_args "$TARGET" || failed 'bootc install failed'
     stage personalizing
     personalize_disk
     stage verifying

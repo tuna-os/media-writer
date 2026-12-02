@@ -145,6 +145,14 @@ prepare_native_initramfs
             self.assertNotIn('MOUNTED', result.stdout)
             self.assertEqual((root / 'vmlinuz-6.1').read_bytes(), b'boot entry kernel')
 
+    def test_root_filesystem_only_when_the_image_names_none(self):
+        def args(config):
+            return subprocess.run(['sh', '-c', f'. "{LIB}"; root_filesystem_args'], input=config,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(args(''), '--filesystem xfs')
+        self.assertEqual(args('[install]\nkargs = ["quiet"]\n'), '--filesystem xfs')
+        self.assertEqual(args('[install.filesystem.root]\ntype = "btrfs"\n'), '')
+
     def test_no_deployment_cannot_be_verified(self):
         with tempfile.TemporaryDirectory() as temporary:
             result = self.run_helper(f'''
