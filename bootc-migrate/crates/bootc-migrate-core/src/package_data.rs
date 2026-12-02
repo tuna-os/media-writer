@@ -351,7 +351,9 @@ pub fn stage(
             if let Some(tree) = copy_tree(&source, &destination, &format!("/{source_rel}"))? {
                 report.add_tree(tree);
             }
-            ensure_persistent_path(deploy_root, source_rel, destination_rel)?;
+            ensure_persistent_path(deploy_root, source_rel, destination_rel).with_context(
+                || format!("linking /{source_rel} of the new deployment to /var/{destination_rel}"),
+            )?;
         }
     }
 
@@ -478,6 +480,15 @@ fn ensure_persistent_path(
 }
 
 fn copy_tree(source: &Path, destination: &Path, source_label: &str) -> Result<Option<CarriedTree>> {
+    copy_tree_inner(source, destination, source_label)
+        .with_context(|| format!("carrying {source_label} to {}", destination.display()))
+}
+
+fn copy_tree_inner(
+    source: &Path,
+    destination: &Path,
+    source_label: &str,
+) -> Result<Option<CarriedTree>> {
     if !source.exists() && !source.is_symlink() {
         return Ok(None);
     }

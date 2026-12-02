@@ -183,6 +183,25 @@ fn user_modified_at(
     }
 }
 
+/// The first proper ancestor of `rel_path` that is a symlink under `root`.
+fn symlinked_ancestor(root: &Path, rel_path: &str) -> Option<String> {
+    let rel = Path::new(rel_path);
+    let mut ancestors: Vec<&Path> = rel
+        .ancestors()
+        .skip(1)
+        .filter(|a| !a.as_os_str().is_empty())
+        .collect();
+    ancestors.reverse();
+    ancestors
+        .into_iter()
+        .find(|a| {
+            root.join(a)
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        })
+        .map(|a| a.display().to_string())
+}
+
 /// The general form of [`merge_etc_files`]: the 3-way rule, per-path
 /// overrides, and the identity-DB precedence all come from `policy`.
 pub fn merge_etc_files_with_policy(
@@ -211,6 +230,16 @@ pub fn merge_etc_files_with_policy(
     all_paths.dedup();
 
     for rel_path in &all_paths {
+        // Paths sort parents first. When the merged tree already holds a
+        // symlink where this path needs a directory (Ubuntu's real
+        // /etc/ssl/certs under fedora-bootc's ssl/certs -> ../pki/tls/certs),
+        // the target's layout wins and the path below it cannot be written.
+        if let Some(link) = symlinked_ancestor(output_dir, rel_path) {
+            eprintln!(
+                "[etc] skipped {rel_path}: {link} is a symlink in the merged /etc, not a directory"
+            );
+            continue;
+        }
         let old_entry = old_entries.get(rel_path);
         let cur_entry = cur_entries.get(rel_path);
         let new_entry = new_entries.get(rel_path);
@@ -258,7 +287,8 @@ pub fn merge_etc_files_with_policy(
             (Some(DirEntry::Symlink(target)), _, _) => {
                 let dest = output_dir.join(rel_path);
                 if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent)?;
+                    fs::create_dir_all(parent)
+                        .with_context(|| format!("creating {}", parent.display()))?;
                 }
                 if dest.exists() || dest.is_symlink() {
                     let _ = fs::remove_file(&dest);
@@ -306,7 +336,8 @@ pub fn merge_etc_files_with_policy(
                 if let Some(content) = chosen {
                     let dest = output_dir.join(rel_path);
                     if let Some(parent) = dest.parent() {
-                        fs::create_dir_all(parent)?;
+                        fs::create_dir_all(parent)
+                            .with_context(|| format!("creating {}", parent.display()))?;
                     }
                     fs::write(&dest, &content).with_context(|| {
                         format!("failed to write merged file: {}", dest.display())
@@ -981,6 +1012,29 @@ mod tests {
             fs::read_to_string(out.path().join("machine-id")).unwrap(),
             "CUR\n"
         );
+    }
+
+    #[test]
+    fn a_target_symlink_wins_over_a_live_directory_below_it() {
+        let old = tempdir().unwrap();
+        let cur = tempdir().unwrap();
+        let new = tempdir().unwrap();
+        let out = tempdir().unwrap();
+        // Ubuntu: a real directory. fedora-bootc: a relative symlink.
+        fs::create_dir_all(cur.path().join("ssl/certs")).unwrap();
+        fs::write(cur.path().join("ssl/certs/ca-certificates.crt"), "ubuntu").unwrap();
+        fs::create_dir_all(new.path().join("ssl")).unwrap();
+        unix_fs::symlink("../pki/tls/certs", new.path().join("ssl/certs")).unwrap();
+        merge_etc_files(old.path(), cur.path(), new.path(), out.path()).unwrap();
+        assert_eq!(
+            fs::read_link(out.path().join("ssl/certs")).unwrap(),
+            Path::new("../pki/tls/certs")
+        );
+        assert_eq!(
+            symlinked_ancestor(out.path(), "ssl/certs/x"),
+            Some("ssl/certs".into())
+        );
+        assert_eq!(symlinked_ancestor(out.path(), "ssl/certs"), None);
     }
 
     #[test]
