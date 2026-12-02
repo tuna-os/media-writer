@@ -251,6 +251,27 @@ hold_timed_updaters() {
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
         ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
+    if [ "$IS_PACKAGE_INSTALL" = true ]; then
+        # A fresh cloud image runs unattended-upgrades and packagekit on
+        # first boot, and the engine refuses a busy package manager. Stop
+        # the timers, then wait for the running transaction to end.
+        ssh $SSH_OPTS root@localhost '
+            systemctl stop apt-daily.timer apt-daily-upgrade.timer dnf-makecache.timer 2>/dev/null
+            systemctl stop packagekit.service 2>/dev/null
+            for _ in $(seq 1 120); do
+                pgrep -x "unattended-upgr|apt-get|apt|dpkg|dnf|dnf5|rpm|packagekitd" >/dev/null || exit 0
+                sleep 5
+            done
+            echo "package manager still busy after 600s:"; pgrep -a "unattended-upgr|apt|dpkg|dnf|rpm|packagekitd"' \
+            2>&1 | sed 's/^/[updaters] /' || true
+        # The target keeps no journal the harness can reach when its SSH
+        # fails. A user-added /etc drop-in moves over with /etc, so the
+        # target journal reaches the serial log.
+        ssh $SSH_OPTS root@localhost '
+            mkdir -p /etc/systemd/journald.conf.d
+            printf "[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=info\n" \
+                > /etc/systemd/journald.conf.d/90-e2e-console.conf' || true
+    fi
 }
 
 # seed_ownership_fixture: plant a small tree in /var whose owner, group, and
@@ -383,7 +404,7 @@ assert_package_install() {
         "test -f /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata" || {
         echo "FAIL: user Flatpak fixture was not carried"; exit 1; }
     ssh $SSH_OPTS root@localhost \
-        "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
+        "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && cd '$USER_HOME' && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
         echo "FAIL: rootless Podman image fixture was not carried"; exit 1; }
 
     # The target vendor file wins, while the source edit remains auditable in
@@ -1355,7 +1376,9 @@ if [ "$IS_PACKAGE_INSTALL" = true ]; then
     step "=== Waiting for package base cloud-init ==="
     CLOUD_INIT_DONE=false
     for _ in $(seq 1 120); do
-        CLOUD_INIT_STATUS=$(ssh $SSH_OPTS root@localhost "cloud-init status 2>/dev/null || true")
+        # cloud-init restarts sshd, so one ssh can fail with 255; under set -e
+        # that would end the run instead of retrying.
+        CLOUD_INIT_STATUS=$(ssh $SSH_OPTS root@localhost "cloud-init status 2>/dev/null || true") || CLOUD_INIT_STATUS=""
         if echo "$CLOUD_INIT_STATUS" | grep -q 'status: done'; then
             CLOUD_INIT_DONE=true
             break
@@ -3383,10 +3406,12 @@ NMEOF
     mkdir -p "/run/user/$user_uid"
     chown realuser:realuser "/run/user/$user_uid"
     chmod 700 "/run/user/$user_uid"
-    runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
-        podman pull --quiet docker.io/library/alpine:3.22
-    runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
-        podman image exists docker.io/library/alpine:3.22
+    # runuser keeps the caller's /root as the working directory, and rootless
+    # podman cannot enter it ("Error: setting up the process").
+    (cd "$user_home" && runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
+        podman pull --quiet docker.io/library/alpine:3.22)
+    (cd "$user_home" && runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
+        podman image exists docker.io/library/alpine:3.22)
 fi
 
 ETCFIX
