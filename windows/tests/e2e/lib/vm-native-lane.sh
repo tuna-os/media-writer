@@ -34,7 +34,10 @@ vmn_frame() {
     return 0
 }
 
-vmn_guest() { qga_powershell "$1" 2>/dev/null | tr -d '\r'; }
+# Guest commands never abort the lane on PowerShell's exit status (a
+# SilentlyContinue error still makes it 1, run 46819596360); every caller
+# checks the output it needs.
+vmn_guest() { { qga_powershell "$1" 2>&1 || true; } | tr -d '\r'; }
 
 vmn_fail() {
     product_fail "vm-native: $*"
@@ -58,8 +61,18 @@ vmn_stage() {
     [ -s "$SCRIPT_DIR/wootc-files/wootc-vm-runtime.zip" ] || { infra_fail "vm-native: wootc-files/wootc-vm-runtime.zip is missing"; exit 1; }
     # Preparation reserves 40 GiB + 40 GiB + 8 GiB on C:. Dockur grew the
     # virtual disk (WOOTC_E2E_DISK_SIZE); give C: the new space.
-    vmn_guest '$s = Get-PartitionSupportedSize -DriveLetter C; if ((Get-Partition -DriveLetter C).Size -lt $s.SizeMax) { Resize-Partition -DriveLetter C -Size $s.SizeMax }
-Write-Output ("free-gib=" + [math]::Floor((Get-Volume C).SizeRemaining / 1GB))' | sed 's/^/    /'
+    # Run 46819596360: Dockur grew the disk, but C: kept 60 GiB free.
+    local space
+    space=$(vmn_guest 'Update-HostStorageCache
+$p = Get-Partition -DriveLetter C
+$s = Get-PartitionSupportedSize -DriveLetter C
+Write-Output ("c-size=" + $p.Size + " c-max=" + $s.SizeMax)
+if ($p.Size -lt ($s.SizeMax - 1MB)) { try { Resize-Partition -DriveLetter C -Size $s.SizeMax -ErrorAction Stop; Write-Output "resized" } catch { Write-Output ("resize-error=" + $_) } }
+Get-Partition -DiskNumber $p.DiskNumber | ForEach-Object { Write-Output ("part " + $_.PartitionNumber + " " + $_.Type + " " + [math]::Round($_.Size / 1GB, 1) + "GiB") }
+Write-Output ("free-gib=" + [math]::Floor((Get-Volume C).SizeRemaining / 1GB))')
+    printf '%s\n' "$space" | sed 's/^/    /'
+    [ "$(printf '%s\n' "$space" | sed -n 's/^free-gib=//p')" -ge 88 ] 2>/dev/null ||
+        { infra_fail "vm-native: C: has under the 88 GiB that preparation reserves"; exit 1; }
     vmn_guest 'New-Item -ItemType Directory -Force C:\wootc-e2e | Out-Null; Remove-Item -Recurse -Force C:\wootc -ErrorAction SilentlyContinue' >/dev/null
     WOOTC_QGA_CALL_TIMEOUT=3600 qga_call write /shared/wootc-vm-runtime.zip 'C:\wootc-e2e\wootc-vm-runtime.zip' >/dev/null ||
         { infra_fail "vm-native: cannot copy the runtime into the guest"; exit 1; }
