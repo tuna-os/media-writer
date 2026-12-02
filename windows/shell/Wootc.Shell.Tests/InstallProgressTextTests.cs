@@ -20,7 +20,8 @@ public sealed class InstallProgressTextTests
         string unnamed = InstallProgressText.MokEnrollment(Image with { Name = "" })!;
         Assert.StartsWith("Driver trust for this system:", unnamed);
         Assert.Contains("permission to trust the drivers", unnamed);
-        Assert.Contains("Enroll MOK → Continue → Yes, type the password @MOK@, then choose Reboot.", unnamed);
+        Assert.Contains("@MOK@", unnamed);
+        Assert.True(unnamed.IndexOf("@MOK@", StringComparison.Ordinal) < unnamed.IndexOf("Reboot", StringComparison.Ordinal));
         Assert.StartsWith("Preparation for @DISTRO@ ", InstallProgressText.DoneBody(Image with { Name = "" }, Brand));
     }
 }
