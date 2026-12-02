@@ -63,8 +63,13 @@ vmn_stage() {
     # virtual disk (WOOTC_E2E_DISK_SIZE); give C: the new space.
     # Run 46819596360: Dockur grew the disk, but C: kept 60 GiB free.
     local space
+    # Run 46824652878: the fixture's WinRE partition sits right after C:
+    # and blocks the extension. This is a disposable test guest: disable
+    # WinRE and remove that partition so C: can take the grown disk.
     space=$(vmn_guest 'Update-HostStorageCache
 $p = Get-Partition -DriveLetter C
+$after = Get-Partition -DiskNumber $p.DiskNumber | Where-Object { $_.Type -eq "Recovery" -and $_.Offset -gt $p.Offset }
+if ($after) { reagentc.exe /disable | Out-Null; $after | Remove-Partition -Confirm:$false; Write-Output "removed-recovery-after-c" }
 $s = Get-PartitionSupportedSize -DriveLetter C
 Write-Output ("c-size=" + $p.Size + " c-max=" + $s.SizeMax)
 if ($p.Size -lt ($s.SizeMax - 1MB)) { try { Resize-Partition -DriveLetter C -Size $s.SizeMax -ErrorAction Stop; Write-Output "resized" } catch { Write-Output ("resize-error=" + $_) } }
