@@ -127,8 +127,8 @@ func (a *App) prepareVMNativeExport() (resultErr error) {
 		a.vmMu.Unlock()
 	}()
 	cmd := exec.CommandContext(ctx, cap.QEMUPath, args...)
-	cmd.Dir = filepath.Dir(cap.QEMUPath)
-	cmd.Env = vmProcessEnvironment(cmd.Dir, stage)
+	cmd.Dir = stage // never qemuDir(): see newVMProbeCommand
+	cmd.Env = vmProcessEnvironment(filepath.Dir(cap.QEMUPath), stage)
 	cmd.SysProcAttr = vmProcessAttributes()
 	stderr, err := os.OpenFile(filepath.Join(stage, "qemu-error.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {

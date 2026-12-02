@@ -176,8 +176,8 @@ func (a *App) launchManagedDesktop(cap VMCapability, state VMState, release func
 		"-nic", "user", "-display", "gtk,window-close=off,show-menubar=off", "-qmp", "stdio", "-monitor", "none",
 		"-name", qemuEscape(effectiveBranding().Name + " (VM)")}
 	cmd := exec.Command(cap.QEMUPath, args...)
-	cmd.Dir = filepath.Dir(cap.QEMUPath)
-	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
+	cmd.Dir = previewDir() // never qemuDir(): see newVMProbeCommand
+	cmd.Env = vmProcessEnvironment(filepath.Dir(cap.QEMUPath), previewDir())
 	cmd.SysProcAttr = vmProcessAttributes()
 	log, err := os.OpenFile(filepath.Join(wootcDir(), "vm", "qemu.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {

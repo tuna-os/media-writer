@@ -348,8 +348,8 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 	args = append(args, vmHelperDisk(state.DiskPath, "wootc-root", false)...)
 	args = append(args, vmHelperDisk(filepath.Join(previewDir(), "scratch.disk"), "wootc-scratch", false)...)
 	cmd := exec.CommandContext(ctx, cap.QEMUPath, args...)
-	cmd.Dir = filepath.Dir(cap.QEMUPath)
-	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
+	cmd.Dir = previewDir() // never qemuDir(): see newVMProbeCommand
+	cmd.Env = vmProcessEnvironment(filepath.Dir(cap.QEMUPath), previewDir())
 	cmd.SysProcAttr = vmProcessAttributes()
 	stderr, err := os.OpenFile(filepath.Join(previewDir(), state.RunID+"-builder-error.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
