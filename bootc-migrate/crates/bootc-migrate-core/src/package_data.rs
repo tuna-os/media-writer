@@ -266,12 +266,16 @@ impl PackageDataReport {
 /// target's stateroot `/var`.  The target image's `/var` skeleton must already
 /// be present in `target_var`; source package databases and caches are never
 /// copied over it.
+/// `carry_containers` is false when root's container store held no image
+/// before the migration pulled the target into it: the store then holds the
+/// tool's own download only.
 pub fn stage(
     source_root: &Path,
     target_var: &Path,
     deploy_root: &Path,
     home: &HomeLayout,
     target_ships_docker: bool,
+    carry_containers: bool,
 ) -> Result<PackageDataReport> {
     let started = Instant::now();
     fs::create_dir_all(target_var)
@@ -321,6 +325,9 @@ pub fn stage(
                     {
                         selected.push(allowed_path.to_path_buf());
                     }
+                }
+                if !carry_containers {
+                    selected.retain(|path| path != Path::new("containers"));
                 }
                 for relative in selected {
                     let source = source_lib.join(&relative);
@@ -624,6 +631,7 @@ mod tests {
             &deploy,
             &HomeLayout::RootDirectory,
             false,
+            true,
         )
         .unwrap();
 
@@ -647,5 +655,30 @@ mod tests {
         assert!(report.total_bytes >= "podman".len() as u64 + 5);
         assert!(report.trees.iter().any(|tree| tree.source == "/opt"));
         assert!(report.trees.iter().any(|tree| tree.source == "/usr/local"));
+    }
+
+    #[test]
+    fn stage_skips_a_container_store_that_held_only_the_pulled_target() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("source");
+        let target_var = root.path().join("var");
+        let deploy = root.path().join("deploy");
+        fs::create_dir_all(source.join("var/lib/containers/storage")).unwrap();
+        fs::write(source.join("var/lib/containers/storage/image"), "target").unwrap();
+        fs::create_dir_all(source.join("var/lib/flatpak")).unwrap();
+        fs::write(source.join("var/lib/flatpak/app"), "app").unwrap();
+        fs::create_dir_all(deploy.join("etc")).unwrap();
+        fs::write(deploy.join("etc/fstab"), "").unwrap();
+        stage(
+            &source,
+            &target_var,
+            &deploy,
+            &HomeLayout::RootDirectory,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(!target_var.join("lib/containers").exists());
+        assert!(target_var.join("lib/flatpak/app").is_file());
     }
 }

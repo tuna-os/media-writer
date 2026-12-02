@@ -270,16 +270,9 @@ impl CopyCtx<'_> {
 }
 
 fn copy_dir_all_inner(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<()> {
-    fs::create_dir_all(dst)?;
-    // Ownership before mode: chown clears setuid/setgid bits.
-    preserve_owner(src, dst)?;
-    // Preserve directory mode (umask would otherwise mask it to 755, which
-    // breaks sshd StrictModes on dirs like /root/.ssh that must be 700).
-    let src_meta = fs::metadata(src)?;
-    let src_mode = unix_fs::PermissionsExt::mode(&src_meta.permissions());
-    let mut dst_perms = fs::metadata(dst)?.permissions();
-    unix_fs::PermissionsExt::set_mode(&mut dst_perms, src_mode);
-    fs::set_permissions(dst, dst_perms)?;
+    // Errors name the path: a bare "Operation not permitted" from a
+    // multi-gigabyte tree says nothing about where it stopped.
+    copy_dir_prelude(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
     let _ = copy_xattrs(src, dst);
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -294,19 +287,23 @@ fn copy_dir_all_inner(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<()> {
             if dest_path.exists() || dest_path.is_symlink() {
                 let _ = fs::remove_file(&dest_path);
             }
-            let link_target = fs::read_link(&path)?;
-            std::os::unix::fs::symlink(link_target, &dest_path)?;
-            // Unlike the /etc merge (which matches bootc-switch behavior),
-            // a general tree copy preserves symlink ownership too: user
-            // trees round-trip through backup/diff tooling that notices.
-            preserve_owner(&path, &dest_path)?;
-            preserve_times(&path, &dest_path)?;
+            (|| -> Result<()> {
+                let link_target = fs::read_link(&path)?;
+                std::os::unix::fs::symlink(link_target, &dest_path)?;
+                // Unlike the /etc merge (which matches bootc-switch behavior),
+                // a general tree copy preserves symlink ownership too: user
+                // trees round-trip through backup/diff tooling that notices.
+                preserve_owner(&path, &dest_path)?;
+                preserve_times(&path, &dest_path)
+            })()
+            .with_context(|| format!("copying symlink {}", path.display()))?;
             ctx.copied_file(0);
         } else if ty.is_file() {
             if dest_path.exists() || dest_path.is_symlink() {
                 let _ = fs::remove_file(&dest_path);
             }
-            copy_file_with_xattrs(&path, &dest_path)?;
+            copy_file_with_xattrs(&path, &dest_path)
+                .with_context(|| format!("copying file {}", path.display()))?;
             // The extra stat runs only when somebody is counting.
             let bytes = if ctx.progress.is_some() {
                 fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0)
@@ -333,7 +330,22 @@ fn copy_dir_all_inner(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<()> {
     }
     // Directory times go last: populating entries bumps mtime, so setting
     // them any earlier would not survive the loop above.
-    preserve_times(src, dst)?;
+    preserve_times(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
+    Ok(())
+}
+
+/// Create `dst` with the owner, mode and xattrs of `src`.
+fn copy_dir_prelude(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    // Ownership before mode: chown clears setuid/setgid bits.
+    preserve_owner(src, dst)?;
+    // Preserve directory mode (umask would otherwise mask it to 755, which
+    // breaks sshd StrictModes on dirs like /root/.ssh that must be 700).
+    let src_meta = fs::metadata(src)?;
+    let src_mode = unix_fs::PermissionsExt::mode(&src_meta.permissions());
+    let mut dst_perms = fs::metadata(dst)?.permissions();
+    unix_fs::PermissionsExt::set_mode(&mut dst_perms, src_mode);
+    fs::set_permissions(dst, dst_perms)?;
     Ok(())
 }
 

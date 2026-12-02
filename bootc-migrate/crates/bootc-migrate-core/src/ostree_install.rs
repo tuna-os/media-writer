@@ -1604,6 +1604,12 @@ impl InstallConfig<'_> {
             "{}",
             step(2, TOTAL_STEPS, &format!("Pull: {}", self.target_image))
         );
+        // On a package host the pull lands in the host's own
+        // /var/lib/containers, which the data stage carries. A store with no
+        // image before the pull holds only this tool's download afterwards,
+        // not the person's data; the later steps still run the image from it.
+        let carry_root_containers =
+            self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
         run_checked(
             Command::new("podman").args(["pull", "--policy", "always", self.target_image]),
@@ -1899,7 +1905,11 @@ impl InstallConfig<'_> {
             )
         );
         let (var_copied, package_data_report) = if self.source == InstallSource::Package {
-            carry_package_data(self.source.stateroot_var(), &deploy_root)?
+            carry_package_data(
+                self.source.stateroot_var(),
+                &deploy_root,
+                carry_root_containers,
+            )?
         } else {
             (copy_var_into_stateroot(self.source.stateroot_var())?, None)
         };
@@ -3178,6 +3188,15 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
     Ok(supplemented)
 }
 
+/// Whether root's podman store holds any image. Unknown counts as yes, so
+/// a failed query never drops the person's containers.
+fn root_store_has_images() -> bool {
+    match Command::new("podman").args(["images", "--quiet"]).output() {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
 /// Package-host data stage (#376): expose `/home` at `/var/home` without
 /// copying it, and carry only the allowlisted `/var/lib` trees, `/opt` and
 /// `/usr/local` instead of the whole live `/var` (which holds package-manager
@@ -3186,6 +3205,7 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
 fn carry_package_data(
     stateroot_var: &str,
     deploy_root: &Path,
+    carry_root_containers: bool,
 ) -> Result<(bool, Option<crate::package_data::PackageDataReport>)> {
     use crate::package_data::{detect_home_layout, stage};
     // A dedicated /var stays with the old system ("Previous system"): the
@@ -3210,6 +3230,7 @@ fn carry_package_data(
         deploy_root,
         &home,
         ships_docker,
+        carry_root_containers,
     )
     .context("carrying package-host data into the OSTree stateroot")?;
     // The mountpoint for the no-copy /home must exist in the stateroot /var.
