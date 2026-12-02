@@ -53,8 +53,12 @@ It uses a read-only disk with no operating system or user files.
 
 The check has a 30-second deadline. A timeout is inconclusive on a slow or busy PC;
 it does not prove incompatibility.
-The cache expires after one minute and keys on the signed manifest.
-The measured mode is `whpx,kernel-irqchip=off`; there is no TCG fallback.
+The cache expires after one minute and keys on the signed manifest and the accelerator.
+
+The measured mode for the Linux window is `whpx,kernel-irqchip=off`.
+Preparation and boot export may use `tcg` on a PC without WHPX
+(`vmAccelerator`). The probe then runs with `tcg`. The Linux window has no
+software fallback.
 
 Each image still needs proof of CPU compatibility, especially with x86-64-v3.
 A process does not prove acceleration, guest boot, or a usable desktop.

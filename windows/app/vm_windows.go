@@ -44,7 +44,7 @@ func (a *App) GetVMCapability() VMCapability {
 	if state.Phase != vmReady && state.Phase != vmStopped {
 		return VMCapability{DiskPath: state.DiskPath, Reason: "No verified, stopped VM installation is ready. " + state.Error}
 	}
-	cap := a.vmRuntimeCapability()
+	cap := a.vmRuntimeCapability(false)
 	cap.DiskPath = state.DiskPath
 	if cap.Available {
 		cap = a.probeVMRuntime(cap)
@@ -57,13 +57,6 @@ func findQEMU() (string, bool) {
 		return qemuExe(), true
 	}
 	return "", false // never execute an arbitrary elevated binary from PATH
-}
-
-func availableAccelerator() string {
-	if whpxAvailable() {
-		return "whpx"
-	}
-	return ""
 }
 
 // BootInVM launches QEMU on the installed root.disk in its own window
@@ -113,7 +106,9 @@ func builderInitrd() string { return filepath.Join(qemuDir(), "builder-initramfs
 // VM-first is the required product direction (ADR 0004). Current standard
 // releases still lack a proven runtime/builder bundle, so this capability must
 // remain unavailable unless those assets are actually present.
-func (a *App) vmRuntimeCapability() VMCapability {
+// preparation allows software emulation (vmAccelerator); the Linux window
+// does not.
+func (a *App) vmRuntimeCapability(preparation bool) VMCapability {
 	if previewMode() {
 		return VMCapability{Reason: "VM execution is unavailable in the UI test harness."}
 	}
@@ -144,7 +139,7 @@ func (a *App) vmRuntimeCapability() VMCapability {
 		cap.Reason = err.Error()
 		return cap
 	}
-	if acc := availableAccelerator(); acc != "" {
+	if acc := vmAccelerator(whpxAvailable(), preparation); acc != "" {
 		cap.Available = true
 		cap.Accelerator = acc
 	} else {
@@ -154,7 +149,7 @@ func (a *App) vmRuntimeCapability() VMCapability {
 }
 
 func (a *App) GetFreshVMCapability() VMCapability {
-	cap := a.vmRuntimeCapability()
+	cap := a.vmRuntimeCapability(true)
 	if getSystemInfo().RAMGB < 6 {
 		cap.Available = false
 		cap.Reason = "This preparation profile needs at least 6 GB RAM so Windows retains memory. A lighter profile is not verified yet."

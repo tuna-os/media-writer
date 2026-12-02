@@ -90,3 +90,26 @@ func builderStepMessage(step string) string {
 	}
 	return step
 }
+
+// vmAccelerator picks how QEMU runs. The Linux window needs WHPX. A one-time
+// preparation (install, boot export) may fall back to software emulation on
+// a PC without hardware virtualization: about 50 minutes instead of 6 in the
+// hosted measurements, but no BIOS change and no Windows feature to enable.
+func vmAccelerator(whpx, preparation bool) string {
+	switch {
+	case whpx:
+		return "whpx"
+	case preparation:
+		return "tcg"
+	}
+	return ""
+}
+
+// vmProbeAccelerator is the exact -accel value of the execution probe, the
+// same mode the run itself uses.
+func vmProbeAccelerator(accelerator string) string {
+	if accelerator == "tcg" {
+		return "tcg"
+	}
+	return "whpx,kernel-irqchip=off"
+}

@@ -46,3 +46,23 @@ func TestHelperDiskPutsTheSerialOnTheDevice(t *testing.T) {
 		t.Fatal("serial= on -drive: current QEMU refuses it")
 	}
 }
+
+func TestOnlyPreparationFallsBackToEmulation(t *testing.T) {
+	for _, tc := range []struct {
+		whpx, preparation bool
+		want, probe       string
+	}{
+		{true, false, "whpx", "whpx,kernel-irqchip=off"},
+		{true, true, "whpx", "whpx,kernel-irqchip=off"},
+		{false, true, "tcg", "tcg"},
+		{false, false, "", "whpx,kernel-irqchip=off"},
+	} {
+		got := vmAccelerator(tc.whpx, tc.preparation)
+		if got != tc.want {
+			t.Fatalf("vmAccelerator(%v, %v) = %q, want %q", tc.whpx, tc.preparation, got, tc.want)
+		}
+		if got != "" && vmProbeAccelerator(got) != tc.probe {
+			t.Fatalf("probe for %q = %q, want %q", got, vmProbeAccelerator(got), tc.probe)
+		}
+	}
+}

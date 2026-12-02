@@ -16,7 +16,7 @@ import (
 // prepareVMNativeExport performs only the non-destructive part of promotion.
 // The image remains a stopped VM; no host ESP, firmware or BCD is changed.
 func (a *App) prepareVMNativeExport() (resultErr error) {
-	cap := a.vmRuntimeCapability()
+	cap := a.vmRuntimeCapability(true)
 	if !cap.Available {
 		return fmt.Errorf("%s", cap.Reason)
 	}
