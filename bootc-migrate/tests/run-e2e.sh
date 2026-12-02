@@ -272,7 +272,27 @@ hold_timed_updaters() {
         ssh $SSH_OPTS root@localhost '
             mkdir -p /etc/systemd/journald.conf.d
             printf "[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=info\n" \
-                > /etc/systemd/journald.conf.d/90-e2e-console.conf' || true
+                > /etc/systemd/journald.conf.d/90-e2e-console.conf
+            # The same route for a one-shot report on the first boot of the
+            # target: the unit is a user-added /etc file, so it moves over.
+            cat > /etc/systemd/system/e2e-target-report.service <<UNIT
+[Unit]
+Description=E2E report of the migrated target to the serial console
+After=systemd-remount-fs.service local-fs.target
+ConditionPathExists=/run/ostree-booted
+
+[Service]
+Type=oneshot
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+ExecStart=/bin/sh -c "echo E2E-REPORT-BEGIN; cat /proc/cmdline; echo --- fstab; cat /etc/fstab; echo --- findmnt; findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS / /etc /var /sysroot /boot /var/home; echo --- remount-fs; journalctl -b -o cat -u systemd-remount-fs --no-pager; echo --- failed; systemctl --failed --no-legend --no-pager; journalctl -b -p err -o short-monotonic --no-pager | tail -40; echo E2E-REPORT-END"
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+            mkdir -p /etc/systemd/system/multi-user.target.wants
+            ln -sf ../e2e-target-report.service /etc/systemd/system/multi-user.target.wants/e2e-target-report.service' || true
     fi
 }
 
