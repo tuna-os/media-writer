@@ -367,7 +367,15 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 		return err
 	}
 	defer job.Close()
-	if err = cmd.Wait(); err != nil {
+	stopProgress, progressDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		followBuilderProgress(logPath, 2*time.Second, stopProgress, a.emitVM)
+	}()
+	err = cmd.Wait()
+	close(stopProgress)
+	<-progressDone
+	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}

@@ -105,6 +105,13 @@ They refuse these names before disk preparation. Passwords must be nonempty,
 at most 1024 bytes, without NUL or line breaks. These choices create the Linux
 account; they do not migrate Windows authentication.
 
+While the helper runs, the app polls the result channel every 2 seconds.
+It maps the names of known steps (`storage`, `network`, `pulling`, `installing`,
+`personalizing`, `verifying`) to fixed `vm:progress` messages and percentages.
+The guest chooses the step, never the text. The app drops unknown or oversized
+records. Before this, the GUI showed one 0% message for all 68 minutes of
+emulated preparation (run 46844041099).
+
 This evidence proves the installed disk and the helper's account result.
 A usable login and desktop still need independent guest evidence.
 
