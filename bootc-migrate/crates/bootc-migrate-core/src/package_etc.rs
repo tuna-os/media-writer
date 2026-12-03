@@ -258,6 +258,33 @@ impl PackageEtcPlan {
 
 /// Reuse [`cross_family::plan_etc`] after translating package evidence into
 /// its "factory path + user-modified" vocabulary.
+/// Package-manager configuration belongs to the system that runs it: the
+/// target's copy wins, and a user edit of the host's copy survives as a
+/// `.rebase-old` sidecar instead of overriding it.
+const TARGET_OWNED_PREFIXES: &[&str] = &[
+    "dnf/",
+    "yum/",
+    "yum.conf",
+    "yum.repos.d/",
+    "rpm/",
+    "apt/",
+    "pacman.conf",
+    "pacman.d/",
+    "zypp/",
+];
+
+/// Files that tools regenerate from the installed packages. They are never
+/// a user's work, so the target's copy wins and no sidecar is kept.
+const GENERATED_PREFIXES: &[&str] = &[
+    "pki/ca-trust/extracted/",
+    "ld.so.cache",
+    "ssl/certs/ca-bundle",
+];
+
+fn has_prefix(path: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|p| path == *p || path.starts_with(p))
+}
+
 pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> PackageEtcPlan {
     let mut adjusted = Vec::with_capacity(states.len());
     let mut classes = BTreeMap::new();
@@ -266,7 +293,20 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
 
     for state in states {
         let mut state = state.clone();
-        if state.in_current && !mergetc::is_identity_db(&state.path) {
+        let target_owned = has_prefix(&state.path, TARGET_OWNED_PREFIXES);
+        let generated = has_prefix(&state.path, GENERATED_PREFIXES);
+        if state.in_current && (target_owned || generated) {
+            let class = inventory.classify(&state.path);
+            classes.insert(state.path.clone(), class);
+            // Seen as the source vendor's file: the shared planner takes the
+            // target's copy (or drops it), with a sidecar only for an edit.
+            state.in_source_default = true;
+            state.user_modified = target_owned
+                && matches!(
+                    class,
+                    PackagePathClass::UserModified | PackagePathClass::UserAdded
+                );
+        } else if state.in_current && !mergetc::is_identity_db(&state.path) {
             let class = inventory.classify(&state.path);
             classes.insert(state.path.clone(), class);
             match class {
@@ -1143,5 +1183,56 @@ mod tests {
             PackagePathClass::Unknown
         );
         assert_eq!(inventory.classify("fstab"), PackagePathClass::MachineState);
+    }
+
+    #[test]
+    fn package_manager_config_and_generated_files_take_the_target_copy() {
+        let state = |path: &str, in_target: bool| EtcPathState {
+            path: path.to_string(),
+            in_source_default: false,
+            in_current: true,
+            in_target_default: in_target,
+            user_modified: true,
+        };
+        let inventory = PackageEtcInventory {
+            complete: true,
+            owned: ["dnf/dnf.conf", "ssh/sshd_config"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            modified: ["dnf/dnf.conf", "ssh/sshd_config"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let plan = plan_etc(
+            &[
+                state("dnf/dnf.conf", true),
+                state("pki/ca-trust/extracted/pem/tls-ca-bundle.pem", true),
+                state("ssh/sshd_config", true),
+            ],
+            &inventory,
+        );
+        assert!(
+            plan.policy
+                .take_target
+                .contains(&"dnf/dnf.conf".to_string())
+        );
+        assert!(plan.policy.sidecars.contains(&"dnf/dnf.conf".to_string()));
+        assert!(
+            plan.policy
+                .take_target
+                .contains(&"pki/ca-trust/extracted/pem/tls-ca-bundle.pem".to_string())
+        );
+        assert!(
+            !plan
+                .policy
+                .sidecars
+                .contains(&"pki/ca-trust/extracted/pem/tls-ca-bundle.pem".to_string())
+        );
+        // An ordinary user edit still wins, with the target copy as .rebase-new.
+        assert!(plan.rebase_new.contains(&"ssh/sshd_config".to_string()));
+        assert!(!plan.rebase_new.contains(&"dnf/dnf.conf".to_string()));
     }
 }
