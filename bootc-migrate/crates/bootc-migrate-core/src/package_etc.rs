@@ -294,6 +294,28 @@ fn is_unit_dependency_dir(path: &str) -> bool {
             })
 }
 
+/// Whether `path` enables a systemd-networkd unit (the service, its
+/// sockets, or `systemd-networkd-wait-online`).
+fn is_networkd_enablement(path: &str) -> bool {
+    is_unit_dependency_dir(path)
+        && std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("systemd-networkd"))
+}
+
+/// Whether the source configured networkd in `/etc` itself. Ubuntu's
+/// netplan writes its networkd files to `/run` at boot instead, and a target
+/// without netplan would then run networkd with nothing to manage: its
+/// wait-online unit times out on every boot (run 47137729998).
+fn source_configures_networkd(states: &[EtcPathState]) -> bool {
+    states.iter().any(|state| {
+        state.in_current
+            && state.path.starts_with("systemd/network/")
+            && state.path.ends_with(".network")
+    })
+}
+
 fn has_prefix(path: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|p| path == *p || path.starts_with(p))
 }
@@ -303,9 +325,22 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
     let mut classes = BTreeMap::new();
     let mut rebase_new = Vec::new();
     let mut removed = Vec::new();
+    let networkd_configured = source_configures_networkd(states);
 
     for state in states {
         let mut state = state.clone();
+        if state.in_current
+            && !state.in_target_default
+            && !networkd_configured
+            && is_networkd_enablement(&state.path)
+        {
+            // Treated as the source vendor's link: dropped, not carried.
+            classes.insert(state.path.clone(), PackagePathClass::VendorDefault);
+            state.in_source_default = true;
+            state.user_modified = false;
+            adjusted.push(state);
+            continue;
+        }
         let target_owned = has_prefix(&state.path, TARGET_OWNED_PREFIXES);
         let generated = has_prefix(&state.path, GENERATED_PREFIXES);
         if state.in_current && (target_owned || generated) {
@@ -1199,6 +1234,34 @@ mod tests {
             PackagePathClass::Unknown
         );
         assert_eq!(inventory.classify("fstab"), PackagePathClass::MachineState);
+    }
+
+    #[test]
+    fn netplan_networkd_enablement_is_dropped_unless_etc_configures_networkd() {
+        let link =
+            "systemd/system/network-online.target.wants/systemd-networkd-wait-online.service";
+        let other = "systemd/system/multi-user.target.wants/sshd.service";
+        let user_only = |path: &str| EtcPathState {
+            path: path.into(),
+            in_source_default: false,
+            in_current: true,
+            in_target_default: false,
+            user_modified: true,
+        };
+        let inventory = PackageEtcInventory {
+            complete: true,
+            ..Default::default()
+        };
+
+        let plan = plan_etc(&[user_only(link), user_only(other)], &inventory);
+        assert!(plan.policy.dropped.contains(&link.to_string()));
+        assert!(plan.policy.carried.contains(&other.to_string()));
+
+        let plan = plan_etc(
+            &[user_only(link), user_only("systemd/network/10-eth.network")],
+            &inventory,
+        );
+        assert!(plan.policy.carried.contains(&link.to_string()));
     }
 
     #[test]
