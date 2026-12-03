@@ -467,7 +467,10 @@ assert_package_install() {
 
     step "=== package-install: L2 status, desktop prompt and commit reminder ==="
     if ! ssh $SSH_OPTS root@localhost "test -x /var/tmp/bootc-rebase"; then
-        scp $SCP_OPTS target/debug/bootc-rebase root@localhost:/var/tmp/bootc-rebase
+        # Over plain ssh: scp needs an sftp server, and fedora-bootc ships
+        # none (run 47144640328 ended in "scp: Connection closed").
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/bootc-rebase && chmod 0755 /var/tmp/bootc-rebase" \
+            < target/debug/bootc-rebase
     fi
     assert_l2_present "package-install" "/var/tmp/bootc-rebase" "package -> ostree via PackageInstall"
     STATUS_OUT=$(ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase status")
