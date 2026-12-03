@@ -3359,11 +3359,14 @@ mkdir -p /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin
 printf '#!/bin/sh\necho jq stub\n' > /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin/jq
 chmod 755 /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin/jq
 echo '{"name":"jq","version":"1.7.1"}' > /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/INSTALL_RECEIPT.json
-mkdir -p /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active
-echo "flatpak-user-stub-org.gnome.Calculator" > /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata
+# The user's real home: /var/home/realuser on an ostree system,
+# /home/realuser on a package host (which maps it to /var/home).
+realuser_home=$(getent passwd realuser | cut -d: -f6)
+mkdir -p "$realuser_home/.local/share/flatpak/app/org.gnome.Calculator/current/active"
+echo "flatpak-user-stub-org.gnome.Calculator" > "$realuser_home/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata"
 mkdir -p /var/lib/flatpak/app/com.example.SystemApp/current/active
 echo "flatpak-system-stub-com.example.SystemApp" > /var/lib/flatpak/app/com.example.SystemApp/current/active/metadata
-chown -R realuser:realuser /var/home/realuser 2>/dev/null || true
+chown -R realuser:realuser "$realuser_home" 2>/dev/null || true
 
 # Basic /var state-preservation fixtures. These MUST be created live on the
 # running system (not pre-staged to the disk before first boot): bootc/ostree
