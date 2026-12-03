@@ -189,6 +189,14 @@ MIGRATE_SUMMARY = (
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu, so you can go back to it."),
 )
+# The same four lines for a package host (Fedora, Ubuntu, Arch), which
+# switches directly and keeps its old system as "Previous system".
+MIGRATE_SUMMARY_PACKAGE = (
+    _("Your files, accounts and settings stay."),
+    _("Apps from Flathub stay. Programs from the package manager of this system do not move over."),
+    _("{name} downloads now. Then you restart the computer to finish."),
+    _("Your current system stays in the boot menu as “Previous system”, so you can go back to it."),
+)
 MIGRATE_ROUTE_NOT_READY = _("Moving this computer to that system is not supported yet.")
 MIGRATE_CONFIRM_TITLE = _("Confirm the move")
 MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}” or “migrate” to continue. You will be asked for your password.")
@@ -206,6 +214,7 @@ MIGRATE_STAGES = (
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
+MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
 MIGRATE_REBOOT = _("Restart now")
 MIGRATE_RESTART_LATER = _("Restart later")
 MIGRATE_REBOOT_FAILED = _("Could not restart. Restart from the system menu.")
@@ -215,5 +224,22 @@ MIGRATE_NO_SPACE_TITLE = _("Not enough space")
 MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
 MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")
 MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again and confirm when asked.")
+# After a package host switched: the way back to the old system.
+MIGRATE_GO_BACK = _("Go back to {name}")
+MIGRATE_GO_BACK_UNNAMED = _("Go back to the previous system")
+MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the move. Your files stay.")
+MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
+MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
+MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
+MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and confirm when asked.")
+# ... or remove the old system for good (`bootc-rebase commit`).
+MIGRATE_REMOVE_PREVIOUS = _("Remove {name}")
+MIGRATE_REMOVE_PREVIOUS_UNNAMED = _("Remove the previous system")
+MIGRATE_REMOVE_SUBTITLE = _("Get back the space that it uses. After this, you cannot go back.")
+MIGRATE_REMOVE_CONFIRM_BODY = _("This deletes the previous system permanently. Your files stay. After this, you cannot go back to it. You will be asked for your password.")
+MIGRATE_REMOVE_CONFIRM = _("Remove")
+MIGRATE_REMOVE_DONE = _("The previous system is removed.")
+MIGRATE_REMOVE_FAILED = _("Could not remove the previous system. Nothing changed that you can see.")
+MIGRATE_REMOVE_PERMISSION = _("Removing the previous system needs your password. Try again and confirm when asked.")
 MIGRATE_OTHER_SYSTEM = _("Choose a different system")
 MIGRATE_QUIT_BODY = _("Quitting now can stop the move part way through.")

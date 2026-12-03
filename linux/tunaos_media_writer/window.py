@@ -755,6 +755,19 @@ class MigratePages:
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
+        # After a package host switched: the way back, above the offers.
+        self.go_back_group = Adw.PreferencesGroup(visible=False)
+        self.go_back_row = Adw.ActionRow(subtitle=strings.MIGRATE_GO_BACK_SUBTITLE, activatable=True)
+        self.go_back_row.add_prefix(Gtk.Image(icon_name="edit-undo-symbolic"))
+        self.go_back_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.go_back_row.connect("activated", lambda *_: self.confirm_go_back())
+        self.go_back_group.add(self.go_back_row)
+        self.remove_row = Adw.ActionRow(subtitle=strings.MIGRATE_REMOVE_SUBTITLE, activatable=True)
+        self.remove_row.add_prefix(Gtk.Image(icon_name="user-trash-symbolic"))
+        self.remove_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.remove_row.connect("activated", lambda *_: self.confirm_remove())
+        self.go_back_group.add(self.remove_row)
+        box.append(self.go_back_group)
         box.append(_label(strings.MIGRATE_CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.MIGRATE_CHOOSE_DESCRIPTION, "dim-label"))
         self.offers_group = Adw.PreferencesGroup()
@@ -907,6 +920,11 @@ class MigratePages:
             self.probe_again_button.set_visible(flow.unavailable is Unavailable.PERMISSION)
             self.start_stack.set_visible_child_name("unavailable")
         elif step is MigrateStep.CHOOSE:
+            self.go_back_group.set_visible(flow.way_back_to is not None)
+            self.go_back_row.set_title(GLib.markup_escape_text(flow.go_back_title))
+            self.go_back_row.set_sensitive(not flow.busy)
+            self.remove_row.set_title(GLib.markup_escape_text(flow.remove_title))
+            self.remove_row.set_sensitive(not flow.busy)
             self._fill_offers(flow.visible_offers)
             self.start_stack.set_visible_child_name("choose")
         elif step is MigrateStep.CHECKING:
@@ -933,7 +951,7 @@ class MigratePages:
                 strings.PROGRESS_STEP.format(current=flow.run_stage + 1, total=RUN_STAGE_COUNT, name=stage))
             self.running_bar.set_fraction(flow.run_stage / RUN_STAGE_COUNT)
         elif step is MigrateStep.DONE:
-            body = f"{strings.MIGRATE_DONE_BODY.format(name=name)}\n\n{strings.MIGRATE_WAY_BACK}"
+            body = f"{strings.MIGRATE_DONE_BODY.format(name=name)}\n\n{flow.way_back}"
             self.done_status.set_description(GLib.markup_escape_text(body))
         elif step is MigrateStep.FAILED:
             title, body = flow.failure_text
@@ -1000,7 +1018,7 @@ class MigratePages:
         technical.extend(f"- {reason}" for reason in scan.reasons)
         # What happens to this computer, in plain words; only worth reading
         # when the move can go ahead.
-        for row, text in zip(self.summary_rows, strings.MIGRATE_SUMMARY):
+        for row, text in zip(self.summary_rows, flow.summary):
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
         self.summary_group.set_visible(scan.compatible is True and plan.ok)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
@@ -1026,6 +1044,44 @@ class MigratePages:
             self.controller.back()
 
     # -- actions -----------------------------------------------------
+    def confirm_go_back(self) -> None:
+        """Ask before going back: it restarts the computer."""
+        if self.flow.way_back_to is None or self.flow.busy:
+            return
+        dialog = Adw.AlertDialog(heading=self.flow.go_back_title, body=strings.MIGRATE_GO_BACK_CONFIRM_BODY)
+        dialog.add_response("cancel", strings.CANCEL)
+        dialog.add_response("go-back", strings.MIGRATE_GO_BACK_CONFIRM)
+        dialog.set_response_appearance("go-back", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def responded(_dialog, response):
+            if response == "go-back" and self.flow.step is MigrateStep.CHOOSE:
+                self.controller.go_back()
+
+        dialog.connect("response", responded)
+        self.go_back_dialog = dialog
+        dialog.present(self.window)
+
+    def confirm_remove(self) -> None:
+        """Ask before deleting the previous system: it cannot be undone."""
+        if self.flow.way_back_to is None or self.flow.busy:
+            return
+        dialog = Adw.AlertDialog(heading=self.flow.remove_title, body=strings.MIGRATE_REMOVE_CONFIRM_BODY)
+        dialog.add_response("cancel", strings.CANCEL)
+        dialog.add_response("remove", strings.MIGRATE_REMOVE_CONFIRM)
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def responded(_dialog, response):
+            if response == "remove" and self.flow.step is MigrateStep.CHOOSE:
+                self.controller.remove_previous()
+
+        dialog.connect("response", responded)
+        self.remove_dialog = dialog
+        dialog.present(self.window)
+
     def start(self) -> None:
         if self.flow.step is MigrateStep.CONFIRM and self.flow.confirmation_matches(self.confirm_entry.get_text()):
             self.controller.start(self.confirm_entry.get_text())
