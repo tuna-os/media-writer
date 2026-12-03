@@ -496,12 +496,19 @@ assert_package_install() {
         "grep -il 'previous system' /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf 2>/dev/null | head -1")
     [ -n "$PREVIOUS_ENTRY" ] || { soft_fail "no 'Previous system' boot entry was generated"; }
     PREVIOUS_ID=$(basename "$PREVIOUS_ENTRY" .conf)
-    # GRUB targets: bootctl set-oneshot writes an EFI variable that only
-    # systemd-boot reads, and it succeeds on Bluefin and Yellowfin, which
-    # ship bootctl. GRUB then booted the target again (run 47047517597).
-    ssh $SSH_OPTS root@localhost \
-        "mount -o remount,rw /boot 2>/dev/null || true; if [ -d /boot/grub2 ] && command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif [ -d /boot/grub ] && command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; elif command -v bootctl >/dev/null 2>&1 && bootctl is-installed >/dev/null 2>&1; then bootctl set-oneshot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
-        || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
+    if [ "${E2E_PACKAGE_UNDO:-0}" = 1 ]; then
+        # The app's way back: the same command its "Go back" button runs.
+        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase undo" \
+            | sed 's/^/  [undo] /' \
+            || soft_fail "bootc-rebase undo failed"
+    else
+        # GRUB targets: bootctl set-oneshot writes an EFI variable that only
+        # systemd-boot reads, and it succeeds on Bluefin and Yellowfin, which
+        # ship bootctl. GRUB then booted the target again (run 47047517597).
+        ssh $SSH_OPTS root@localhost \
+            "mount -o remount,rw /boot 2>/dev/null || true; if [ -d /boot/grub2 ] && command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif [ -d /boot/grub ] && command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; elif command -v bootctl >/dev/null 2>&1 && bootctl is-installed >/dev/null 2>&1; then bootctl set-oneshot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
+            || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
+    fi
     # What GRUB will read: the env file and whether the config honours it.
     ssh $SSH_OPTS root@localhost "findmnt -no OPTIONS /boot; ls -l /boot/grub2/grubenv 2>&1; grub2-editenv list 2>&1; grep -n 'next_entry\|load_env' /boot/grub2/grub.cfg /boot/efi/EFI/*/grub.cfg 2>/dev/null | head -8" \
         | sed 's/^/  [previous-system] /' || true
@@ -521,11 +528,19 @@ assert_package_install() {
         soft_fail "Previous system did not retain the user home fixture"; }
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
-    wait_for_package_ssh "target return SSH" 240
-    FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
-        | jq -r '.status.booted.image.image.image // empty')
-    echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
-        soft_fail "return boot did not select target image (got: $FINAL_IMG)"; }
+    if [ "${E2E_PACKAGE_UNDO:-0}" = 1 ]; then
+        # undo is permanent: one more reboot must stay on the old system.
+        wait_for_package_ssh "Previous system again SSH" 240
+        AGAIN_ID=$(ssh $SSH_OPTS root@localhost ". /etc/os-release && echo \"\$ID\"")
+        [ "$AGAIN_ID" = "$SOURCE_ID" ] || {
+            soft_fail "after undo, the second reboot booted '$AGAIN_ID', expected '$SOURCE_ID'"; }
+    else
+        wait_for_package_ssh "target return SSH" 240
+        FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
+            | jq -r '.status.booted.image.image.image // empty')
+        echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
+            soft_fail "return boot did not select target image (got: $FINAL_IMG)"; }
+    fi
     if [ "${#PACKAGE_FAILS[@]}" -gt 0 ]; then
         echo "FAIL: ${#PACKAGE_FAILS[@]} package-install check(s) failed:"
         printf '  - %s\n' "${PACKAGE_FAILS[@]}"

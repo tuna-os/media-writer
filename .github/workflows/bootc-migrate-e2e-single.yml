@@ -61,6 +61,14 @@ on:
         required: false
         default: false
         type: boolean
+      package_undo:
+        description: >-
+          package-install only: go back with `bootc-rebase undo` (the app's
+          way back) instead of a one-shot boot, and check that the Previous
+          system stays the default after one more reboot.
+        required: false
+        default: false
+        type: boolean
       expect_os_id:
         description: >-
           os-release ID the migrated system must report (cross_family and
@@ -226,6 +234,7 @@ jobs:
           TARGET_IMAGE: ${{ inputs.target }}
           E2E_PACKAGE_BASE: ${{ inputs.package_base }}
           E2E_PACKAGE_CROSS_FAMILY: ${{ inputs.package_cross_family && '1' || '0' }}
+          E2E_PACKAGE_UNDO: ${{ inputs.package_undo && '1' || '0' }}
           FILESYSTEM: ${{ inputs.filesystem }}
           DISK_SIZE: ${{ inputs.disk_size }}
           E2E_MODE: ${{ inputs.mode }}
@@ -244,6 +253,7 @@ jobs:
             TARGET_IMAGE="$TARGET_IMAGE" \
             E2E_PACKAGE_BASE="$E2E_PACKAGE_BASE" \
             E2E_PACKAGE_CROSS_FAMILY="$E2E_PACKAGE_CROSS_FAMILY" \
+            E2E_PACKAGE_UNDO="$E2E_PACKAGE_UNDO" \
             FILESYSTEM="$FILESYSTEM" \
             DISK_SIZE="$DISK_SIZE" \
             E2E_MODE="$E2E_MODE" \
