@@ -2648,7 +2648,14 @@ fn relabel_with_target_policy(
     // Best-effort: bootc labelled what it needs to boot, and an error here
     // must not undo a migration whose /etc and /var are labelled.
     let boot = Path::new(physical_root).join("boot");
-    if boot_shares_the_root_filesystem(Path::new(physical_root), &boot) {
+    // A separate /boot keeps its own labels, except on a host that never ran
+    // SELinux: Ubuntu's /boot partition has none, and bootupd was denied
+    // /boot/bootupd-state.json as unlabeled_t (run 47102188781).
+    let host_without_selinux = !Path::new("/sys/fs/selinux/enforce").exists();
+    if boot.is_dir()
+        && (host_without_selinux
+            || boot_shares_the_root_filesystem(Path::new(physical_root), &boot))
+    {
         let mounts = fs::read_to_string("/proc/self/mountinfo")
             .map(|m| mounts_below(&m, &boot))
             .unwrap_or_default();
