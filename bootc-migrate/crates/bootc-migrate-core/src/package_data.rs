@@ -361,6 +361,16 @@ pub fn stage(
         }
     }
 
+    // root's home: a bootc image links /root to /var/roothome, so the old
+    // /root (dotfiles, ~/.ssh/authorized_keys) moves there.
+    let source_root_home = source_root.join("root");
+    if source_root_home.is_dir()
+        && !source_root_home.is_symlink()
+        && let Some(tree) = copy_tree(&source_root_home, &target_var.join("roothome"), "/root")?
+    {
+        report.add_tree(tree);
+    }
+
     report.elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     Ok(report)
 }
@@ -661,6 +671,8 @@ mod tests {
         fs::write(source.join("home/alice/marker"), "mount only").unwrap();
         fs::write(source.join("opt/bin/tool"), "opt").unwrap();
         fs::write(source.join("usr/local/bin/tool"), "local").unwrap();
+        fs::create_dir_all(source.join("root/.ssh")).unwrap();
+        fs::write(source.join("root/.ssh/authorized_keys"), "ssh-ed25519 key").unwrap();
         fs::create_dir_all(deploy.join("etc")).unwrap();
         fs::write(
             deploy.join("etc/fstab"),
@@ -684,6 +696,7 @@ mod tests {
         assert!(target_var.join("rebase-test/marker").is_file());
         assert!(target_var.join("opt/bin/tool").is_file());
         assert!(target_var.join("usrlocal/bin/tool").is_file());
+        assert!(target_var.join("roothome/.ssh/authorized_keys").is_file());
         assert!(!target_var.join("lib/rpm/Packages").exists());
         assert!(!target_var.join("cache/cached").exists());
         assert!(!target_var.join("home/alice/marker").exists());
