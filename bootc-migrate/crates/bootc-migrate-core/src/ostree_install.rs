@@ -3325,7 +3325,7 @@ fn carry_package_data(
 ) -> Result<(bool, Option<crate::package_data::PackageDataReport>)> {
     use crate::package_data::{detect_home_layout, stage};
     // A dedicated /var stays with the old system ("Previous system"): the
-    // merged fstab drops its line (package_etc::rewrite_fstab), and the
+    // deployed fstab drops its line (package_etc::rewrite_fstab, below), and the
     // allowlisted trees are carried from the live mount like any other.
     if let Some(var) = crate::migration::var_layout::detect_separate_var()? {
         println!(
@@ -3333,6 +3333,17 @@ fn carry_package_data(
              system, and its allowlisted data moves into the new stateroot",
             var.uuid
         );
+    }
+    // The generic /etc merge carried the package host's fstab verbatim. Its
+    // `/` line (subvol=root) made systemd-remount-fs fail, and its `/var`
+    // line mounted the old system's /var over the new one (run 47015315269).
+    let deployed_fstab = deploy_root.join("etc/fstab");
+    if let Ok(contents) = fs::read_to_string(&deployed_fstab) {
+        fs::write(
+            &deployed_fstab,
+            crate::package_etc::rewrite_fstab(&contents),
+        )
+        .with_context(|| format!("rewriting {}", deployed_fstab.display()))?;
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let fstab = fs::read_to_string("/etc/fstab").unwrap_or_default();
