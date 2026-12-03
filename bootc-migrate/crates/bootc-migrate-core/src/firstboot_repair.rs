@@ -1187,15 +1187,22 @@ pub fn install_repair_unit(etc_dir: &Path, binary: &Path, config: &RepairConfig)
 /// `machine_id_is_breakage` arms the machine-id class. Routes whose `/etc`
 /// merge keeps the machine-id on purpose (identity preservation in
 /// [`crate::mergetc`]) pass `false`, so the class stays clean there.
+///
+/// `home_parent` is where the source's homes live as `<home_parent>/home`:
+/// `/var` on a bootc host. A package host keeps them in `/home`, which the
+/// target mounts at `/var/home`, so it passes `/`. Recording its unrelated
+/// `/var/home` instead made the repair chown the user's real `~/.config` to
+/// root on first boot (run 47116976141).
 pub fn stage_repair(
     etc_dir: &Path,
     staged_var: Option<&Path>,
     machine_id_is_breakage: bool,
+    home_parent: &Path,
 ) -> Result<()> {
     let recorded = match staged_var {
         Some(staged_var) => {
             let manifest = staged_var.join(STATE_DIR_REL).join(IDENTITY_MANIFEST);
-            let n = write_identity_manifest(Path::new("/var"), &manifest)
+            let n = write_identity_manifest(home_parent, &manifest)
                 .context("failed to record the /var/home identity manifest")?;
             format!("{n} /var/home identity record(s) in {}", manifest.display())
         }
