@@ -491,6 +491,42 @@ assert_package_install() {
         soft_fail "headless cleanup prompt did not report package-host follow-up (got: $PROMPT_PREVIEW)"; }
     echo "OK: headless cleanup prompt reminder verified."
 
+    if [ "${E2E_PACKAGE_COMMIT:-0}" = 1 ]; then
+        # "Switch now, replace": delete the previous system for good.
+        step "=== package-install: commit (remove the previous system) ==="
+        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
+            | sed 's/^/  [commit] /' \
+            || soft_fail "bootc-rebase commit --apply --yes failed"
+        check_committed() {
+            local when="$1"
+            ssh $SSH_OPTS root@localhost "test ! -e /sysroot/usr && test ! -e /sysroot/etc" || {
+                soft_fail "$when: the old system's /usr or /etc is still under /sysroot"; }
+            ssh $SSH_OPTS root@localhost \
+                "! grep -ril 'previous system' /boot/loader/entries /boot/grub2/custom.cfg /boot/grub/custom.cfg 2>/dev/null | grep -q ." || {
+                soft_fail "$when: a Previous system boot entry is still present"; }
+            local marker
+            marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
+            [ "$marker" = "package-home-data" ] || {
+                soft_fail "$when: the user home fixture is gone"; }
+        }
+        check_committed "after commit"
+        ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+        sleep 5
+        wait_for_package_ssh "committed target SSH" 240
+        FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
+            | jq -r '.status.booted.image.image.image // empty')
+        echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
+            soft_fail "the restart after commit did not boot the target image (got: $FINAL_IMG)"; }
+        check_committed "after the restart"
+        if [ "${#PACKAGE_FAILS[@]}" -gt 0 ]; then
+            echo "FAIL: ${#PACKAGE_FAILS[@]} package-install check(s) failed:"
+            printf '  - %s\n' "${PACKAGE_FAILS[@]}"
+            exit 1
+        fi
+        echo "OK: package source, target, fixtures, software report, and commit passed."
+        return 0
+    fi
+
     step "=== package-install: booting Previous system with fixtures ==="
     PREVIOUS_ENTRY=$(ssh $SSH_OPTS root@localhost \
         "grep -il 'previous system' /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf 2>/dev/null | head -1")

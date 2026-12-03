@@ -69,6 +69,14 @@ on:
         required: false
         default: false
         type: boolean
+      package_commit:
+        description: >-
+          package-install only: run `bootc-rebase commit --apply --yes` on
+          the new system instead of the Previous system round trip, then
+          check that the old system is gone and the user's files stay.
+        required: false
+        default: false
+        type: boolean
       expect_os_id:
         description: >-
           os-release ID the migrated system must report (cross_family and
@@ -235,6 +243,7 @@ jobs:
           E2E_PACKAGE_BASE: ${{ inputs.package_base }}
           E2E_PACKAGE_CROSS_FAMILY: ${{ inputs.package_cross_family && '1' || '0' }}
           E2E_PACKAGE_UNDO: ${{ inputs.package_undo && '1' || '0' }}
+          E2E_PACKAGE_COMMIT: ${{ inputs.package_commit && '1' || '0' }}
           FILESYSTEM: ${{ inputs.filesystem }}
           DISK_SIZE: ${{ inputs.disk_size }}
           E2E_MODE: ${{ inputs.mode }}
@@ -254,6 +263,7 @@ jobs:
             E2E_PACKAGE_BASE="$E2E_PACKAGE_BASE" \
             E2E_PACKAGE_CROSS_FAMILY="$E2E_PACKAGE_CROSS_FAMILY" \
             E2E_PACKAGE_UNDO="$E2E_PACKAGE_UNDO" \
+            E2E_PACKAGE_COMMIT="$E2E_PACKAGE_COMMIT" \
             FILESYSTEM="$FILESYSTEM" \
             DISK_SIZE="$DISK_SIZE" \
             E2E_MODE="$E2E_MODE" \
