@@ -828,8 +828,13 @@ pub fn merge_etc(
     Ok((plan, identity))
 }
 
-/// Remove the package host's root mount, move `/home` to `/var/home`, and keep
-/// every other mount unchanged.  Comments, options, and field spacing survive.
+/// Remove the package host's root and `/var` mounts, move `/home` to
+/// `/var/home`, and keep every other mount unchanged.  Comments, options, and
+/// field spacing survive.
+///
+/// A dedicated `/var` belongs to the old system, which stays bootable as
+/// "Previous system": the new deployment gets its own stateroot `/var` with
+/// the carried data, and must not mount the old one.
 pub fn rewrite_fstab(contents: &str) -> String {
     let mut out = String::with_capacity(contents.len());
     for line in contents.split_inclusive('\n') {
@@ -855,7 +860,7 @@ pub fn rewrite_fstab(contents: &str) -> String {
             .find(char::is_whitespace)
             .map_or(body.len(), |offset| second_start + offset);
         match &body[second_start..second_end] {
-            "/" => continue,
+            "/" | "/var" => continue,
             "/home" => {
                 out.push_str(&body[..second_start]);
                 out.push_str("/var/home");
@@ -1119,7 +1124,7 @@ mod tests {
 
     #[test]
     fn fstab_rewrite_drops_root_moves_home_and_keeps_other_mounts() {
-        let input = "# host mounts\nUUID=root / btrfs subvol=root 0 0\nUUID=home   /home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n";
+        let input = "# host mounts\nUUID=root / btrfs subvol=root 0 0\nUUID=root /var btrfs subvol=var 0 0\nUUID=home   /home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n";
         assert_eq!(
             rewrite_fstab(input),
             "# host mounts\nUUID=home   /var/home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n"

@@ -1604,6 +1604,12 @@ impl InstallConfig<'_> {
             "{}",
             step(2, TOTAL_STEPS, &format!("Pull: {}", self.target_image))
         );
+        // On a package host the pull lands in the host's own
+        // /var/lib/containers, which the data stage carries. A store with no
+        // image before the pull holds only this tool's download afterwards,
+        // not the person's data; the later steps still run the image from it.
+        let carry_root_containers =
+            self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
         run_checked(
             Command::new("podman").args(["pull", "--policy", "always", self.target_image]),
@@ -1899,7 +1905,11 @@ impl InstallConfig<'_> {
             )
         );
         let (var_copied, package_data_report) = if self.source == InstallSource::Package {
-            carry_package_data(self.source.stateroot_var(), &deploy_root)?
+            carry_package_data(
+                self.source.stateroot_var(),
+                &deploy_root,
+                carry_root_containers,
+            )?
         } else {
             (copy_var_into_stateroot(self.source.stateroot_var())?, None)
         };
@@ -3265,6 +3275,15 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
     Ok(supplemented)
 }
 
+/// Whether root's podman store holds any image. Unknown counts as yes, so
+/// a failed query never drops the person's containers.
+fn root_store_has_images() -> bool {
+    match Command::new("podman").args(["images", "--quiet"]).output() {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
 /// Package-host data stage (#376): expose `/home` at `/var/home` without
 /// copying it, and carry only the allowlisted `/var/lib` trees, `/opt` and
 /// `/usr/local` instead of the whole live `/var` (which holds package-manager
@@ -3273,16 +3292,29 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
 fn carry_package_data(
     stateroot_var: &str,
     deploy_root: &Path,
+    carry_root_containers: bool,
 ) -> Result<(bool, Option<crate::package_data::PackageDataReport>)> {
     use crate::package_data::{detect_home_layout, stage};
-    let separate_var = crate::migration::var_layout::detect_separate_var()?;
-    if let Some(var) = separate_var {
+    // A dedicated /var stays with the old system ("Previous system"): the
+    // deployed fstab drops its line (package_etc::rewrite_fstab, below), and the
+    // allowlisted trees are carried from the live mount like any other.
+    if let Some(var) = crate::migration::var_layout::detect_separate_var()? {
         println!(
-            "[var] /var is a dedicated filesystem (UUID={}); the merged /etc/fstab mounts it, \
-             nothing to copy",
+            "[var] /var is a dedicated filesystem (UUID={}); it stays with the previous \
+             system, and its allowlisted data moves into the new stateroot",
             var.uuid
         );
-        return Ok((false, None));
+    }
+    // The generic /etc merge carried the package host's fstab verbatim. Its
+    // `/` line (subvol=root) made systemd-remount-fs fail, and its `/var`
+    // line mounted the old system's /var over the new one (run 47015315269).
+    let deployed_fstab = deploy_root.join("etc/fstab");
+    if let Ok(contents) = fs::read_to_string(&deployed_fstab) {
+        fs::write(
+            &deployed_fstab,
+            crate::package_etc::rewrite_fstab(&contents),
+        )
+        .with_context(|| format!("rewriting {}", deployed_fstab.display()))?;
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let fstab = fs::read_to_string("/etc/fstab").unwrap_or_default();
@@ -3296,6 +3328,7 @@ fn carry_package_data(
         deploy_root,
         &home,
         ships_docker,
+        carry_root_containers,
     )
     .context("carrying package-host data into the OSTree stateroot")?;
     // The mountpoint for the no-copy /home must exist in the stateroot /var.
