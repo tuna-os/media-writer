@@ -1966,12 +1966,20 @@ impl InstallConfig<'_> {
                 "SELinux: labelling the merged /etc, the carried /var and /boot"
             )
         );
+        // A package host's /home becomes the target's /var/home without a
+        // copy, so step 6 never touches its labels. Ubuntu's are absent and
+        // Fedora's predate the target policy (run 47040151991: /var/home
+        // stayed default_t, and rootless podman could not write there).
+        let package_home = (self.source == InstallSource::Package)
+            .then(|| Path::new("/home"))
+            .filter(|home| home.is_dir());
         match relabel_with_target_policy(
             self.target_image,
             &deploy_root,
             self.source.physical_root(),
             self.source.stateroot_var(),
             var_copied,
+            package_home,
         ) {
             Ok(Some(n)) => println!("[selinux] labelled {n} tree(s) with the target's policy"),
             Ok(None) => println!("[selinux] target does not enable SELinux; nothing to label"),
@@ -2558,6 +2566,7 @@ fn relabel_with_target_policy(
     physical_root: &str,
     stateroot_var: &str,
     var_copied: bool,
+    package_home: Option<&Path>,
 ) -> Result<Option<usize>> {
     if !deployment_enables_selinux(deploy_root) {
         return Ok(None);
@@ -2575,6 +2584,12 @@ fn relabel_with_target_policy(
     let mut jobs: Vec<(&Path, &Path)> = vec![(deploy_root, etc.as_path())];
     if var_copied {
         jobs.push((stateroot.as_path(), var));
+    }
+    // The live /home, labelled as /home under the physical root: the
+    // target's policy gives /var/home the same contexts (file_contexts.subs).
+    let physical = Path::new(physical_root);
+    if let Some(home) = package_home {
+        jobs.push((physical, home));
     }
     // setfiles checks each context against the policy the running kernel
     // loaded unless -c names a binary policy. A host whose policy is older
