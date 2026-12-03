@@ -493,16 +493,18 @@ fn gather_host(root: &Path, package_db: PackageDb) -> Result<HostInventory> {
 }
 
 pub(crate) fn target_inventory_from_root(root: &Path, layers_skipped: usize) -> TargetInventory {
-    let package_db =
-        if root.join("usr/lib/sysimage/rpm").exists() || root.join("var/lib/rpm").exists() {
-            Some(PackageDb::Rpm)
-        } else if root.join("var/lib/dpkg/status").exists() {
-            Some(PackageDb::Dpkg)
-        } else if root.join("var/lib/pacman/local").exists() {
-            Some(PackageDb::Pacman)
-        } else {
-            None
-        };
+    let package_db = if root.join("usr/lib/sysimage/rpm").exists()
+        || root.join("usr/share/rpm").exists()
+        || root.join("var/lib/rpm").exists()
+    {
+        Some(PackageDb::Rpm)
+    } else if root.join("var/lib/dpkg/status").exists() {
+        Some(PackageDb::Dpkg)
+    } else if root.join("var/lib/pacman/local").exists() {
+        Some(PackageDb::Pacman)
+    } else {
+        None
+    };
 
     let Some(package_db) = package_db else {
         return TargetInventory {
@@ -611,6 +613,8 @@ fn read_installed_packages(root: &Path, package_db: PackageDb) -> Result<Vec<Ins
 fn read_rpm_packages(root: &Path) -> Result<Vec<InstalledPackage>> {
     let database = if root.join("usr/lib/sysimage/rpm").exists() {
         "/usr/lib/sysimage/rpm"
+    } else if root.join("usr/share/rpm").exists() {
+        "/usr/share/rpm"
     } else {
         "/var/lib/rpm"
     };
@@ -1564,5 +1568,18 @@ mod tests {
             fs::metadata(markdown).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn fedora_bootc_rpm_database_under_usr_share_is_found() {
+        // fedora-bootc 43: usr/lib/sysimage/rpm -> ../../share/rpm.
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("usr/share/rpm")).unwrap();
+        fs::write(root.path().join("usr/share/rpm/rpmdb.sqlite"), "").unwrap();
+        fs::create_dir_all(root.path().join("usr/lib/sysimage")).unwrap();
+        std::os::unix::fs::symlink("../../share/rpm", root.path().join("usr/lib/sysimage/rpm"))
+            .unwrap();
+        let inventory = target_inventory_from_root(root.path(), 0);
+        assert_eq!(inventory.package_db, Some(PackageDb::Rpm));
     }
 }
