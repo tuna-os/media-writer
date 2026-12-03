@@ -376,6 +376,10 @@ wait_for_package_ssh() {
 }
 
 assert_package_install() {
+    # Every content check runs and reports; one failure no longer hides the
+    # next behind another 25-minute run. The booted-image check stays fatal.
+    PACKAGE_FAILS=()
+    soft_fail() { echo "FAIL: $*"; PACKAGE_FAILS+=("$*"); }
     step "=== package-install: target status and package fixtures ==="
     STATUS_OUT=$(ssh $SSH_OPTS root@localhost "bootc status")
     echo "$STATUS_OUT" | sed 's/^/  /'
@@ -395,65 +399,64 @@ assert_package_install() {
     # reboot. This guards against a successful no-op that merely leaves the
     # cloud image running.
     grep -Eiq 'package[[:space:]]*(->|install)|PackageInstall' /tmp/e2e-migrate.log || {
-        echo "FAIL: migration output did not identify the package-install route"; exit 1; }
+        soft_fail "migration output did not identify the package-install route"; }
     SOFTWARE_REPORT=$(ssh $SSH_OPTS root@localhost \
         "for report in /var/lib/bootc-rebase/software-report.json /var/lib/bootc-rebase/software-report.md; do [ -f \"\$report\" ] && { printf '%s' \"\$report\"; break; }; done; true")
-    [ -n "$SOFTWARE_REPORT" ] || { echo "FAIL: software report was not written"; exit 1; }
+    [ -n "$SOFTWARE_REPORT" ] || { soft_fail "software report was not written"; }
     ssh $SSH_OPTS root@localhost "grep -qi 'cowsay' '$SOFTWARE_REPORT'" || {
-        echo "FAIL: software report does not list the package-only cowsay CLI"; exit 1; }
+        soft_fail "software report does not list the package-only cowsay CLI"; }
 
     HOME_MARKER=$(ssh $SSH_OPTS root@localhost \
         "for p in /var/home/realuser/home-package-marker /home/realuser/home-package-marker; do [ -f \"\$p\" ] && { cat \"\$p\"; break; }; done; true")
     [ "$HOME_MARKER" = "package-home-data" ] || {
-        echo "FAIL: /home fixture was not carried to /var/home (got: $HOME_MARKER)"; exit 1; }
+        soft_fail "/home fixture was not carried to /var/home (got: $HOME_MARKER)"; }
     VAR_MARKER=$(ssh $SSH_OPTS root@localhost "cat /var/rebase-test/marker.txt 2>/dev/null || true")
-    [ "$VAR_MARKER" = "var-rebase-value" ] || { echo "FAIL: /var fixture was not carried"; exit 1; }
+    [ "$VAR_MARKER" = "var-rebase-value" ] || { soft_fail "/var fixture was not carried"; }
     REALUSER=$(ssh $SSH_OPTS root@localhost "getent passwd realuser || true")
-    [ -n "$REALUSER" ] || { echo "FAIL: realuser was not carried"; exit 1; }
+    [ -n "$REALUSER" ] || { soft_fail "realuser was not carried"; }
     PASS_STATE=$(ssh $SSH_OPTS root@localhost "passwd -S realuser | awk '{print \$2}'")
     case "$PASS_STATE" in
         P|PS) ;;
-        *) echo "FAIL: realuser password is not usable (passwd state: $PASS_STATE)"; exit 1 ;;
+        *) soft_fail "realuser password is not usable (passwd state: $PASS_STATE)" ;;
     esac
     USER_HOME=$(ssh $SSH_OPTS root@localhost "getent passwd realuser | cut -d: -f6")
     USER_UID=$(ssh $SSH_OPTS root@localhost "id -u realuser")
     ssh $SSH_OPTS root@localhost \
         "grep -qF \"$(cat ./test_key.pub)\" '$USER_HOME/.ssh/authorized_keys'" || {
-        echo "FAIL: realuser SSH key was not carried"; exit 1; }
+        soft_fail "realuser SSH key was not carried"; }
 
     ssh $SSH_OPTS root@localhost "test -f /etc/e2e-package/unpackaged.conf" || {
-        echo "FAIL: unpackaged /etc fixture was not carried"; exit 1; }
+        soft_fail "unpackaged /etc fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /etc/NetworkManager/system-connections/e2e-package.nmconnection" || {
-        echo "FAIL: NetworkManager connection fixture was not carried"; exit 1; }
+        soft_fail "NetworkManager connection fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /var/lib/flatpak/app/com.example.SystemApp/current/active/metadata" || {
-        echo "FAIL: system Flatpak fixture was not carried"; exit 1; }
+        soft_fail "system Flatpak fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata" || {
-        echo "FAIL: user Flatpak fixture was not carried"; exit 1; }
+        soft_fail "user Flatpak fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && cd '$USER_HOME' && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
-        echo "FAIL: rootless Podman image fixture was not carried"; exit 1; }
+        soft_fail "rootless Podman image fixture was not carried"; }
 
     # The target vendor file wins, while the source edit remains auditable in
     # a sidecar. The exact vendor path differs between dnf and apt sources.
     TARGET_MANAGER_CONFIG=$(ssh $SSH_OPTS root@localhost \
         "if [ -f /etc/dnf/dnf.conf ]; then cat /etc/dnf/dnf.conf; elif [ -f /etc/apt/apt.conf.d/99-e2e-package ]; then cat /etc/apt/apt.conf.d/99-e2e-package; fi")
     if echo "$TARGET_MANAGER_CONFIG" | grep -q 'e2e-package-manager-edit'; then
-        echo "FAIL: target vendor package-manager config was overwritten by the source edit"
-        exit 1
+        soft_fail "target vendor package-manager config was overwritten by the source edit"
     fi
     PACKAGE_SIDECAR=$(ssh $SSH_OPTS root@localhost \
         "find /etc -type f \\( -name 'dnf.conf.rebase-old' -o -name 'dnf.conf.rebase-new' -o -name '99-e2e-package.rebase-old' -o -name '99-e2e-package.rebase-new' \\) -print -quit")
-    [ -n "$PACKAGE_SIDECAR" ] || { echo "FAIL: source package-manager edit has no /etc sidecar"; exit 1; }
+    [ -n "$PACKAGE_SIDECAR" ] || { soft_fail "source package-manager edit has no /etc sidecar"; }
     ssh $SSH_OPTS root@localhost "grep -q 'e2e-package-manager-edit' '$PACKAGE_SIDECAR'" || {
-        echo "FAIL: package-manager sidecar does not contain the source edit"; exit 1; }
+        soft_fail "package-manager sidecar does not contain the source edit"; }
     ssh $SSH_OPTS root@localhost "test -f /etc/nsswitch.conf" || {
-        echo "FAIL: target nsswitch.conf is missing"; exit 1; }
+        soft_fail "target nsswitch.conf is missing"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /etc/pam.d/system-auth || test -f /etc/pam.d/common-auth" || {
-        echo "FAIL: target PAM configuration is missing"; exit 1; }
+        soft_fail "target PAM configuration is missing"; }
 
     assert_system_healthy "package-install target"
 
@@ -464,50 +467,56 @@ assert_package_install() {
     assert_l2_present "package-install" "/var/tmp/bootc-rebase" "package -> ostree via PackageInstall"
     STATUS_OUT=$(ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase status")
     echo "$STATUS_OUT" | grep -q "Migrated from:" || {
-        echo "FAIL: bootc-rebase status does not report 'Migrated from:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Migrated from:'"; }
     echo "$STATUS_OUT" | grep -q "Rollback entry:" || {
-        echo "FAIL: bootc-rebase status does not report 'Rollback entry:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Rollback entry:'"; }
     echo "$STATUS_OUT" | grep -q "Software report:" || {
-        echo "FAIL: bootc-rebase status does not report 'Software report:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Software report:'"; }
     echo "$STATUS_OUT" | grep -q "run \`bootc-rebase commit\` when ready" || {
-        echo "FAIL: bootc-rebase status does not contain commit reminder 'run \`bootc-rebase commit\` when ready'"; exit 1; }
+        soft_fail "bootc-rebase status does not contain commit reminder 'run \`bootc-rebase commit\` when ready'"; }
     echo "OK: package-host status and commit reminder verified."
 
     ssh $SSH_OPTS root@localhost "test -f /var/lib/bootc-rebase/carried-etc.txt" || {
-        echo "FAIL: carried /etc manifest (/var/lib/bootc-rebase/carried-etc.txt) is missing"; exit 1; }
+        soft_fail "carried /etc manifest (/var/lib/bootc-rebase/carried-etc.txt) is missing"; }
     PROMPT_PREVIEW=$(ssh $SSH_OPTS root@localhost "sh /etc/bootc-migrate/cleanup-prompt.sh 2>&1 || true")
     echo "$PROMPT_PREVIEW" | grep -qi "package-host migration follow-up pending" || {
-        echo "FAIL: headless cleanup prompt did not report package-host follow-up (got: $PROMPT_PREVIEW)"; exit 1; }
+        soft_fail "headless cleanup prompt did not report package-host follow-up (got: $PROMPT_PREVIEW)"; }
     echo "OK: headless cleanup prompt reminder verified."
 
     step "=== package-install: booting Previous system with fixtures ==="
     PREVIOUS_ENTRY=$(ssh $SSH_OPTS root@localhost \
         "grep -il 'previous system' /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf 2>/dev/null | head -1")
-    [ -n "$PREVIOUS_ENTRY" ] || { echo "FAIL: no 'Previous system' boot entry was generated"; exit 1; }
+    [ -n "$PREVIOUS_ENTRY" ] || { soft_fail "no 'Previous system' boot entry was generated"; }
     PREVIOUS_ID=$(basename "$PREVIOUS_ENTRY" .conf)
     ssh $SSH_OPTS root@localhost \
-        "if command -v bootctl >/dev/null 2>&1 && bootctl set-oneshot '$PREVIOUS_ID' 2>/dev/null; then :; elif command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi"
+        "if command -v bootctl >/dev/null 2>&1 && bootctl set-oneshot '$PREVIOUS_ID' 2>/dev/null; then :; elif command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
+        || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
     wait_for_package_ssh "Previous system SSH" 240
     SOURCE_ID=$(ssh $SSH_OPTS root@localhost ". /etc/os-release && echo \"\$ID\"")
     case "$E2E_PACKAGE_BASE" in
         ubuntu-cloud) [ "$SOURCE_ID" = ubuntu ] || {
-            echo "FAIL: Previous system ID is '$SOURCE_ID', expected ubuntu"; exit 1; } ;;
+            soft_fail "Previous system ID is '$SOURCE_ID', expected ubuntu"; } ;;
         *) [ "$SOURCE_ID" = fedora ] || {
-            echo "FAIL: Previous system ID is '$SOURCE_ID', expected fedora"; exit 1; } ;;
+            soft_fail "Previous system ID is '$SOURCE_ID', expected fedora"; } ;;
     esac
     OLD_HOME_MARKER=$(ssh $SSH_OPTS root@localhost \
         "cat /var/home/realuser/home-package-marker /home/realuser/home-package-marker 2>/dev/null | head -1")
     [ "$OLD_HOME_MARKER" = "package-home-data" ] || {
-        echo "FAIL: Previous system did not retain the user home fixture"; exit 1; }
+        soft_fail "Previous system did not retain the user home fixture"; }
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
     wait_for_package_ssh "target return SSH" 240
     FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
         | jq -r '.status.booted.image.image.image // empty')
     echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
-        echo "FAIL: return boot did not select target image (got: $FINAL_IMG)"; exit 1; }
+        soft_fail "return boot did not select target image (got: $FINAL_IMG)"; }
+    if [ "${#PACKAGE_FAILS[@]}" -gt 0 ]; then
+        echo "FAIL: ${#PACKAGE_FAILS[@]} package-install check(s) failed:"
+        printf '  - %s\n' "${PACKAGE_FAILS[@]}"
+        exit 1
+    fi
     echo "OK: package source, target, fixtures, software report, and Previous system round-trip passed."
 }
 
