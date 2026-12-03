@@ -379,6 +379,35 @@ wait_for_package_ssh() {
     return 1
 }
 
+# The installed app drives the way back (E2E_APP_FLATPAK): install the
+# Flatpak in the migrated system and run tests/app-way-back-driver.py on a
+# GTK Broadway display, as root (pkexec then needs no agent). Prints the
+# driver's output; the caller reads its RESULT line.
+app_way_back() {
+    local action="$1"
+    if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
+        ssh $SSH_OPTS root@localhost \
+            "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
+            | tail -5 | sed 's/^/  [app] /'
+    fi
+    ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
+    ssh $SSH_OPTS root@localhost 'set -u
+        export XDG_RUNTIME_DIR=/run/user/0
+        if [ -S /run/user/0/bus ]; then
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
+            run() { "$@"; }
+        else
+            run() { dbus-run-session -- "$@"; }
+        fi
+        run sh -c "flatpak run --command=gtk4-broadwayd org.tunaos.MediaWriter :5 >/var/tmp/broadway.log 2>&1 &
+            sleep 3
+            flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:5 \
+                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots"' \
+        2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
+}
+
 assert_package_install() {
     # Every content check runs and reports; one failure no longer hides the
     # next behind another 25-minute run. The booted-image check stays fatal.
@@ -494,9 +523,17 @@ assert_package_install() {
     if [ "${E2E_PACKAGE_COMMIT:-0}" = 1 ]; then
         # "Switch now, replace": delete the previous system for good.
         step "=== package-install: commit (remove the previous system) ==="
-        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
-            | sed 's/^/  [commit] /' \
-            || soft_fail "bootc-rebase commit --apply --yes failed"
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            APP_OUT=$(app_way_back remove)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system"
+            mkdir -p app-shots
+            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+        else
+            ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
+                | sed 's/^/  [commit] /' \
+                || soft_fail "bootc-rebase commit --apply --yes failed"
+        fi
         check_committed() {
             local when="$1"
             ssh $SSH_OPTS root@localhost "test ! -e /sysroot/usr && test ! -e /sysroot/etc" || {
@@ -533,10 +570,24 @@ assert_package_install() {
     [ -n "$PREVIOUS_ENTRY" ] || { soft_fail "no 'Previous system' boot entry was generated"; }
     PREVIOUS_ID=$(basename "$PREVIOUS_ENTRY" .conf)
     if [ "${E2E_PACKAGE_UNDO:-0}" = 1 ]; then
-        # The app's way back: the same command its "Go back" button runs.
-        ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase undo" \
-            | sed 's/^/  [undo] /' \
-            || soft_fail "bootc-rebase undo failed"
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            # The app's own "Go back" row and dialog. It restarts the
+            # system itself (undo --reboot), so no reboot follows here.
+            APP_OUT=$(app_way_back probe)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app on the switched system offers no way back"
+            mkdir -p app-shots
+            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            APP_OUT=$(app_way_back go-back)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "go-back started" || soft_fail "the app's Go back row did not start the way back"
+            APP_REBOOTED=1
+        else
+            # The app's way back: the same command its "Go back" button runs.
+            ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase undo" \
+                | sed 's/^/  [undo] /' \
+                || soft_fail "bootc-rebase undo failed"
+        fi
     else
         # GRUB targets: bootctl set-oneshot writes an EFI variable that only
         # systemd-boot reads, and it succeeds on Bluefin and Yellowfin, which
@@ -548,7 +599,7 @@ assert_package_install() {
     # What GRUB will read: the env file and whether the config honours it.
     ssh $SSH_OPTS root@localhost "findmnt -no OPTIONS /boot; ls -l /boot/grub2/grubenv 2>&1; grub2-editenv list 2>&1; grep -n 'next_entry\|load_env' /boot/grub2/grub.cfg /boot/efi/EFI/*/grub.cfg 2>/dev/null | head -8" \
         | sed 's/^/  [previous-system] /' || true
-    ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+    [ "${APP_REBOOTED:-0}" = 1 ] || ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
     wait_for_package_ssh "Previous system SSH" 240
     SOURCE_ID=$(ssh $SSH_OPTS root@localhost ". /etc/os-release && echo \"\$ID\"")

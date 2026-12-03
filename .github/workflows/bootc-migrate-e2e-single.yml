@@ -77,6 +77,14 @@ on:
         required: false
         default: false
         type: boolean
+      app_flatpak_run:
+        description: >-
+          package-install with package_undo or package_commit: the id of a
+          linux.yml run. Its Flatpak is installed in the migrated system, and
+          the app's "Go back" or "Remove" row does the step instead of the
+          bootc-rebase command (tests/app-way-back-driver.py).
+        required: false
+        default: ""
       expect_os_id:
         description: >-
           os-release ID the migrated system must report (cross_family and
@@ -145,6 +153,9 @@ jobs:
     # Match the matrix's per-scenario budget. A cold hosted runner can spend
     # about an hour compiling before the full TUI migration flow starts.
     timeout-minutes: ${{ inputs.mode == 'tui-migrate' && 150 || 90 }}
+    permissions:
+      contents: read
+      actions: read  # app_flatpak_run: download the Flatpak of another run
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -236,6 +247,18 @@ jobs:
           fi
           sudo podman pull "$TARGET_IMAGE"
 
+      - name: Download the app Flatpak
+        if: ${{ inputs.app_flatpak_run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_RUN: ${{ inputs.app_flatpak_run }}
+        run: |
+          set -eu
+          [[ "$APP_RUN" =~ ^[0-9]+$ ]] || { echo "::error::app_flatpak_run is not a run id"; exit 1; }
+          gh run download "$APP_RUN" --repo "$GITHUB_REPOSITORY" \
+            -n TunaOS-Media-Writer-Linux-x86_64.flatpak -D app-flatpak
+          ls -l app-flatpak
+
       - name: Run E2E cell
         env:
           BASE_IMAGE: ${{ inputs.base }}
@@ -244,6 +267,7 @@ jobs:
           E2E_PACKAGE_CROSS_FAMILY: ${{ inputs.package_cross_family && '1' || '0' }}
           E2E_PACKAGE_UNDO: ${{ inputs.package_undo && '1' || '0' }}
           E2E_PACKAGE_COMMIT: ${{ inputs.package_commit && '1' || '0' }}
+          E2E_APP_FLATPAK: ${{ inputs.app_flatpak_run != '' && 'app-flatpak/TunaOS-Media-Writer-Linux-x86_64.flatpak' || '' }}
           FILESYSTEM: ${{ inputs.filesystem }}
           DISK_SIZE: ${{ inputs.disk_size }}
           E2E_MODE: ${{ inputs.mode }}
@@ -264,6 +288,7 @@ jobs:
             E2E_PACKAGE_CROSS_FAMILY="$E2E_PACKAGE_CROSS_FAMILY" \
             E2E_PACKAGE_UNDO="$E2E_PACKAGE_UNDO" \
             E2E_PACKAGE_COMMIT="$E2E_PACKAGE_COMMIT" \
+            E2E_APP_FLATPAK="$E2E_APP_FLATPAK" \
             FILESYSTEM="$FILESYSTEM" \
             DISK_SIZE="$DISK_SIZE" \
             E2E_MODE="$E2E_MODE" \
@@ -351,6 +376,7 @@ jobs:
           name: e2e-single-logs
           path: |
             bootc-migrate/e2e-run.log
+            bootc-migrate/app-shots/
             bootc-migrate/qemu.log
             bootc-migrate/ovmf_vars.fd
           if-no-files-found: warn
