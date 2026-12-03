@@ -50,7 +50,14 @@ fn copy_file_with_xattrs_using(
     dst: &Path,
     try_reflink: fn(&Path, &Path) -> Result<()>,
 ) -> Result<()> {
-    if try_reflink(src, dst).is_err() {
+    if is_nocow(src) {
+        // btrfs takes NOCOW only on an empty file, and a clone of a NOCOW
+        // file into a COW one is refused, so create, flag, then write.
+        fs::File::create(dst)
+            .with_context(|| format!("failed to create dst for xattr copy: {}", dst.display()))?;
+        set_nocow(dst);
+        plain_file_copy(src, dst)?;
+    } else if try_reflink(src, dst).is_err() {
         plain_file_copy(src, dst)?;
     }
 
@@ -72,6 +79,27 @@ fn copy_file_with_xattrs_using(
     preserve_times(src, dst)?;
 
     Ok(())
+}
+
+/// Whether `path` has btrfs's NOCOW inode flag (`chattr +C`). Swapfiles
+/// need it (btrfs refuses `swapon` on a copy-on-write file), and VM image or
+/// database directories carry it so new files inherit it. An unsupported
+/// filesystem or ioctl reads as "not set".
+fn is_nocow(path: &Path) -> bool {
+    fs::File::open(path)
+        .ok()
+        .and_then(|f| rustix::fs::ioctl_getflags(&f).ok())
+        .is_some_and(|flags| flags.contains(rustix::fs::IFlags::NOCOW))
+}
+
+/// Set NOCOW on `path`, an empty file or a directory not yet populated.
+/// Best effort: a destination that cannot take the flag (not btrfs) keeps
+/// the copy, as with the other metadata the copier cannot carry.
+fn set_nocow(path: &Path) {
+    let Ok(f) = fs::File::open(path) else { return };
+    if let Ok(flags) = rustix::fs::ioctl_getflags(&f) {
+        let _ = rustix::fs::ioctl_setflags(&f, flags | rustix::fs::IFlags::NOCOW);
+    }
 }
 
 /// Copy ownership from `src` to `dst` without following symlinks (either
@@ -337,6 +365,11 @@ fn copy_dir_all_inner(src: &Path, dst: &Path, ctx: &mut CopyCtx) -> Result<()> {
 /// Create `dst` with the owner, mode and xattrs of `src`.
 fn copy_dir_prelude(src: &Path, dst: &Path) -> Result<()> {
     fs::create_dir_all(dst)?;
+    // Before any entry is created: files made in a NOCOW directory inherit
+    // the flag, and a /var/swap directory needs its swapfile to.
+    if is_nocow(src) {
+        set_nocow(dst);
+    }
     // Ownership before mode: chown clears setuid/setgid bits.
     preserve_owner(src, dst)?;
     // Preserve directory mode (umask would otherwise mask it to 755, which
@@ -615,5 +648,45 @@ mod tests {
         );
         assert!(dst_dir.join("a.txt").exists());
         assert!(dst_dir.join("link").is_symlink());
+    }
+
+    /// A NOCOW swapfile and a NOCOW directory keep the flag through the
+    /// tree copy (btrfs refused `swapon` on a migrated Utah swapfile:
+    /// "swapfile must not be copy-on-write"). Only btrfs has the flag, so on
+    /// any other filesystem this test has nothing to check and returns.
+    #[test]
+    fn tree_copy_keeps_btrfs_nocow() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src");
+        let swap = src.join("swap");
+        fs::create_dir_all(&swap).unwrap();
+        set_nocow(&swap);
+        if !is_nocow(&swap) {
+            eprintln!(
+                "skipped: {} cannot take NOCOW (not btrfs)",
+                dir.path().display()
+            );
+            return;
+        }
+        let swapfile = swap.join("swapfile");
+        fs::File::create(&swapfile).unwrap();
+        set_nocow(&swapfile);
+        fs::write(&swapfile, vec![7u8; 1 << 20]).unwrap();
+        let cow = src.join("cow.txt");
+        fs::write(&cow, b"cow").unwrap();
+
+        let dst = dir.path().join("dst");
+        copy_dir_all_with_xattrs(&src, &dst).unwrap();
+
+        assert!(is_nocow(&dst.join("swap")), "directory lost NOCOW");
+        assert!(is_nocow(&dst.join("swap/swapfile")), "swapfile lost NOCOW");
+        assert_eq!(
+            fs::read(dst.join("swap/swapfile")).unwrap(),
+            vec![7u8; 1 << 20]
+        );
+        assert!(
+            !is_nocow(&dst.join("cow.txt")),
+            "NOCOW leaked to a COW file"
+        );
     }
 }
