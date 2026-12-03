@@ -438,6 +438,7 @@ assert_package_install() {
         soft_fail "user Flatpak fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && cd '$USER_HOME' && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
+        ssh $SSH_OPTS root@localhost "id realuser; ls -lnd '$USER_HOME' '$USER_HOME/.config' '$USER_HOME/.local/share/containers' 2>&1; ls -Zd '$USER_HOME' 2>&1" | sed 's/^/  [podman-fixture] /' || true
         soft_fail "rootless Podman image fixture was not carried"; }
 
     # The target vendor file wins, while the source edit remains auditable in
