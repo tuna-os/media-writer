@@ -1855,10 +1855,18 @@ impl InstallConfig<'_> {
             "{}",
             step(5, TOTAL_STEPS, "/etc: 3-way merge into the new deployment")
         );
+        let package_db = match self.source {
+            InstallSource::Package => match crate::source_host::detect_host_kind(Path::new("/")) {
+                crate::source_host::HostKind::Package(db) => Some(db),
+                _ => None,
+            },
+            _ => None,
+        };
         let (etc_merge, cross, carried_etc) = merge_etc_into(
             &deploy_root,
             booted_image.as_deref(),
             self.accept_cross_base,
+            package_db,
         )?;
         println!("[etc] {etc_merge}");
         let carried_etc_content = carried_etc
@@ -3240,6 +3248,7 @@ fn merge_etc_into(
     deploy_root: &Path,
     booted_image: Option<&str>,
     accept_cross_base: bool,
+    package_db: Option<crate::source_host::PackageDb>,
 ) -> Result<(
     String,
     Option<cross_family::CrossFamilyEtcOutcome>,
@@ -3297,22 +3306,52 @@ fn merge_etc_into(
     // merge writes the whole result. The directory itself stays: ostree
     // marks the deployment root immutable, so unlinking `etc` from it is
     // EPERM (the fourth E2E run); only its contents are ours.
-    clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
-    let carried_paths = mergetc::merge_etc_files_with_policy(
-        old_default,
-        current,
-        &new_default,
-        &out,
-        &MergePolicy {
-            overrides: manifest.as_ref(),
-            identity: if plan.is_some() {
-                IdentityMergePolicy::TargetFirst
-            } else {
-                IdentityMergePolicy::SourceFirst
+    let carried_paths = if let Some(db) = package_db {
+        // A package host has no factory /etc to diff against, so the generic
+        // merge kept every live path: the old os-release, issue and package
+        // defaults then overrode the target's (Fedora's os-release on Bonito,
+        // the pkla polkit rule on Bluefin; matrix runs 47040140634 to
+        // 47040158795). The package database tells user edits from vendor
+        // defaults instead.
+        let inventory = crate::package_etc::gather_live(db);
+        let (package_plan, identity) =
+            crate::package_etc::merge_etc(current, &new_default, &out, &inventory)
+                .context("package-host /etc merge into the new deployment failed")?;
+        print!(
+            "{}",
+            crate::package_etc::render_plan(&package_plan, &inventory)
+        );
+        if !identity.remap.steps.is_empty() {
+            println!(
+                "[etc] {} UID/GID collision(s) remapped for the target's accounts",
+                identity.remap.steps.len()
+            );
+        }
+        use crate::package_etc::PackagePathClass as Class;
+        package_plan
+            .classes
+            .iter()
+            .filter(|(_, class)| !matches!(class, Class::VendorDefault))
+            .map(|(path, _)| path.clone())
+            .collect()
+    } else {
+        clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
+        mergetc::merge_etc_files_with_policy(
+            old_default,
+            current,
+            &new_default,
+            &out,
+            &MergePolicy {
+                overrides: manifest.as_ref(),
+                identity: if plan.is_some() {
+                    IdentityMergePolicy::TargetFirst
+                } else {
+                    IdentityMergePolicy::SourceFirst
+                },
             },
-        },
-    )
-    .context("3-way /etc merge into the new deployment failed")?;
+        )
+        .context("3-way /etc merge into the new deployment failed")?
+    };
 
     let supplemented = supplement_identity_from_usr_lib(deploy_root, &out)?;
     if supplemented > 0 {
@@ -3335,7 +3374,9 @@ fn merge_etc_into(
             .as_ref()
             .map(|s| s.via)
             .unwrap_or("none — live /etc kept"),
-        if plan.is_some() {
+        if package_db.is_some() {
+            "package host: vendor defaults from the target, user edits kept"
+        } else if plan.is_some() {
             "cross-family"
         } else {
             "same-lineage"
