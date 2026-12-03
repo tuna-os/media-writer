@@ -281,6 +281,19 @@ const GENERATED_PREFIXES: &[&str] = &[
     "ssl/certs/ca-bundle",
 ];
 
+/// Whether `path` sits in a systemd `*.wants/`, `*.requires/` or
+/// `*.upholds/` directory, where every entry is read as a unit name.
+fn is_unit_dependency_dir(path: &str) -> bool {
+    path.starts_with("systemd/")
+        && std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                n.ends_with(".wants") || n.ends_with(".requires") || n.ends_with(".upholds")
+            })
+}
+
 fn has_prefix(path: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|p| path == *p || path.starts_with(p))
 }
@@ -317,7 +330,10 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
                 PackagePathClass::UserModified
                 | PackagePathClass::UserAdded
                 | PackagePathClass::Unknown => {
-                    if state.in_target_default {
+                    // A sidecar beside an enablement link is not a unit name:
+                    // systemd warns "…timer.rebase-new is not a valid unit
+                    // name" on every boot (run 47107340500).
+                    if state.in_target_default && !is_unit_dependency_dir(&state.path) {
                         rebase_new.push(state.path.clone());
                     }
                     // Make the shared planner see a user-only path, so it is
@@ -1231,6 +1247,10 @@ mod tests {
                 .sidecars
                 .contains(&"pki/ca-trust/extracted/pem/tls-ca-bundle.pem".to_string())
         );
+        assert!(is_unit_dependency_dir(
+            "systemd/user/timers.target.wants/grub-boot-success.timer"
+        ));
+        assert!(!is_unit_dependency_dir("systemd/system/foo.service"));
         // An ordinary user edit still wins, with the target copy as .rebase-new.
         assert!(plan.rebase_new.contains(&"ssh/sshd_config".to_string()));
         assert!(!plan.rebase_new.contains(&"dnf/dnf.conf".to_string()));

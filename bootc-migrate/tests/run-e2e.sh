@@ -252,6 +252,10 @@ hold_timed_updaters() {
         ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
     if [ "$IS_PACKAGE_INSTALL" = true ]; then
+        # Who owns the user's ~/.config before the migration: on the target
+        # it was root-owned and rootless podman refused it (47107334995).
+        ssh $SSH_OPTS root@localhost 'h=$(getent passwd realuser | cut -d: -f6); ls -lnd --time-style=full-iso "$h/.config" "$h/.config"/* 2>&1' \
+            | sed 's/^/[pre-migration home] /' || true
         # A fresh cloud image runs unattended-upgrades and packagekit on
         # first boot, and the engine refuses a busy package manager. Stop
         # the timers, then wait for the running transaction to end.
@@ -495,6 +499,9 @@ assert_package_install() {
     ssh $SSH_OPTS root@localhost \
         "mount -o remount,rw /boot 2>/dev/null || true; if [ -d /boot/grub2 ] && command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif [ -d /boot/grub ] && command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; elif command -v bootctl >/dev/null 2>&1 && bootctl is-installed >/dev/null 2>&1; then bootctl set-oneshot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
         || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
+    # What GRUB will read: the env file and whether the config honours it.
+    ssh $SSH_OPTS root@localhost "findmnt -no OPTIONS /boot; ls -l /boot/grub2/grubenv 2>&1; grub2-editenv list 2>&1; grep -n 'next_entry\|load_env' /boot/grub2/grub.cfg /boot/efi/EFI/*/grub.cfg 2>/dev/null | head -8" \
+        | sed 's/^/  [previous-system] /' || true
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
     wait_for_package_ssh "Previous system SSH" 240
