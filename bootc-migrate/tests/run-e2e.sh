@@ -488,8 +488,11 @@ assert_package_install() {
         "grep -il 'previous system' /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf 2>/dev/null | head -1")
     [ -n "$PREVIOUS_ENTRY" ] || { soft_fail "no 'Previous system' boot entry was generated"; }
     PREVIOUS_ID=$(basename "$PREVIOUS_ENTRY" .conf)
+    # GRUB targets: bootctl set-oneshot writes an EFI variable that only
+    # systemd-boot reads, and it succeeds on Bluefin and Yellowfin, which
+    # ship bootctl. GRUB then booted the target again (run 47047517597).
     ssh $SSH_OPTS root@localhost \
-        "if command -v bootctl >/dev/null 2>&1 && bootctl set-oneshot '$PREVIOUS_ID' 2>/dev/null; then :; elif command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
+        "mount -o remount,rw /boot 2>/dev/null || true; if [ -d /boot/grub2 ] && command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif [ -d /boot/grub ] && command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; elif command -v bootctl >/dev/null 2>&1 && bootctl is-installed >/dev/null 2>&1; then bootctl set-oneshot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
         || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
