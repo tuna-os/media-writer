@@ -363,6 +363,13 @@ wait_for_package_ssh() {
         attempt=$((attempt + 1))
     done
     echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
+    # root may be the broken part; realuser's key lives in the carried /home.
+    echo "--- target view as realuser ---" >&2
+    ssh $SSH_OPTS realuser@localhost '
+        cat /proc/cmdline; echo "--- fstab"; cat /etc/fstab
+        echo "--- mounts"; findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS / /etc /var /sysroot /var/home /boot
+        echo "--- root home"; ls -ld /root /var/roothome /var/roothome/.ssh 2>&1; ls -Z /var/roothome 2>&1 | head
+        echo "--- failed"; systemctl --failed --no-legend --no-pager' >&2 || echo "realuser login failed too" >&2
     serial_failure_lines | tail -80 || true
     tail -100 qemu.log || true
     return 1
