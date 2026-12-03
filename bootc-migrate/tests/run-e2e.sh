@@ -3399,6 +3399,10 @@ if [ -n "${E2E_PACKAGE_BASE:-}" ]; then
     # unpackaged file and the NetworkManager profile are ordinary /etc state.
     mkdir -p /etc/e2e-package /etc/NetworkManager/system-connections
     echo "unpackaged-package-config" > /etc/e2e-package/unpackaged.conf
+    # assert_package_install reads this top-level /var tree; only the
+    # ostree modes seeded it before.
+    mkdir -p /var/rebase-test
+    echo "var-rebase-value" > /var/rebase-test/marker.txt
     cat > /etc/NetworkManager/system-connections/e2e-package.nmconnection <<'NMEOF'
 [connection]
 id=e2e-package
