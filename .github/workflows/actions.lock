@@ -359,7 +359,7 @@ dependencies:
         repo_id: 298565987
     'taiki-e/install-action@cargo-llvm-cov':
         ref: 'cargo-llvm-cov'
-        commit: 'sha1-d7fc31c26763d448f2a8836afda46149eac7705d'
+        commit: 'sha1-59f78d6e4bb45ff2013db8454f79159add8b0030'
         owner_id: 43724913
         repo_id: 442947557
     'ublue-os/remove-unwanted-software@v9':
