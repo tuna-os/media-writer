@@ -141,6 +141,11 @@ jobs:
     if: always()
     needs: [validate, cargo-deny, coverage, actionlint, e2e]
     runs-on: ubuntu-26.04
+    # No checkout here, so the workflow default (bootc-migrate) does not exist
+    # and the runner cannot start bash in it.
+    defaults:
+      run:
+        working-directory: .
     steps:
       - name: Check all jobs succeeded
         env:
