@@ -17,6 +17,10 @@ use crate::xattr::{self, CopyCounts};
 
 /// The relative paths under `/var/lib` that are user or application state.
 const VAR_LIB_ALLOWLIST: &[&str] = &[
+    // This tool's own state: the software report, and the "Previous
+    // system" snapshot that `bootc-rebase undo` reads on the new system.
+    "bootc-rebase",
+    "bootc-migrate",
     "containers",
     "flatpak",
     "libvirt",
@@ -642,6 +646,10 @@ mod tests {
             assert!(!is_excluded_var_path(Path::new(path)), "{path}");
         }
         assert!(is_allowed_var_lib_path(Path::new("containers"), false));
+        assert!(is_allowed_var_lib_path(
+            Path::new("bootc-rebase/package-rollback"),
+            false
+        ));
         assert!(!is_allowed_var_lib_path(Path::new("docker"), false));
         assert!(is_allowed_var_lib_path(Path::new("docker"), true));
         assert!(!is_allowed_var_lib_path(Path::new("rpm"), true));

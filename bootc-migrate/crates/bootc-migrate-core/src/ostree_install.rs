@@ -2471,6 +2471,13 @@ fn container_path(physical_root: &str, p: &Path) -> String {
 
 /// The `podman run` argv that labels `paths` with the target image's own
 /// `setfiles` and policy, each matched against its `alt_root`.
+/// Run `setfiles` with the contexts checked against the target image's own
+/// binary policy (`-c`), not the policy loaded in the running kernel. A
+/// Fedora host's older policy rejects types the newer target ships
+/// (`papr_hvpipe_device_t ... is invalid`), and the target then booted
+/// unlabelled: read-only /etc, refused SSH keys. `$0` stays `setfiles`.
+const SETFILES_WITH_TARGET_POLICY: &str = r#"policy=$(ls -1 /etc/selinux/targeted/policy/policy.* | sort -V | tail -n 1) && exec setfiles -c "$policy" "$@""#;
+
 fn relabel_command_for_root(
     target_image: &str,
     physical_root: &str,
@@ -2489,6 +2496,9 @@ fn relabel_command_for_root(
                 "--mount".into(),
                 format!("type=bind,src={physical_root},dst={CONTAINER_TARGET}"),
                 target_image.to_string(),
+                "sh".into(),
+                "-c".into(),
+                SETFILES_WITH_TARGET_POLICY.into(),
                 "setfiles".into(),
                 "-F".into(),
                 "-r".into(),

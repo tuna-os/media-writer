@@ -390,13 +390,13 @@ assert_package_install() {
     grep -Eiq 'package[[:space:]]*(->|install)|PackageInstall' /tmp/e2e-migrate.log || {
         echo "FAIL: migration output did not identify the package-install route"; exit 1; }
     SOFTWARE_REPORT=$(ssh $SSH_OPTS root@localhost \
-        "for report in /var/lib/bootc-rebase/software-report.json /var/lib/bootc-rebase/software-report.md; do [ -f \"\$report\" ] && { printf '%s' \"\$report\"; break; }; done")
+        "for report in /var/lib/bootc-rebase/software-report.json /var/lib/bootc-rebase/software-report.md; do [ -f \"\$report\" ] && { printf '%s' \"\$report\"; break; }; done; true")
     [ -n "$SOFTWARE_REPORT" ] || { echo "FAIL: software report was not written"; exit 1; }
     ssh $SSH_OPTS root@localhost "grep -qi 'cowsay' '$SOFTWARE_REPORT'" || {
         echo "FAIL: software report does not list the package-only cowsay CLI"; exit 1; }
 
     HOME_MARKER=$(ssh $SSH_OPTS root@localhost \
-        "for p in /var/home/realuser/home-package-marker /home/realuser/home-package-marker; do [ -f \"\$p\" ] && { cat \"\$p\"; break; }; done")
+        "for p in /var/home/realuser/home-package-marker /home/realuser/home-package-marker; do [ -f \"\$p\" ] && { cat \"\$p\"; break; }; done; true")
     [ "$HOME_MARKER" = "package-home-data" ] || {
         echo "FAIL: /home fixture was not carried to /var/home (got: $HOME_MARKER)"; exit 1; }
     VAR_MARKER=$(ssh $SSH_OPTS root@localhost "cat /var/rebase-test/marker.txt 2>/dev/null || true")
