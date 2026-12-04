@@ -369,6 +369,22 @@
       }
     },
     {
+      "id": "ohio",
+      "name": "Ohio",
+      "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+      "emoji": "🐟",
+      "base": "GNOME OS (composefs)",
+      "desktop": "tuna",
+      "desktopName": "Tuna Desktop",
+      "family": "custom",
+      "backend": "composefs",
+      "platforms": {
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/ohio:stable"
+        }
+      }
+    },
+    {
       "id": "bonito-xfce",
       "name": "Bonito",
       "description": "Light XFCE desktop on Fedora. Fast, and familiar if you come from Windows.",

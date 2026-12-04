@@ -130,6 +130,25 @@ func hibernated() bool {
 	return strings.EqualFold(strings.TrimSpace(out), "True")
 }
 
+// firmwareHibernation reports whether the firmware offers the S4 sleep state
+// that hibernation needs, from GetPwrCapabilities (SystemS4). known is false
+// when the call fails; callers then keep the registry's answer.
+func firmwareHibernation() (supported, known bool) {
+	// SYSTEM_POWER_CAPABILITIES starts with BOOLEAN PowerButtonPresent,
+	// SleepButtonPresent, LidPresent, SystemS1, SystemS2, SystemS3 and
+	// SystemS4, so SystemS4 is byte 6. The structure is under 128 bytes.
+	var capabilities [128]byte
+	proc := windows.NewLazySystemDLL("powrprof.dll").NewProc("GetPwrCapabilities")
+	if err := proc.Find(); err != nil {
+		return false, false
+	}
+	ok, _, _ := proc.Call(uintptr(unsafe.Pointer(&capabilities[0])))
+	if ok == 0 {
+		return false, false
+	}
+	return capabilities[6] != 0, true
+}
+
 func totalRAMGB() float64 {
 	out, err := runPowerShellOutput(
 		`Write-Output ((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory)`)
@@ -156,8 +175,8 @@ func disableFastStartup() error {
 	// hibernated machine still has hiberfil.sys and a stale on-disk NTFS
 	// state. Turning hibernation off removes the file as well, so Linux can
 	// mount the volume read-write safely.
-	if err := runPowerShell(`$ErrorActionPreference='Stop'; powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'Could not disable hibernation safely' }`); err != nil {
-		return err
+	if out, err := runPowerShellOutput(`$ErrorActionPreference='Stop'; powercfg.exe /h off; if ($LASTEXITCODE -ne 0) { throw 'Could not disable hibernation safely' }`); err != nil {
+		return fmt.Errorf("%w (output: %s)", err, strings.TrimSpace(out))
 	}
 	return runPowerShell(`$ErrorActionPreference='Stop'; Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" ` +
 		`-Name "HiberbootEnabled" -Value 0 -Type DWord -Force; ` +
@@ -190,6 +209,16 @@ func recordPriorPowerState() error {
 			`[pscustomobject]@{enabled=[string]$p.HibernateEnabled; default=[string]$p.HibernateEnabledDefault} | ConvertTo-Json -Compress`)
 		if err1 == nil {
 			hib, err1 = effectiveHibernate(hibRaw)
+		}
+		if err1 == nil {
+			// Observed before anything changes: a machine whose firmware
+			// cannot hibernate records hibernation as off, so uninstall does
+			// not try to turn on what never worked (priorHibernateToRecord).
+			s4, known := firmwareHibernation()
+			if recorded := priorHibernateToRecord(strings.TrimSpace(hib), known, s4); recorded != strings.TrimSpace(hib) {
+				fmt.Fprintln(os.Stderr, "[wootc] hibernation is set on, but the firmware offers no S4 sleep state; recording it as off")
+				hib = recorded
+			}
 		}
 		hbb, err2 = runPowerShellOutput(`$ErrorActionPreference='Stop'; (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" -Name HiberbootEnabled).HiberbootEnabled`)
 		if err1 != nil || err2 != nil {
@@ -266,10 +295,13 @@ func restorePriorPowerState() error {
 		return fmt.Errorf("saved Windows power settings are incomplete; keeping both restore records")
 	}
 	if hibernate == "1" {
-		if err := runPowerShell(`$ErrorActionPreference='Stop'; powercfg.exe /h on; ` +
+		// powercfg prints its reason to the captured output, which goes into
+		// the error: a bare exit status hid why the hosted E2E could not
+		// restore hibernation (run 47257277447).
+		if out, err := runPowerShellOutput(`$ErrorActionPreference='Stop'; powercfg.exe /h on; ` +
 			`if ($LASTEXITCODE -ne 0) { throw 'Could not restore hibernation' }; ` +
 			`if ((Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power" -Name HibernateEnabled).HibernateEnabled -ne 1) { throw 'Hibernation restoration was not observed' }`); err != nil {
-			return fmt.Errorf("restore hibernation: %w", err)
+			return fmt.Errorf("restore hibernation: %w (output: %s)", err, strings.TrimSpace(out))
 		}
 	}
 	if hiberboot == "1" {

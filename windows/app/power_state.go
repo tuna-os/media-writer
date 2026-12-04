@@ -61,3 +61,20 @@ func effectiveHibernate(observed string) (string, error) {
 	}
 	return value, nil
 }
+
+// priorHibernateToRecord is the hibernation state the install records as the
+// one uninstall must restore. effective is what the registry says Windows
+// applies (effectiveHibernate). Some machines report hibernation as on while
+// the firmware offers no S4 sleep state, so Windows can never hibernate: the
+// QEMU guests of the hosted E2E run with ICH9-LPC.disable_s4=1 (run
+// 47257277447). There, `powercfg /h on` fails at uninstall, and a recorded
+// "1" would block every uninstall. Only a positive observation that S4 is
+// unavailable (s4Known && !s4Supported), taken before the install changes
+// anything, records "0". An unknown observation keeps the registry value, so
+// the restore stays strict wherever hibernation can work.
+func priorHibernateToRecord(effective string, s4Known, s4Supported bool) string {
+	if effective == "1" && s4Known && !s4Supported {
+		return "0"
+	}
+	return effective
+}

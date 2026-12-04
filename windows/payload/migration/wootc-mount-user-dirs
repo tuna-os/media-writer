@@ -540,6 +540,11 @@ find_bitlocker_profiles
 
 shopt -s nullglob
 real_profiles=()
+# Linux account -> Windows profile directory name, as resolved by the folder
+# bridge below (installer map, exact name, or sole-profile fallback). The app,
+# Office and browser bridges reuse it so every bridge agrees on whose data is whose.
+declare -A bridged_profile=()
+PROFILE_MAP="${WOOTC_PROFILE_MAP:-/etc/wootc/profile-map.tsv}"
 _profile_roots=()
 [[ -d $HOST/Users ]] && _profile_roots+=("$HOST")
 [[ -n "$BITLOCKER_PROFILES" ]] && _profile_roots+=("$BITLOCKER_PROFILES")
@@ -558,9 +563,9 @@ for _root in "${_profile_roots[@]}"; do
     # their directory at all). Consult the map first; the exact directory-name
     # match stays as the fallback for deployments made before the map existed.
     account="$name"
-    if [[ -r /etc/wootc/profile-map.tsv ]]; then
+    if [[ -r "$PROFILE_MAP" ]]; then
         mapped=$(awk -F'\t' -v k="$name" '$1 == k { print $2; exit }' \
-            /etc/wootc/profile-map.tsv 2>/dev/null)
+            "$PROFILE_MAP" 2>/dev/null)
         if [[ -n "$mapped" ]]; then
             account="$mapped"
             [[ "$account" != "$name" ]] && log "profile map: $name -> $account"
@@ -572,6 +577,7 @@ for _root in "${_profile_roots[@]}"; do
     uid=$(id -u "$account" 2>/dev/null) || continue
     [[ "$uid" -ge 1000 ]] || continue
     matched=$((matched + 1))
+    bridged_profile["$account"]="$name"
 
     home=$(getent passwd "$account" | cut -d: -f6)
     if [[ ! -d "$home" ]]; then
@@ -597,6 +603,7 @@ if [[ "$matched" -eq 0 && "${#real_profiles[@]}" -eq 1 ]]; then
         if [[ -d "$fallback_home" ]]; then
             log "no name match, but exactly one Windows profile ($(basename "$fallback_profile")) and one Linux user ($fallback_user) — bridging them (#73)"
             matched=1
+            bridged_profile["$fallback_user"]="$(basename "$fallback_profile")"
             bind_profile "$fallback_profile" "$fallback_user" "$fallback_home"
         else
             log "ERROR: sole user $fallback_user has no home directory ($fallback_home) — cannot bridge"
@@ -656,6 +663,10 @@ if command -v wootc-detect-apps >/dev/null; then
     # the same profile mapping as the folder bridge.
     profile_for_linux() {
         local linuxuser="$1" home mapped candidate
+        if [[ -n "${bridged_profile[$linuxuser]:-}" ]]; then
+            printf '%s\n' "${bridged_profile[$linuxuser]}"
+            return 0
+        fi
         home=$(getent passwd "$linuxuser" | cut -d: -f6)
         mapped=""
         if command -v jq >/dev/null && [[ -f "$home/.config/wootc/profile-map.json" ]]; then
@@ -675,7 +686,7 @@ if command -v wootc-detect-apps >/dev/null; then
     }
 
     shopt -s nullglob
-    for userhome in /home/*/; do
+    for userhome in "${WOOTC_HOME_ROOT:-/home}"/*/; do
         uname=$(basename "$userhome")
         uid=$(id -u "$uname" 2>/dev/null) || continue
         [[ "$uid" -ge 1000 ]] || continue

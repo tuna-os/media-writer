@@ -33,6 +33,7 @@ jobs:
   # Linting, formatting, and unit tests — everything `just check` runs.
   validate:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20  # 13 runs: median 1.0 min, max 1.4 with a warm cache; headroom for a cold one
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -53,6 +54,7 @@ jobs:
   # Raise the floor as milestones add tests; never lower it to merge.
   coverage:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20  # 13 runs: median 0.8 min, max 1.0 with a warm cache; headroom for a cold one
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -63,7 +65,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: bootc-migrate
-      - uses: taiki-e/install-action@cargo-llvm-cov
+      # A release tag, not the cargo-llvm-cov tag: upstream rebuilds that tag
+      # on each release, and the lockfile check then fails on every PR.
+      - uses: taiki-e/install-action@v2.90.13
+        with:
+          tool: cargo-llvm-cov
       - name: Coverage with regression floor
         run: |
           set -o pipefail
@@ -81,6 +87,7 @@ jobs:
   # tree's workflows; the root `Workflow lint` covers every workflow.
   actionlint:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10  # 13 runs: max 0.3 min
     # Style-level shellcheck findings stay advisory, matching the repo's
     # `shellcheck --severity=warning` convention (justfile lint-shell).
     env:
@@ -113,6 +120,7 @@ jobs:
   # Dependency advisory, license, and source policy (deny.toml).
   cargo-deny:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10  # 13 runs: max 0.6 min
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -141,6 +149,7 @@ jobs:
     if: always()
     needs: [validate, cargo-deny, coverage, actionlint, e2e]
     runs-on: ubuntu-26.04
+    timeout-minutes: 5  # 13 runs: max 0.1 min
     # No checkout here, so the workflow default (bootc-migrate) does not exist
     # and the runner cannot start bash in it.
     defaults:

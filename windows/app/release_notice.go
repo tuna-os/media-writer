@@ -49,8 +49,23 @@ func noticeChannel(version string) int {
 	return -1
 }
 
+// mediaWriterTagPrefix starts the tags of media-writer releases
+// (media-writer-v0.4.0). The same repository also has bootc-migrate-v* and
+// plain v* tags; a notice compares only tags of the build's own family.
+const mediaWriterTagPrefix = "media-writer-"
+
+// splitReleaseTag returns the family prefix and the semver part of a tag:
+// "media-writer-v1.2.3" is ("media-writer-", "v1.2.3"), "v1.2.3" is ("", "v1.2.3").
+func splitReleaseTag(tag string) (string, string) {
+	if rest, ok := strings.CutPrefix(tag, mediaWriterTagPrefix); ok {
+		return mediaWriterTagPrefix, rest
+	}
+	return "", tag
+}
+
 func fetchReleaseNotice(ctx context.Context, client *http.Client, endpoint, repository, current string) ReleaseNotice {
-	if !semver.IsValid(current) || noticeChannel(current) < 0 || repository == "" {
+	family, currentVersion := splitReleaseTag(current)
+	if !semver.IsValid(currentVersion) || noticeChannel(currentVersion) < 0 || repository == "" {
 		return ReleaseNotice{}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -80,17 +95,18 @@ func fetchReleaseNotice(ctx context.Context, client *http.Client, endpoint, repo
 	if json.Unmarshal(data, &releases) != nil {
 		return ReleaseNotice{}
 	}
-	newest := current
+	newest, newestVersion := current, currentVersion
 	for _, release := range releases {
-		if release.Draft || !semver.IsValid(release.Tag) {
+		releaseFamily, version := splitReleaseTag(release.Tag)
+		if release.Draft || releaseFamily != family || !semver.IsValid(version) {
 			continue
 		}
-		channel := noticeChannel(release.Tag)
-		if channel < noticeChannel(current) || channel < 0 || (release.Prerelease && channel == 3) {
+		channel := noticeChannel(version)
+		if channel < noticeChannel(currentVersion) || channel < 0 || (release.Prerelease && channel == 3) {
 			continue
 		}
-		if semver.Compare(release.Tag, newest) > 0 {
-			newest = release.Tag
+		if semver.Compare(version, newestVersion) > 0 {
+			newest, newestVersion = release.Tag, version
 		}
 	}
 	if newest == current {
@@ -103,7 +119,8 @@ func fetchReleaseNotice(ctx context.Context, client *http.Client, endpoint, repo
 // Unstamped development builds do not make a request or claim an update.
 func (a *App) GetReleaseNotice() ReleaseNotice {
 	repository := releaseRepository(releasesBaseURL)
-	if repository == "" || !semver.IsValid(releaseTag) || noticeChannel(releaseTag) < 0 {
+	_, version := splitReleaseTag(releaseTag)
+	if repository == "" || !semver.IsValid(version) || noticeChannel(version) < 0 {
 		return ReleaseNotice{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

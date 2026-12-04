@@ -23,7 +23,7 @@ func TestDeployerBaseURLPinsTheReleaseItWasCutFrom(t *testing.T) {
 
 	releaseTag = "v0.2.0-alpha.3"
 	got := deployerBaseURL()
-	want := "https://github.com/tuna-os/wootc/releases/download/v0.2.0-alpha.3/"
+	want := "https://github.com/tuna-os/media-writer/releases/download/v0.2.0-alpha.3/"
 	if got != want {
 		t.Fatalf("deployerBaseURL() = %q, want %q", got, want)
 	}
@@ -44,7 +44,7 @@ func TestDeployerBaseURLFallsBackForAnUnstampedBuild(t *testing.T) {
 	_ = os.Unsetenv("WOOTC_DEPLOYER_MIRROR")
 
 	releaseTag = ""
-	if got := deployerBaseURL(); got != "https://github.com/tuna-os/wootc/releases/latest/download/" {
+	if got := deployerBaseURL(); got != "https://github.com/tuna-os/media-writer/releases/latest/download/" {
 		t.Fatalf("unstamped build = %q, want the latest fallback", got)
 	}
 }
@@ -56,7 +56,7 @@ func TestRuntimeMirrorCannotRedirectBootArtifacts(t *testing.T) {
 	for _, mirror := range []string{"http://192.0.2.10/pool", "https://attacker.invalid/pool"} {
 		t.Setenv("WOOTC_DEPLOYER_MIRROR", mirror)
 		t.Setenv("WOOTC_MANIFEST_PUBKEY", "attacker-key")
-		if got := deployerBaseURL(); got != "https://github.com/tuna-os/wootc/releases/download/v9.9.9/" {
+		if got := deployerBaseURL(); got != "https://github.com/tuna-os/media-writer/releases/download/v9.9.9/" {
 			t.Fatalf("runtime environment redirected artifacts to %q", got)
 		}
 	}
