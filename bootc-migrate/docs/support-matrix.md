@@ -26,6 +26,9 @@ before the move to `bootc-migrate-e2e-tests.yml` in `tuna-os/media-writer`):
   It shows all gating cells green, except LVM-on-LUKS (red).
 - PR 36215098705 (2026-09-26): recent branch run, cited only to show
   flakiness where a cell disagrees with `main`.
+- `main` 47338916069 and 47338957545 (2026-12-04, `bootc-migrate-e2e-single.yml`,
+  `tuna-os/media-writer`): the `utah -> ohio` cell with the CLI and with the
+  TUI wizard.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -233,26 +236,45 @@ carries the fix.
 
 Utah on OSTree to Ohio (`ghcr.io/tuna-os/ohio:stable`, Dakota with Tuna
 Desktop instead of GNOME Shell) by CoreMigration, on the `utah -> utah`
-layout: btrfs on a passphrase-unlocked LUKS2 root. One cell covers it, and
-it runs the CLI. The matrix allows one `tui-migrate` cell, the gating one, so
-the TUI wizard route has a dispatched run only. In that run, the driver types
-the image into the custom field of the wizard.
+layout: btrfs on a passphrase-unlocked LUKS2 root. The `utah -> ohio` cell
+runs the CLI. The matrix allows one `tui-migrate` cell, the gating one, so
+the TUI wizard and the app run this pair as single cells.
 
-Status: **UNPROVEN**, because the cell has no `main` run. These dispatched
-runs on branches passed:
+Status: **PROVEN** for the CLI and the TUI wizard, against `ohio:stable`
+`sha256:93729f20`, on `main` at `ccc0518d` (2026-12-04):
 
-- CLI, against `ohio:testing` `sha256:a74aa199` on the branch of #32:
-  [47033854451](https://github.com/tuna-os/media-writer/actions/runs/47033854451).
-- CLI, against `ohio:stable` `sha256:93729f20`:
-  [47198028704](https://github.com/tuna-os/media-writer/actions/runs/47198028704).
-- TUI wizard, against `ohio:stable` `sha256:93729f20`:
-  [47198078431](https://github.com/tuna-os/media-writer/actions/runs/47198078431).
+- CLI:
+  [47338916069](https://github.com/tuna-os/media-writer/actions/runs/47338916069).
+- TUI wizard. The driver types the image into the custom field of the wizard:
+  [47338957545](https://github.com/tuna-os/media-writer/actions/runs/47338957545).
+
+Earlier runs on branches passed too: the CLI against `ohio:testing`
+`sha256:a74aa199`
+([47033854451](https://github.com/tuna-os/media-writer/actions/runs/47033854451))
+and against `ohio:stable`
+([47198028704](https://github.com/tuna-os/media-writer/actions/runs/47198028704)),
+and the TUI wizard
+([47198078431](https://github.com/tuna-os/media-writer/actions/runs/47198078431)).
 
 In each run, the migrated system booted to `graphical.target` with
 `gdm.service` active and no failed units. The Phase 3 integrity check reads
 the new store on the kernel of Utah. After the reboot, the kernel of Ohio
 reads it. Both kernels carry the btrfs fs-verity fix that "Utah OSTree → Utah
 composefs" describes (tuna-os/ohio#5).
+
+### Through the Linux app
+
+The `gui-migrate (utah -> ohio)` job of `linux.yml` runs the same cell with
+the harness mode `gui-migrate`. The app (`org.tunaos.MediaWriter`, the bundle
+of the same run) moves the VM itself. A driver uses it as a person does:
+Probe, Choose, Check, Confirm, Migrate and "Restart now". The app runs
+`pkexec bootc-rebase rebase --target-image ghcr.io/tuna-os/ohio:stable`
+without `--force` and without `--skip-import`. Thus this run is also the
+first run of the default import.
+`linux/README.md` ("Moving a real computer in CI") describes the job.
+
+Status: **UNPROVEN** until a `main` run. The run on the branch of the pull
+request passed: GUI_RUN_LINE
 
 ## Maintenance
 

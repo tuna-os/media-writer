@@ -8,6 +8,19 @@ permissions:
   contents: read
 
 on:
+  # linux.yml calls this with mode gui-migrate and its own run id, so the
+  # app cell runs on the bundle of the same commit. Inputs a caller leaves
+  # out are empty, which selects the same behaviour as their defaults below.
+  workflow_call:
+    inputs:
+      base: {type: string, required: true}
+      target: {type: string, required: true}
+      filesystem: {type: string, required: true}
+      disk_size: {type: string, required: true}
+      mode: {type: string, required: true}
+      expect_dm: {type: string, required: false, default: ""}
+      allowed_failed_units: {type: string, required: false, default: ""}
+      app_flatpak_run: {type: string, required: false, default: ""}
   workflow_dispatch:
     inputs:
       base:
@@ -39,7 +52,7 @@ on:
         required: false
         default: composefs-migrate
         type: choice
-        options: [composefs-migrate, package-install, ostree-rebase-plan, ostree-rebase, bootloader-trial, tui-migrate, composefs-to-ostree, image-swap]
+        options: [composefs-migrate, package-install, ostree-rebase-plan, ostree-rebase, bootloader-trial, tui-migrate, gui-migrate, composefs-to-ostree, image-swap]
       cross_base:
         description: >-
           Pass --accept-cross-base and assert the cross-base remap report is
@@ -79,10 +92,12 @@ on:
         type: boolean
       app_flatpak_run:
         description: >-
-          package-install with package_undo or package_commit: the id of a
-          linux.yml run. Its Flatpak is installed in the migrated system, and
-          the app's "Go back" or "Remove" row does the step instead of the
-          bootc-rebase command (tests/app-way-back-driver.py).
+          The id of a linux.yml run whose x86_64 Flatpak the cell uses.
+          gui-migrate (required): the app is installed on the base system
+          and moves it (tests/app-gui-migrate-driver.py). package-install
+          with package_undo or package_commit: the app is installed in the
+          migrated system, and its "Go back" or "Remove" row does the step
+          instead of the bootc-rebase command (tests/app-way-back-driver.py).
         required: false
         default: ""
       expect_os_id:
@@ -152,7 +167,7 @@ jobs:
            fromJSON('["self-hosted", "kvm"]') || 'ubuntu-24.04')) }}
     # Match the matrix's per-scenario budget. A cold hosted runner can spend
     # about an hour compiling before the full TUI migration flow starts.
-    timeout-minutes: ${{ inputs.mode == 'tui-migrate' && 150 || 90 }}
+    timeout-minutes: ${{ (inputs.mode == 'tui-migrate' || inputs.mode == 'gui-migrate') && 150 || 90 }}
     permissions:
       contents: read
       actions: read  # app_flatpak_run: download the Flatpak of another run
@@ -255,6 +270,8 @@ jobs:
         run: |
           set -eu
           [[ "$APP_RUN" =~ ^[0-9]+$ ]] || { echo "::error::app_flatpak_run is not a run id"; exit 1; }
+          # A caller's own run id works too: the artifacts of its finished
+          # jobs are available while the run goes on.
           gh run download "$APP_RUN" --repo "$GITHUB_REPOSITORY" \
             -n TunaOS-Media-Writer-Linux-x86_64.flatpak -D app-flatpak
           ls -l app-flatpak
@@ -341,6 +358,18 @@ jobs:
             bootc-migrate/tui-snapshots/
           if-no-files-found: warn
           retention-days: 14
+
+      # gui-migrate: a screenshot and the screen text of every step the
+      # app went through, the driver's log, the tool's own log and the
+      # pkexec journal. Published pass or fail.
+      - name: Upload app walkthrough
+        if: ${{ always() && inputs.mode == 'gui-migrate' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: app-gui-walkthrough
+          path: bootc-migrate/app-gui-shots/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Failure triage into job summary
         if: failure()
