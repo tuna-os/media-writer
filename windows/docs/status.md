@@ -104,6 +104,9 @@ Windows stays, and `root.disk` stays on its drive.
   with `gui_install`. The cell does a full Windows install on a 160G disk. It
   checks C: and the two partitions after the install. Then it runs the
   uninstaller with `-remove-partition` and checks that C: has its earlier size.
+  In this cell, the failed checks of the migration suite are warnings. A fresh
+  install signs in to Windows as "Docker", but the account for Linux is
+  "wootc". The GUI nightly on main checks the migration.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

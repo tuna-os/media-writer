@@ -159,6 +159,8 @@ if [ "$REPLACE_WINDOWS" = true ]; then
         exit 2
     fi
     export WOOTC_E2E_REPLACE_WINDOWS=1 WOOTC_E2E_UNINSTALL=1
+    # The migration suite stays advisory here: see migration_record.
+    export WOOTC_E2E_MIGRATION_ADVISORY=1
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
 fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
