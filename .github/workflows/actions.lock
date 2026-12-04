@@ -142,6 +142,10 @@ workflows:
     '.github/workflows/windows-linux-package-runtime.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/windows-mok-firmware.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/windows-native-configuration.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
@@ -182,6 +186,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/windows-vm-native-promotion.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'ublue-os/remove-unwanted-software@v9'
     '.github/workflows/windows-vm-qmp-controls.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'

@@ -53,8 +53,12 @@ It uses a read-only disk with no operating system or user files.
 
 The check has a 30-second deadline. A timeout is inconclusive on a slow or busy PC;
 it does not prove incompatibility.
-The cache expires after one minute and keys on the signed manifest.
-The measured mode is `whpx,kernel-irqchip=off`; there is no TCG fallback.
+The cache expires after one minute and keys on the signed manifest and the accelerator.
+
+The measured mode for the Linux window is `whpx,kernel-irqchip=off`.
+Preparation and boot export may use `tcg` on a PC without WHPX
+(`vmAccelerator`). The probe then runs with `tcg`. The Linux window has no
+software fallback.
 
 Each image still needs proof of CPU compatibility, especially with x86-64-v3.
 A process does not prove acceleration, guest boot, or a usable desktop.
@@ -74,10 +78,16 @@ A process does not prove acceleration, guest boot, or a usable desktop.
 | Result transport | Private file-backed virtio channel owned by this QEMU launch; no public socket |
 
 The 88 GiB gate is a conservative trial limit, not a measured physical minimum.
-The files are sparse. The helper stops if free space falls below the Windows reserve.
+The scratch file is sparse. The helper stops if free space falls below the Windows reserve.
 Product defaults still need a measurement of peak physical space on Windows.
 A lighter image with a 2 GiB helper also needs proof for older PCs.
 These are P0 requirements for the consumer path.
+
+The app allocates all of `root.disk` and extends its Valid Data Length
+(`fsutil file setvaliddata`), as the deployer path does. Native boot mounts
+the file through Linux `ntfs3`, which then only overwrites clusters that
+Windows settled. With a sparse `root.disk`, a block from the native boot
+read back as zeros in the next VM boot (run 46915549023).
 
 The host sends account input through private `fw_cfg` data.
 The file contains a password hash, never a plaintext password.
@@ -95,6 +105,13 @@ They refuse these names before disk preparation. Passwords must be nonempty,
 at most 1024 bytes, without NUL or line breaks. These choices create the Linux
 account; they do not migrate Windows authentication.
 
+While the helper runs, the app polls the result channel every 2 seconds.
+It maps the names of known steps (`storage`, `network`, `pulling`, `installing`,
+`personalizing`, `verifying`) to fixed `vm:progress` messages and percentages.
+The guest chooses the step, never the text. The app drops unknown or oversized
+records. Before this, the GUI showed one 0% message for all 68 minutes of
+emulated preparation (run 46844041099).
+
 This evidence proves the installed disk and the helper's account result.
 A usable login and desktop still need independent guest evidence.
 
@@ -104,6 +121,22 @@ image open. Install, native boot, and uninstall use the same lock.
 Native redeployment refuses a managed image until promotion can preserve it.
 Uninstall locks each drive that it will clean. It keeps the disk and VM record
 unless the user chooses to delete them.
+
+## Headless commands
+
+`wootc.exe vm` runs the same App methods as the GUI, for managed
+deployments and the hosted E2E lane:
+
+| Command | Result |
+|---|---|
+| `vm install-runtime -archive FILE -sha256 HEX` | Installs a local runtime archive through the verified installer of `InstallVMRuntime`. Only the download is skipped. |
+| `vm prepare -image REF -username NAME -password-stdin` | Prepares the system and waits for the worker. The password comes from one line of standard input. |
+| `vm promote` | Exports the boot inputs and arms one native start. |
+| `vm status` | Prints the recorded state as JSON. |
+
+Each command prints the state. It exits 0 only for `ready`, `stopped` or
+`running`. With software emulation, `vm prepare` stops at `ready`. It does
+not open the Linux window.
 
 ## Stop, restart and recovery
 
@@ -140,7 +173,7 @@ a desktop probe, and promotion of the same system to native boot.
 The shutdown evidence follows the [QEMU QMP reference](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#event-SHUTDOWN).
 A guest request to power off does not prove that each application saved its documents.
 
-### Same-image native boot-input export is not promotion
+### Native promotion of the same installed system
 
 Current source can try an export that does not arm boot from a VM with verified stopped state.
 It uses the signed builder's advertised `export-boot` operation.
@@ -157,10 +190,92 @@ The bounded export contains fixed boot files and validated digests, bound to
 the current run, installation and GPT disk identity. Artifacts stay under
 `vm/native-boot-<run>`; `vm/promotion.json` records `exporting`,
 `export-failed` or `boot-inputs-verified`, while VM state remains stopped.
-The separate entry for native boot preserves the installed root/ostree options. A successful
-export still returns **not armed**: it does not write the ESP/BCD, prove Secure
-Boot/hardware readiness, or establish a native login. VM execution, filesystem
-immutability and same-image native boot still need real runtime acceptance.
+The separate entry for native boot keeps the installed root/ostree options.
+An export alone does not change the ESP or BCD.
+
+Arming (`armVMNativeBoot`) follows a verified export. It does these steps:
+
+1. It checks the export again: digests, run, installation, disk and the
+   Windows volume.
+2. It needs firmware trust for the Microsoft CA that signed the image's
+   shim, with the same refusals as an install. A Secured-core PC that
+   trusts only Windows gets a plain-language refusal.
+3. It turns off Fast Startup and hibernation.
+4. It stages the plan from `vm_promotion_esp.go` through the ESP
+   ownership guard. The image's shim, GRUB and MokManager go in
+   `EFI\<vendor>`. The kernel and native initramfs go in
+   `EFI\wootc\promotion`. A `grub.cfg` also has a Windows entry.
+5. Some catalog images have `mokEnroll`. Under Secure Boot, arming asks
+   MokManager to enroll their certificates (`MokNew`, `MokAuth`), except
+   the keys that MokListRT already holds. MokManager asks the person to
+   confirm at the next boot. That one screen cannot be automated.
+   The `native-promotion-mok` job in `windows-vm-native-promotion.yml`
+   tests this path with Bluefin. It queues the app's own request in the
+   Secure Boot NVRAM and answers MokManager with QMP key presses. The
+   native boot must then run the kernel that the image key signs, with
+   lockdown on. `windows-mok-firmware.yml` covers the write from
+   Windows. On a hosted Windows runner, `queueMOKEnrollment` writes the
+   request to the UEFI variables. The test reads both variables back,
+   compares them with the request bytes, and deletes them. Run
+   46959737137 passed on UEFI firmware with Secure Boot off.
+6. It arms a one-time boot through the install's BCD transaction.
+
+Windows stays the default boot. A refused chain or any later restart
+starts Windows. `root.disk` does not change. `vm/promotion.json` then
+records `armed`, the EFI path and the number of queued keys. Real runtime
+acceptance on Windows hardware is still necessary.
+
+#### Open design: updates and PCs without virtualization
+
+An update in Linux changes the installed kernel and deployment. The
+exported kernel and native initramfs on the ESP then do not match the
+system. The deployer's `wootc-esp-sync` copies the system's own
+initramfs, and that initramfs cannot attach `root.disk`. So a promoted
+install needs another refresh. The proposed refresh: before each armed
+native boot, Windows runs the read-only export again if the installed
+deployment changed. The image and `root.disk` stay unchanged, and no
+Linux service writes to the Windows ESP.
+
+Some PCs have hardware virtualization turned off in their firmware.
+Others do not use the hypervisor feature of Windows. The preparation
+can then run under software emulation, then boot natively. The VM window
+stays hardware-only.
+
+The `helper-under-emulation` job measures the time
+of that preparation. On a hosted runner with 4 vCPUs, run 46774277181
+measured the Bonito install at 2779 seconds and the export at 193 seconds.
+With KVM, the same run measured 358 seconds and 43 seconds. The emulated
+preparation is slow, but it completes.
+
+`tests/vm-native/run-native-promotion.sh` tests this chain on Linux KVM,
+without Windows. The workflow is `windows-vm-native-promotion.yml`.
+The helper installs a stock image and exports its boot inputs. The harness
+copies `root.disk` into an NTFS volume. Then it boots the disk in a VM,
+natively from NTFS with the exported entry, and in a VM again.
+
+The export also carries the image's own signed boot chain: the
+Microsoft-signed shim, and the GRUB and MokManager of the distribution.
+It also carries up to eight certificates that the image signs its own
+modules with. The native boot uses that chain with Secure Boot on. The
+firmware loads the shim, the shim loads GRUB, and GRUB loads the kernel
+and native initramfs from the ESP. `vm_promotion_esp.go` makes that ESP
+plan for Windows arming.
+
+A test unit in the guest records each boot. The harness needs the same
+account and nonce in all three records. The native boot must have Secure
+Boot on and must leave a clean NTFS volume. This proves the boot chain, not
+Windows arming or a Windows-hosted VM.
+
+The guest cannot read the `SecureBoot` variable from its service. So the
+harness reads the kernel lockdown mode. Fedora kernels lock down only when
+the firmware reports Secure Boot. The VM boot must show `[none]` as the
+control, and the native boot must show `[integrity]` or `[confidentiality]`.
+
+Run 46809564425 passed all three boots with Bonito. The native boot went
+through the Fedora shim and GRUB with Secure Boot on, and the kernel showed
+`[integrity]`. All three records show the account `tuna`. The native and the
+second VM boot show the nonce of the first VM boot. The NTFS volume was clean
+after the native boot.
 
 ## Required runtime acceptance (not supplied by the helper receipt)
 
@@ -181,9 +296,9 @@ Keep the account and disk disposable, not a user's live PC.
 4. `BootInVM` must reuse the same disk path/GPT identity and firmware variables.
    Reopen the nonce/preference graphically. Confirm Windows boot identity and
    boot configuration did not change: this must not need a host native reboot.
-5. Current native promotion may export boot inputs, but must report **not armed**.
-   It must leave BCD/ESP and bytes on the target disk unchanged.
-   A future positive gate for promotion needs native login into the **same installed system**.
+5. Native promotion arms a one-time boot and must leave the bytes of the
+   target disk unchanged. Its gate needs a native login into the **same
+   installed system**.
    Read the VM nonce/preference, then create a second native nonce.
    Return cleanly to Windows, launch the VM again, and read both markers.
    Do not mark that gate passed from export or a redeployed image.

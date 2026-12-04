@@ -259,16 +259,21 @@ def reconnect(path=SOCKET, attempts=3, settle=3.0, timeout=10.0, log=None):
     return False
 
 
-def powershell(agent, command):
+def powershell(agent, command, exec_timeout=None):
     return agent.exec(
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
         ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+        exec_timeout=exec_timeout,
     )
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", default=SOCKET)
+    # How long powershell/exec wait for the guest process; default: the
+    # 60-second socket timeout. Long guest steps (unpacking a runtime, a
+    # boot export) pass more.
+    parser.add_argument("--exec-timeout", type=float, default=None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("ping")
     sub.add_parser("info")
@@ -336,12 +341,12 @@ def main():
             agent.write_file(args.local_path, args.guest_path)
             return 0
         if args.command == "powershell":
-            code, stdout, stderr = powershell(agent, args.script)
+            code, stdout, stderr = powershell(agent, args.script, args.exec_timeout)
             sys.stdout.buffer.write(stdout)
             sys.stderr.buffer.write(stderr)
             return code
         if args.command == "exec":
-            code, stdout, stderr = agent.exec(args.path, args.args)
+            code, stdout, stderr = agent.exec(args.path, args.args, args.exec_timeout)
             sys.stdout.buffer.write(stdout)
             sys.stderr.buffer.write(stderr)
             return code

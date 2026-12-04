@@ -66,6 +66,19 @@ func vmDiskDrive(path string) string {
 	return "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=virtio"
 }
 
+// vmHelperDisk attaches an image file to the helper VM as a VirtIO disk with
+// a serial number the helper checks (wootc-root, wootc-scratch). The serial
+// belongs on the device: current QEMU refuses `serial=` on -drive ("Block
+// format 'raw' does not support the option 'serial'", hosted run
+// 46737918210), and the bundled Windows QEMU is current.
+func vmHelperDisk(path, serial string, readonly bool) []string {
+	drive := "file=" + strings.ReplaceAll(path, ",", ",,") + ",format=raw,if=none,id=" + serial
+	if readonly {
+		drive += ",readonly=on"
+	}
+	return []string{"-drive", drive, "-device", "virtio-blk-pci,drive=" + serial + ",serial=" + serial}
+}
+
 func builderStepMessage(step string) string {
 	switch step {
 	case "pulling":
@@ -76,4 +89,27 @@ func builderStepMessage(step string) string {
 		return "Finishing up…"
 	}
 	return step
+}
+
+// vmAccelerator picks how QEMU runs. The Linux window needs WHPX. A one-time
+// preparation (install, boot export) may fall back to software emulation on
+// a PC without hardware virtualization: about 50 minutes instead of 6 in the
+// hosted measurements, but no BIOS change and no Windows feature to enable.
+func vmAccelerator(whpx, preparation bool) string {
+	switch {
+	case whpx:
+		return "whpx"
+	case preparation:
+		return "tcg"
+	}
+	return ""
+}
+
+// vmProbeAccelerator is the exact -accel value of the execution probe, the
+// same mode the run itself uses.
+func vmProbeAccelerator(accelerator string) string {
+	if accelerator == "tcg" {
+		return "tcg"
+	}
+	return "whpx,kernel-irqchip=off"
 }

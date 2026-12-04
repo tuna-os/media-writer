@@ -70,3 +70,32 @@ func (a *App) InstallVMRuntime() error {
 	}()
 	return nil
 }
+
+// installVMRuntimeArchive installs a runtime archive already on this PC
+// through the same verified install as InstallVMRuntime: the archive must
+// match sha256, its inner manifest must carry this build's signature, and
+// the files land in the protected state tree. Only the download is skipped,
+// for offline and managed deployments.
+func (a *App) installVMRuntimeArchive(archive, sha256 string) error {
+	if previewMode() {
+		return fmt.Errorf("runtime installation is unavailable in the UI test harness")
+	}
+	root := wootcDir()
+	if err := prepareTrustedStateTree(root); err != nil {
+		return err
+	}
+	release, err := acquireVMLock(managedVMRootDisk())
+	if err != nil {
+		return err
+	}
+	defer release()
+	if _, err := os.Lstat(filepath.Join(root, "qemu")); !os.IsNotExist(err) {
+		return fmt.Errorf("a VM runtime directory already exists; preserve it for verification or repair")
+	}
+	if err := cleanupVMRuntimeStaging(root); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	return runtimebundle.Install(ctx, archive, root, sha256, artifactPublicKey)
+}

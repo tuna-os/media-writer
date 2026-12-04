@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -24,21 +25,53 @@ type vmPromotionRecord struct {
 	RunID         string `json:"runId"`
 	Phase         string `json:"phase"`
 	ExportPath    string `json:"exportPath,omitempty"`
-	Error         string `json:"error,omitempty"`
-	UpdatedAt     string `json:"updatedAt"`
+	// Set when native boot is armed: the EFI path BCD boots once, and how
+	// many Machine Owner Keys wait for confirmation at that boot.
+	EFIPath   string `json:"efiPath,omitempty"`
+	MOKQueued int    `json:"mokQueued,omitempty"`
+	Error     string `json:"error,omitempty"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 type vmBootExportManifest struct {
-	SchemaVersion         int               `json:"schemaVersion"`
-	RunID                 string            `json:"runId"`
-	InstallID             string            `json:"installId"`
-	Image                 string            `json:"image"`
-	DiskID                string            `json:"diskId"`
-	RootUUID              string            `json:"rootUuid"`
-	KernelVersion         string            `json:"kernelVersion"`
-	NativeReady           bool              `json:"nativeReady"`
-	NativeClosurePrepared bool              `json:"nativeClosurePrepared"`
-	Files                 map[string]string `json:"files"`
+	SchemaVersion         int    `json:"schemaVersion"`
+	RunID                 string `json:"runId"`
+	InstallID             string `json:"installId"`
+	Image                 string `json:"image"`
+	DiskID                string `json:"diskId"`
+	RootUUID              string `json:"rootUuid"`
+	KernelVersion         string `json:"kernelVersion"`
+	NativeReady           bool   `json:"nativeReady"`
+	NativeClosurePrepared bool   `json:"nativeClosurePrepared"`
+	// EFIVendor names the image's EFI directory when the export carries the
+	// image's own signed chain (shim, GRUB, MokManager). Exports from an
+	// older helper have no chain and no field.
+	EFIVendor string            `json:"efiVendor,omitempty"`
+	Files     map[string]string `json:"files"`
+}
+
+var (
+	vmBootExportRequired = []string{"entry.conf", "kernel", "initramfs", "native-initramfs"}
+	vmBootExportOptional = []string{"shimx64.efi", "grubx64.efi", "mmx64.efi",
+		"mok-0.der", "mok-1.der", "mok-2.der", "mok-3.der", "mok-4.der", "mok-5.der", "mok-6.der", "mok-7.der"}
+	vmEFIVendorPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+)
+
+// SignedChain reports whether this export can boot under Secure Boot through
+// the image's own shim and GRUB.
+func (m vmBootExportManifest) SignedChain() bool {
+	return m.EFIVendor != "" && m.Files["shimx64.efi"] != "" && m.Files["grubx64.efi"] != ""
+}
+
+// MOKCertificates lists the exported certificate members, in name order.
+func (m vmBootExportManifest) MOKCertificates() []string {
+	var names []string
+	for _, name := range vmBootExportOptional {
+		if strings.HasPrefix(name, "mok-") && m.Files[name] != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func writeVMPromotionRecord(path string, record vmPromotionRecord) error {
@@ -83,11 +116,14 @@ func cleanupVMPromotionStaging(root string) error {
 	return nil
 }
 
-// Only this fixed five-file transport is accepted. No guest path, link, device,
-// executable name or archive metadata is allowed to select a host destination.
+// Only this fixed set of member names is accepted. No guest path, link,
+// device, executable name or archive metadata selects a host destination.
 func unpackVMBootExport(source io.Reader, destination string, expected VMState, hostUUID string) (vmBootExportManifest, error) {
 	var manifest vmBootExportManifest
-	allowed := map[string]bool{"manifest.json": true, "entry.conf": true, "kernel": true, "initramfs": true, "native-initramfs": true}
+	allowed := map[string]bool{"manifest.json": true}
+	for _, name := range append(append([]string{}, vmBootExportRequired...), vmBootExportOptional...) {
+		allowed[name] = true
+	}
 	observed := map[string]string{}
 	archive := tar.NewReader(io.LimitReader(source, vmBootExportLimit+1))
 	var total int64
@@ -102,7 +138,7 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 		if !allowed[header.Name] || observed[header.Name] != "" || header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > vmBootExportLimit-total {
 			return manifest, fmt.Errorf("invalid installed boot export member")
 		}
-		if (header.Name == "manifest.json" || header.Name == "entry.conf") && header.Size > 64<<10 {
+		if (header.Name == "manifest.json" || header.Name == "entry.conf" || strings.HasSuffix(header.Name, ".der")) && header.Size > 64<<10 {
 			return manifest, fmt.Errorf("boot export metadata exceeds bound")
 		}
 		total += header.Size
@@ -124,27 +160,41 @@ func unpackVMBootExport(source io.Reader, destination string, expected VMState, 
 		}
 		observed[header.Name] = fmt.Sprintf("%x", hash.Sum(nil))
 	}
-	if len(observed) != len(allowed) {
+	if observed["manifest.json"] == "" {
 		return manifest, fmt.Errorf("installed boot export is incomplete")
+	}
+	for _, name := range vmBootExportRequired {
+		if observed[name] == "" {
+			return manifest, fmt.Errorf("installed boot export is incomplete")
+		}
 	}
 	data, err := os.ReadFile(filepath.Join(destination, "manifest.json"))
 	if err != nil {
 		return manifest, err
 	}
 	fields, err := decodeQMPObject(data)
-	if err != nil || len(fields) != 10 || !bytes.Equal(bytes.TrimSpace(fields["nativeReady"]), []byte("false")) || !bytes.Equal(bytes.TrimSpace(fields["nativeClosurePrepared"]), []byte("true")) {
+	// 10 fields from a helper without the signed chain, 11 with efiVendor.
+	if err != nil || (len(fields) != 10 && len(fields) != 11) || !bytes.Equal(bytes.TrimSpace(fields["nativeReady"]), []byte("false")) || !bytes.Equal(bytes.TrimSpace(fields["nativeClosurePrepared"]), []byte("true")) {
 		return manifest, fmt.Errorf("invalid installed boot export manifest")
 	}
 	if err := strictQMPDecode(data, &manifest); err != nil {
 		return manifest, err
 	}
-	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || !vmGuestUUID.MatchString(manifest.RootUUID) || manifest.KernelVersion == "" || manifest.NativeReady || !manifest.NativeClosurePrepared || len(manifest.Files) != 4 {
+	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || !vmGuestUUID.MatchString(manifest.RootUUID) || manifest.KernelVersion == "" || manifest.NativeReady || !manifest.NativeClosurePrepared || len(manifest.Files) != len(observed)-1 {
 		return manifest, fmt.Errorf("installed boot export identity or scope mismatch")
 	}
-	for name := range allowed {
-		if name != "manifest.json" && manifest.Files[name] != observed[name] {
+	for name, digest := range observed {
+		if name != "manifest.json" && manifest.Files[name] != digest {
 			return manifest, fmt.Errorf("installed boot export digest mismatch: %s", name)
 		}
+	}
+	// A chain is shim and GRUB from one named vendor directory, or nothing.
+	hasShim, hasGrub := observed["shimx64.efi"] != "", observed["grubx64.efi"] != ""
+	if hasShim != hasGrub || (observed["mmx64.efi"] != "" && !hasShim) {
+		return manifest, fmt.Errorf("installed boot export has a partial signed boot chain")
+	}
+	if hasShim != (manifest.EFIVendor != "") || (manifest.EFIVendor != "" && !vmEFIVendorPattern.MatchString(manifest.EFIVendor)) {
+		return manifest, fmt.Errorf("installed boot export names an invalid EFI vendor")
 	}
 	entry, err := os.ReadFile(filepath.Join(destination, "entry.conf"))
 	if err != nil {
@@ -204,4 +254,70 @@ func vmNativeBootEntry(generic, rootUUID, hostUUID string) (string, error) {
 		return "", fmt.Errorf("generic boot entry has no measured root UUID")
 	}
 	return "title wootc native (same installed system)\nlinux /EFI/wootc/promotion/kernel\ninitrd /EFI/wootc/promotion/native-initramfs\noptions " + options + " wootc.host_uuid=" + strings.ToUpper(hostUUID) + " loop=/wootc/disks/root.disk\n", nil
+}
+
+// readVerifiedVMBootExport re-reads a published export at arm time. The
+// files sat on the Windows volume since export, so their digests, the
+// manifest identity and the host volume are checked again before any of
+// them reaches the ESP. The native entry is derived again rather than read.
+func readVerifiedVMBootExport(dir string, expected VMState, hostUUID string) (vmBootExportManifest, string, error) {
+	var manifest vmBootExportManifest
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return manifest, "", err
+	}
+	if len(data) > 64<<10 {
+		return manifest, "", fmt.Errorf("boot export metadata exceeds bound")
+	}
+	if err := strictQMPDecode(data, &manifest); err != nil {
+		return manifest, "", err
+	}
+	if manifest.SchemaVersion != 1 || manifest.RunID != expected.RunID || manifest.InstallID != expected.InstallID || manifest.DiskID != expected.DiskID || manifest.Image != expected.Image || manifest.NativeReady || !manifest.NativeClosurePrepared {
+		return manifest, "", fmt.Errorf("verified boot inputs belong to another installation or run")
+	}
+	allowed := map[string]bool{}
+	for _, name := range append(append([]string{}, vmBootExportRequired...), vmBootExportOptional...) {
+		allowed[name] = true
+	}
+	for _, name := range vmBootExportRequired {
+		if manifest.Files[name] == "" {
+			return manifest, "", fmt.Errorf("verified boot inputs are incomplete")
+		}
+	}
+	for name, want := range manifest.Files {
+		if !allowed[name] {
+			return manifest, "", fmt.Errorf("verified boot inputs name an unexpected file")
+		}
+		got, err := hashFile(filepath.Join(dir, name))
+		if err != nil || got != want {
+			return manifest, "", fmt.Errorf("verified boot input %s changed since export", name)
+		}
+	}
+	entry, err := os.ReadFile(filepath.Join(dir, "entry.conf"))
+	if err != nil {
+		return manifest, "", err
+	}
+	native, err := vmNativeBootEntry(string(entry), manifest.RootUUID, hostUUID)
+	if err != nil {
+		return manifest, "", err
+	}
+	return manifest, native, nil
+}
+
+func readVMPromotionRecord(path string) (vmPromotionRecord, error) {
+	var record vmPromotionRecord
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return record, err
+	}
+	if len(data) > 64<<10 {
+		return record, fmt.Errorf("promotion record exceeds bound")
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		return record, err
+	}
+	if record.SchemaVersion != 1 {
+		return record, fmt.Errorf("unsupported promotion record")
+	}
+	return record, nil
 }

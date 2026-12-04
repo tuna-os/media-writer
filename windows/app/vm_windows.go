@@ -44,7 +44,7 @@ func (a *App) GetVMCapability() VMCapability {
 	if state.Phase != vmReady && state.Phase != vmStopped {
 		return VMCapability{DiskPath: state.DiskPath, Reason: "No verified, stopped VM installation is ready. " + state.Error}
 	}
-	cap := a.vmRuntimeCapability()
+	cap := a.vmRuntimeCapability(false)
 	cap.DiskPath = state.DiskPath
 	if cap.Available {
 		cap = a.probeVMRuntime(cap)
@@ -57,13 +57,6 @@ func findQEMU() (string, bool) {
 		return qemuExe(), true
 	}
 	return "", false // never execute an arbitrary elevated binary from PATH
-}
-
-func availableAccelerator() string {
-	if whpxAvailable() {
-		return "whpx"
-	}
-	return ""
 }
 
 // BootInVM launches QEMU on the installed root.disk in its own window
@@ -113,7 +106,9 @@ func builderInitrd() string { return filepath.Join(qemuDir(), "builder-initramfs
 // VM-first is the required product direction (ADR 0004). Current standard
 // releases still lack a proven runtime/builder bundle, so this capability must
 // remain unavailable unless those assets are actually present.
-func (a *App) vmRuntimeCapability() VMCapability {
+// preparation allows software emulation (vmAccelerator); the Linux window
+// does not.
+func (a *App) vmRuntimeCapability(preparation bool) VMCapability {
 	if previewMode() {
 		return VMCapability{Reason: "VM execution is unavailable in the UI test harness."}
 	}
@@ -144,7 +139,7 @@ func (a *App) vmRuntimeCapability() VMCapability {
 		cap.Reason = err.Error()
 		return cap
 	}
-	if acc := availableAccelerator(); acc != "" {
+	if acc := vmAccelerator(whpxAvailable(), preparation); acc != "" {
 		cap.Available = true
 		cap.Accelerator = acc
 	} else {
@@ -154,7 +149,7 @@ func (a *App) vmRuntimeCapability() VMCapability {
 }
 
 func (a *App) GetFreshVMCapability() VMCapability {
-	cap := a.vmRuntimeCapability()
+	cap := a.vmRuntimeCapability(true)
 	if getSystemInfo().RAMGB < 6 {
 		cap.Available = false
 		cap.Reason = "This preparation profile needs at least 6 GB RAM so Windows retains memory. A lighter profile is not verified yet."
@@ -269,6 +264,13 @@ func (a *App) PrepareVM(cfg VMInstallConfig) error {
 		if err == nil {
 			err = ctx.Err()
 		}
+		if err == nil && cap.Accelerator == "tcg" {
+			// Prepared under software emulation: this PC cannot show the
+			// Linux window, so the system is ready for a native start.
+			release()
+			a.emitVM(VMEvent{Stage: "prepared", Message: "Linux is ready. This PC cannot show it in a window; it starts when you restart into it."})
+			return
+		}
 		if err == nil {
 			err = a.launchManagedDesktop(cap, state, release)
 		}
@@ -340,13 +342,14 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 		"-kernel", builderKernel(), "-initrd", builderInitrd(),
 		"-append", "console=ttyS0 quiet wootc.image=" + state.Image + " wootc.run_id=" + state.RunID + " wootc.install_id=" + state.InstallID + " wootc.account_mode=create",
 		"-fw_cfg", "name=opt/wootc/install,file=" + qemuEscape(accountPath),
-		"-drive", vmDiskDrive(state.DiskPath) + ",serial=wootc-root",
-		"-drive", vmDiskDrive(filepath.Join(previewDir(), "scratch.disk")) + ",serial=wootc-scratch",
 		"-nic", "user", "-chardev", "file,id=ipc,path=" + qemuEscape(logPath), "-device", "virtio-serial",
 		"-device", "virtserialport,chardev=ipc,name=wootc.ipc", "-serial", "file:" + serialPath}
+	// Target first, then scratch: the helper finds them as vda and vdb.
+	args = append(args, vmHelperDisk(state.DiskPath, "wootc-root", false)...)
+	args = append(args, vmHelperDisk(filepath.Join(previewDir(), "scratch.disk"), "wootc-scratch", false)...)
 	cmd := exec.CommandContext(ctx, cap.QEMUPath, args...)
-	cmd.Dir = filepath.Dir(cap.QEMUPath)
-	cmd.Env = vmProcessEnvironment(cmd.Dir, previewDir())
+	cmd.Dir = previewDir() // never qemuDir(): see newVMProbeCommand
+	cmd.Env = vmProcessEnvironment(filepath.Dir(cap.QEMUPath), previewDir())
 	cmd.SysProcAttr = vmProcessAttributes()
 	stderr, err := os.OpenFile(filepath.Join(previewDir(), state.RunID+"-builder-error.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -364,7 +367,15 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 		return err
 	}
 	defer job.Close()
-	if err = cmd.Wait(); err != nil {
+	stopProgress, progressDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(progressDone)
+		followBuilderProgress(logPath, 2*time.Second, stopProgress, a.emitVM)
+	}()
+	err = cmd.Wait()
+	close(stopProgress)
+	<-progressDone
+	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
@@ -386,14 +397,16 @@ func (a *App) runBuilderVM(ctx context.Context, cap VMCapability, state *VMState
 	return nil
 }
 
-// InstallPreviewForReal prepares target-matched native inputs without modifying
-// the VM image. Arming a host boot remains gated on the independent native
-// hardware, encryption, trust, recovery and same-image acceptance checks.
+// InstallPreviewForReal promotes the stopped VM's installed system to native
+// boot: it exports target-matched boot inputs without modifying the VM
+// image, then arms a one-time boot of them through the image's own signed
+// chain (armVMNativeBoot). Windows stays the default boot; the person
+// restarts when ready.
 func (a *App) InstallPreviewForReal(cfg InstallConfig) error {
 	if err := a.prepareVMNativeExport(); err != nil {
 		return err
 	}
-	return fmt.Errorf("native boot inputs are exported and verified; native promotion is not armed: host storage, Secure Boot and recovery checks still need a verified handoff")
+	return a.armVMNativeBoot()
 }
 
 func haxmAvailable() bool {

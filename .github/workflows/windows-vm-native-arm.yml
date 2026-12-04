@@ -1,0 +1,39 @@
+name: VM-native arming (hosted Windows)
+
+# The deployer-less product path through the real app in a Windows 11 guest
+# with Secure Boot on: wootc.exe vm prepare, wootc.exe vm promote, a restart
+# into Linux from C:\wootc\disks\root.disk, and Windows back by itself.
+# See windows/tests/e2e/lib/vm-native-lane.sh and windows/docs/managed-vm.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'bootc image the app prepares and promotes'
+        default: 'ghcr.io/tuna-os/bonito:gnome'
+        type: string
+  pull_request:
+    paths:
+      - 'windows/tests/e2e/lib/vm-native-lane.sh'
+      - 'windows/app/headless_vm.go'
+      - 'windows/app/vm_promotion*.go'
+      - 'windows/app/mok*.go'
+      - '.github/workflows/windows-vm-native-arm.yml'
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm:
+    name: vm-native arming
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image: ${{ inputs.image || 'ghcr.io/tuna-os/bonito:gnome' }}
+      case_name: vm-native-arm
+      vm_native: true

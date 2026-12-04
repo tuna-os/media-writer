@@ -51,3 +51,7 @@ func (a *App) PrepareVM(cfg VMInstallConfig) error {
 func (a *App) InstallVMRuntime() error {
 	return fmt.Errorf("the VM runtime is only available on Windows")
 }
+
+func (a *App) installVMRuntimeArchive(archive, sha256 string) error {
+	return fmt.Errorf("the VM runtime is only available on Windows")
+}

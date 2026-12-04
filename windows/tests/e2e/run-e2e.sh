@@ -108,6 +108,7 @@ FIRMWARE_DB="${WOOTC_E2E_FIRMWARE_DB:-}"
 GUI_FRONTEND="${WOOTC_E2E_GUI_FRONTEND:-native}"
 GUI_FRONTEND_EXPLICIT="${WOOTC_E2E_GUI_FRONTEND:+1}"
 OFFLINE=false
+VM_NATIVE=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -119,6 +120,7 @@ for arg in "$@"; do
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
+        --vm-native)    VM_NATIVE=true ;;  # deployer-less: app prepare + promote, native boot (lib/vm-native-lane.sh)
         # Concurrent-runner slot: gives this run its own container name and
         # storage dir so N VMs can share one host (run-matrix --jobs). Passed
         # as a =flag so it is visible in the process cmdline — the matrix
@@ -129,6 +131,12 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
+# Preparation reserves 88 GiB on C: (two sparse 40 GiB disks + 8 GiB for
+# Windows), and its 3 GiB helper needs the app's 6 GB RAM floor to pass.
+if [ "${VM_NATIVE:-false}" = true ]; then
+    export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-120G}"
+    export WOOTC_E2E_RAM_SIZE="${WOOTC_E2E_RAM_SIZE:-8G}"
+fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -155,6 +163,9 @@ WOOTC_RESULT_LEDGER="${TMPDIR:-/tmp}/wootc-e2e-results.$$.jsonl"
 RESULT_SCENARIO=full-cycle
 if [ "${RUN_PHASE3:-false}" = true ]; then RESULT_SCENARIO=native-cycle; fi
 if [ "$RECOVERY_CHECK" = true ]; then RESULT_SCENARIO=recovery; fi
+# The deployer-less lane never records the OEM install's assertions (run
+# 46886544899 passed every lane check and still finished inconclusive).
+if [ "${VM_NATIVE:-false}" = true ]; then RESULT_SCENARIO=vm-native; fi
 # GUI_PROCESS is the frontend's process name in the guest: the single-instance
 # proof, the crash checks and the post-mortem all count THAT process, so a
 # native run in which the Wails app answered (or vice versa) cannot pass.
@@ -2736,6 +2747,21 @@ fi
 # state so the dispatched run is the only writer.
 reset_oem_attempt
 wootc_layer_reset_observed
+
+# Deployer-less lane: the app prepares Linux in a helper VM and arms a native
+# boot of the same root.disk. It replaces the OEM install entirely.
+if [ "${VM_NATIVE:-false}" = true ]; then
+    # shellcheck source=tests/e2e/lib/vm-native-lane.sh
+    source "$SCRIPT_DIR/lib/vm-native-lane.sh"
+    vm_native_lane
+    if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
+        fail "vm-native: failures were recorded during this run"
+        sed 's/^/  - /' "$WOOTC_FAILURE_LEDGER" >&2
+        exit 1
+    fi
+    wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "$VIDEO_DIR/.passed" "$IMAGE_REF" || exit 1
+    exit 0
+fi
 
 # The app's preflight REFUSES to migrate a machine that is mid-servicing, and
 # it is right to: a staged servicing operation can rewrite boot configuration

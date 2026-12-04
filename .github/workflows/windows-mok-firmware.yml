@@ -1,0 +1,56 @@
+name: MOK request on Windows firmware
+on:
+  pull_request:
+    paths:
+      - 'windows/app/mok*.go'
+      - 'windows/app/go.mod'
+      - 'windows/app/go.sum'
+      - '.github/workflows/windows-mok-firmware.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: windows/app
+
+jobs:
+  firmware:
+    name: The app queues a MOK request in real UEFI variables
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: windows/app/go.mod
+          cache-dependency-path: windows/app/go.sum
+      - name: Firmware facts
+        shell: powershell
+        run: |
+          Write-Output ("firmware=" + $env:firmware_type)
+          try { Write-Output ("secureboot=" + (Confirm-SecureBootUEFI)) } catch { Write-Output ("secureboot=unknown " + $_.Exception.Message) }
+      - name: Queue, read back and withdraw the request
+        shell: powershell
+        env:
+          CGO_ENABLED: '0'
+          WOOTC_MOK_FIRMWARE: '1'
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force ..\out\mok-firmware | Out-Null
+          $env:WOOTC_MOK_FIRMWARE_OUT = (Resolve-Path ..\out\mok-firmware).Path + '\mok-request.txt'
+          go test -count=1 -v -run 'TestQueueMOKEnrollmentOnFirmware|TestMOKRequest' .
+          if ($LASTEXITCODE -ne 0) { throw 'MOK firmware test failed' }
+          Select-String -Path ..\out\mok-firmware\mok-request.txt -Pattern 'MokNew','MokAuth'
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mok-firmware
+          path: windows/out/mok-firmware/
+          if-no-files-found: warn

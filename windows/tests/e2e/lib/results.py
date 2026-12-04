@@ -18,6 +18,9 @@ REQUIRED = {
     # Firmware that trusts no third-party CA (#322): the pass is a refusal in
     # words AND proof that nothing was written, never a completed install.
     'secure-boot-refusal': {'secure-boot-refused', 'secure-boot-untouched'},
+    # Deployer-less lane (lib/vm-native-lane.sh): app prepare and promote,
+    # native boot of root.disk under Secure Boot, Windows back by itself.
+    'vm-native': {'vmn-staged', 'vmn-prepared', 'vmn-armed', 'vmn-grub', 'vmn-windows-back', 'vmn-native-journal'},
 }
 # native-shell-unelevated and native-engine-elevated: an unelevated native
 # run's integrity split (tests/e2e/lib/gui-native.sh).

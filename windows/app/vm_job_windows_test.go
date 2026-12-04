@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +63,10 @@ func TestVMEnvironmentDoesNotInheritUserPluginPaths(t *testing.T) {
 		if strings.Contains(value, "attacker") {
 			t.Fatalf("inherited user search override: %s", value)
 		}
+	}
+	// Without SystemDrive, shell components write "%SystemDrive%\ProgramData\..."
+	// under QEMU's working directory (run 46844041099).
+	if !slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(v, "SystemDrive=") && len(v) > len("SystemDrive=") }) {
+		t.Fatal("QEMU environment has no SystemDrive")
 	}
 }

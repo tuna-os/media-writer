@@ -20,7 +20,7 @@ func (a *App) probeVMRuntime(cap VMCapability) VMCapability {
 		cap.Reason = "The runtime manifest disappeared before the execution check."
 		return cap
 	}
-	key := fmt.Sprintf("%s:%x", cap.QEMUPath, sha256.Sum256(manifest))
+	key := fmt.Sprintf("%s:%s:%x", cap.QEMUPath, cap.Accelerator, sha256.Sum256(manifest))
 	result := a.vmProbeResult
 	if a.vmProbeKey != key || time.Since(a.vmProbeAt) > time.Minute {
 		result = a.executeVMProbe(cap)
@@ -52,7 +52,7 @@ func (a *App) executeVMProbe(cap VMCapability) vmExecutionProbeResult {
 		return failed
 	}
 	serial := filepath.Join(dir, "serial.log")
-	accelerator := "whpx,kernel-irqchip=off"
+	accelerator := vmProbeAccelerator(cap.Accelerator)
 	cmd := newVMProbeCommand(cap.QEMUPath, dir, "-machine", "q35", "-accel", accelerator, "-cpu", "max", "-smp", "1", "-m", "128", "-display", "none", "-monitor", "none", "-serial", "file:"+serial, "-drive", "file="+qemuEscape(disk)+",format=raw,if=floppy,readonly=on", "-boot", "a")
 	cmd.Env = vmProcessEnvironment(qemuDir(), dir)
 	cmd.SysProcAttr = vmProcessAttributes()
