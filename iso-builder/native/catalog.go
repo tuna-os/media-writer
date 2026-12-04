@@ -52,11 +52,14 @@ type variantMeta struct {
 	name string
 }
 
+// pickerVariantOrder must list the same ids, names and order as the "base"
+// facet in app/public/builder-config.json: catalog_variants_test.go compares
+// the two pickers.
 var pickerVariantOrder = []variantMeta{
-	{id: "yellowfin", name: "AlmaLinux Kitten 10 (flagship)"},
 	{id: "bonito", name: "Fedora 44"},
+	{id: "yellowfin", name: "AlmaLinux Kitten 10"},
 	{id: "sailfin", name: "openSUSE Tumbleweed"},
-	{id: "flounder", name: "Debian 13 Trixie"},
+	{id: "flounder", name: "Debian 13 (Trixie)"},
 	{id: "grouper", name: "Ubuntu 26.04"},
 	{id: "marlin", name: "Arch Linux"},
 	{id: "skipjack", name: "CentOS Stream 10"},
