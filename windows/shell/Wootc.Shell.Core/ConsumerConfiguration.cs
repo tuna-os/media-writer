@@ -35,6 +35,8 @@ public sealed class InstallDriveMapping
     // Null: the directive did not name it, and the form keeps its default.
     public bool? WindowsLook { get; init; }
     public IReadOnlyList<string>? Flatpaks { get; init; }
+    // Null: the directive did not name it, and "Replace Windows" stays off.
+    public bool? ReplaceWindows { get; init; }
     public override string ToString() => "Native install directive (private configuration omitted)";
 }
 
@@ -346,6 +348,7 @@ public sealed class ConsumerConfiguration
         Encryption = directive.Encryption.Length == 0 ? "none" : directive.Encryption;
         LuksPassphrase = directive.LuksPassphrase;
         WindowsLook = directive.WindowsLook ?? catalogue!.Defaults.WindowsLook;
+        ReplaceWindows = directive.ReplaceWindows ?? false;
         selectedApps.Clear();
         selectedApps.UnionWith(requestedApps);
         // Mapping a directive is not an Install click or a backend mutation.

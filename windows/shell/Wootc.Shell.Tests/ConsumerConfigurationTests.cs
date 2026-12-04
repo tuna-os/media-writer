@@ -453,4 +453,27 @@ public sealed class ConsumerConfigurationTests
         model.ApplyCatalogue(Catalogue());
         Assert.False(model.ReplaceWindows);
     }
+
+    // A drive directive sets "Replace Windows" as a person's checkbox does,
+    // and one that does not name it leaves it off.
+    [Fact]
+    public void ADriveDirectiveSetsReplaceWindows()
+    {
+        var absent = CompleteWithApps();
+        absent.ReplaceWindows = true;
+        Assert.True(absent.ApplyDriveMapping(Directive(), "hosted-current").Mapped);
+        Assert.False(absent.ReplaceWindows);
+        Assert.False(absent.CreateDraft().ReplaceWindows);
+
+        var named = CompleteWithApps();
+        var directive = Directive();
+        Assert.True(named.ApplyDriveMapping(new InstallDriveMapping
+        {
+            SchemaVersion = 1, RunId = directive.RunId, DirectiveId = directive.DirectiveId, Action = "install", ImageRef = Reference,
+            Username = "fixture", Password = "public fixture password", Hostname = "fixture-pc", StorageId = StorageId,
+            ReplaceWindows = true,
+        }, "hosted-current").Mapped);
+        Assert.True(named.ReplaceWindows);
+        Assert.True(named.CreateDraft().ReplaceWindows);
+    }
 }

@@ -100,6 +100,10 @@ Windows stays, and `root.disk` stays on its drive.
 - Status: unproven. Only the tests ran, and they replace the storage commands
   with mocks. No `windows-e2e` cell has measured C: before and after on a real
   Windows VM.
+- The proof cell is the `replace_windows` input of `windows-e2e-nightly.yml`,
+  with `gui_install`. The cell does a full Windows install on a 160G disk. It
+  checks C: and the two partitions after the install. Then it runs the
+  uninstaller with `-remove-partition` and checks that C: has its earlier size.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 
