@@ -1,6 +1,6 @@
 # Contributing to Bootsahi
 
-This repo (`tuna-os/bootsahi`) is the Apple Silicon (Asahi Linux)
+This tree (the `macos/` directory of `tuna-os/media-writer`) is the Apple Silicon (Asahi Linux)
 install path for TunaOS-family bootc images. It has a macOS app (Bootsahi) and a
 bootstrap image. The first boot of that image runs
 [fisherman](https://github.com/tuna-os/fisherman) to `bootc install`
@@ -103,5 +103,5 @@ number in the PR description when one exists.
 
 ## Reporting issues
 
-Use [GitHub Issues](https://github.com/tuna-os/bootsahi/issues)
+Use [GitHub Issues](https://github.com/tuna-os/media-writer/issues)
 on this repository.
