@@ -56,7 +56,7 @@ shim.
   pins move together and this override goes away. That merge also wires this
   binary into the release jobs.
 
-`media-writer-helper.yml` uploads both binaries for darwin/arm64,
+`helper.yml` uploads both binaries for darwin/arm64,
 darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
 `tunaos-media-helper-<os>-<arch>`.
 
@@ -156,8 +156,9 @@ the live-overlay check above now handles that before the download.
 
 ## Releasing
 
-Push a tag `media-writer-vX.Y.Z`. `media-writer-release.yml` calls
-`media-writer-{macos,windows,linux}.yml`, checks that exactly the asset names
+Push a tag `media-writer-vX.Y.Z`. `release.yml` calls
+`macos-bootsahi-app-build.yml`, `windows-boot-assets.yml`,
+`windows-winui-preview.yml` and `linux.yml`, checks that exactly the asset names
 above exist, writes `SHA256SUMS` and creates the release. Dispatch it with
 `dry_run: true` (the default) to do everything but publish; the assets then
 come back as one artifact. Signing and notarization run inside each platform

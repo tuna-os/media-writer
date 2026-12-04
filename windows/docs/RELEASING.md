@@ -8,8 +8,8 @@ A whole tier must pass before its channel can advance.
 ## The single source of truth
 
 The [build/test matrix](status.md#buildtest-matrix) is authoritative. A
-combination earns *green* only after hosted E2E (`e2e-matrix.yml` /
-`e2e-gui.yml`) passes the full cycle.
+combination earns *green* only after hosted E2E (`windows-e2e-matrix.yml` /
+`windows-e2e-gui.yml`) passes the full cycle.
 The cycle is Windows seed → deploy → Phase-2 bridge → Phase-3 native disk → seeded file on the native disk.
 
 Two places consume that status, and they must agree:
@@ -103,20 +103,20 @@ all tests end. These workflows check out the selected ref. They have no
 `source_sha` input.
 
 Use this test-only route before a release. It does not publish or waive release
-or E2E gates. Keep `release_tag` empty for `winui-preview.yml`.
+or E2E gates. Keep `release_tag` empty for `windows-winui-preview.yml`.
 
 ```bash
-repo=tuna-os/wootc
+repo=tuna-os/media-writer
 ref='<frozen-candidate-branch>'
 sha='<full-candidate-sha>'
 test "$(gh api "repos/$repo/commits/$ref" --jq .sha)" = "$sha" || exit 1
 
-for workflow in ci.yml native-configuration.yml ste.yml \
-  native-original-user.yml readonly-cli-status.yml offline-image-bundle.yml \
-  vm-qmp-controls.yml vm-guest-observer-controls.yml; do
+for workflow in windows-ci.yml windows-native-configuration.yml ste.yml \
+  windows-native-original-user.yml windows-readonly-cli-status.yml windows-offline-image-bundle.yml \
+  windows-vm-qmp-controls.yml windows-vm-guest-observer-controls.yml; do
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" || exit 1
 done
-gh workflow run winui-preview.yml --repo "$repo" --ref "$ref" -f release_tag=
+gh workflow run windows-winui-preview.yml --repo "$repo" --ref "$ref" -f release_tag=
 ```
 
 Record each run ID. Accept the run only if its `head_sha` matches `$sha`.
@@ -148,7 +148,7 @@ A preview does not need to wait for the full GA matrix, winget submission or
 30-day soak. Freeze a candidate branch and retain a fresh E2E gate for native code:
 
 ```bash
-gh workflow run release.yml --repo tuna-os/wootc \
+gh workflow run windows-release.yml --repo tuna-os/media-writer \
   --ref <frozen-candidate-branch> -f release_tag= -f skip_e2e=false
 ```
 
@@ -160,7 +160,7 @@ This path tests the default alpha scenario, not every matrix axis. Configured
 repository/environment policies still apply. An explicitly unsigned preview is
 supported; do not claim Authenticode, SmartScreen, or fresh-machine acceptance.
 
-Native setup attachment is asynchronous. Wait for `winui-preview.yml`,
+Native setup attachment is asynchronous. Wait for `windows-winui-preview.yml`,
 dispatched at the new tag, to finish its `publish-preview` job.
 Check the expected setup assets and `native-SHA256SUMS`.
 A green parent Release run with only boot/legacy assets is not a complete native download.
@@ -206,7 +206,7 @@ serves the previous release and does not give 404.
 The release notes for v1.0.0 cite one run set at the exact release SHA.
 A green from an earlier commit does not count. [#240] records this set.
 
-1. Dispatch `e2e-matrix.yml` at the RC SHA with `tier=full` two times.
+1. Dispatch `windows-e2e-matrix.yml` at the RC SHA with `tier=full` two times.
    Set `gui_install` off for script mode, and on for GUI mode.
    The run title then shows the tier and the mode, for example
    `E2E matrix (full, gui)`.
@@ -498,7 +498,7 @@ Use the field verifier and attach screenshots for the published files.
 
 ## Narrative release notes
 
-`release.yml` writes a short block that names the gate of each build. A final
+`windows-release.yml` writes a short block that names the gate of each build. A final
 tag (`vX.Y.Z` with no suffix) also needs the story of the version. That story
 is in `docs/release-notes-<tag>.md`, and the publish job adds it to the
 release body after that block.
@@ -518,10 +518,10 @@ Do these steps in order:
 
 1. Fill each *To add* slot in the notes with its evidence (M5.1 to M5.6).
    Remove the draft marker in the PR that records the last evidence.
-2. Dispatch `release.yml` with `release_tag: v1.0.0` from the final green SHA
+2. Dispatch `windows-release.yml` with `release_tag: v1.0.0` from the final green SHA
    of the soak. Do not set `skip_e2e`. The E2E gate of the tagged channel
    runs again before the publish.
-3. Monitor the `winget-publish.yml` run that the setup workflow dispatches,
+3. Monitor the `windows-winget-publish.yml` run that the setup workflow dispatches,
    until `winget show TunaOS.wootc` reports `1.0.0`.
 4. Change `ROADMAP.md` to the post-1.0 plan. Close the milestone issues
    #210 to #213, each with links to its evidence.
@@ -538,7 +538,7 @@ sets the decision order and verification steps for a bad release.
 - **Delete** remote assets only for a dangerous build.
   Uncached downloads can then fail; valid signed caches and offline bundles can still work.
   Removal can also break a published winget URL and cannot undo an installation.
-- Revert the faulty source or pause `e2e-gui.yml`; inspect release jobs that are active too.
+- Revert the faulty source or pause `windows-e2e-gui.yml`; inspect release jobs that are active too.
 - Verify `SHA256SUMS.sig` with the manifest and the installer's embedded key.
   The release job discards its private seed, so a new key cannot sign a replacement for an old installer.
 - Verify a merged winget withdrawal or replacement through a fresh package-source query.

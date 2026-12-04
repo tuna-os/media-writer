@@ -2,7 +2,7 @@
 
 The TunaOS Media Writer GUIs (macOS SwiftUI, Windows WinUI 3, Linux GTK4) never
 build or write anything themselves. They spawn `tunaos-media-helper`, a Go CLI
-in [`helper/`](helper/) that wraps the tacklebox engine (the same engine the
+in [`helper/`](./) that wraps the tacklebox engine (the same engine the
 browser WASM build and `purebuild` use), and read its events.
 
 ## Transport
@@ -185,8 +185,8 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 
 ## Release assets
 
-`media-writer-release.yml` publishes, under stable names the website links as
-`https://github.com/tuna-os/iso-builder/releases/latest/download/<name>`:
+`release.yml` publishes, under stable names the website links as
+`https://github.com/tuna-os/media-writer/releases/latest/download/<name>`:
 `TunaOS-Media-Writer-macOS.dmg`, `TunaOS-Media-Writer-Windows-x64.msi`,
 `TunaOS-Media-Writer-Linux-x86_64.flatpak`,
 `TunaOS-Media-Writer-Linux-aarch64.flatpak` (when built), `SHA256SUMS` (over
@@ -202,7 +202,7 @@ the app assets) and `signing.json`:
 (Windows) only for `adhoc` / `unsigned`.
 
 The values record what the platform jobs actually did, never secret presence:
-`media-writer-macos.yml` uploads an artifact named `signing-macos` holding
+`macos-bootsahi-app-build.yml` uploads an artifact named `signing-macos` holding
 `signing-macos.json` = `{"macos":"developer-id-notarized"}` only after
 signing, notarization and stapling succeeded, else `{"macos":"adhoc"}`;
 `windows-winui-preview.yml` (called with a brand) uploads `signing-windows-x64` holding

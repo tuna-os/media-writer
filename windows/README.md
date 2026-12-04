@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/tuna-os/wootc/releases/latest"><img src="https://img.shields.io/github/v/release/tuna-os/wootc?label=release&color=2eb9df" alt="Latest release"></a>
-  <a href="https://github.com/tuna-os/wootc/actions/workflows/e2e-gui.yml"><img src="https://github.com/tuna-os/wootc/actions/workflows/e2e-gui.yml/badge.svg" alt="Nightly E2E"></a>
-  <a href="https://github.com/tuna-os/wootc/actions/workflows/ci.yml"><img src="https://github.com/tuna-os/wootc/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml"><img src="https://github.com/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml/badge.svg" alt="Nightly E2E"></a>
+  <a href="https://github.com/tuna-os/media-writer/actions/workflows/windows-ci.yml"><img src="https://github.com/tuna-os/media-writer/actions/workflows/windows-ci.yml/badge.svg" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-GPL--2.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 

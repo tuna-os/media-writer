@@ -130,7 +130,7 @@ they want:
   `winget.identifierAgreed`, and they can take it over at any time;
 - **no winget package** — the exe stays a direct download.
 
-The automatic submission workflow (`.github/workflows/winget-publish.yml`) uses
+The automatic submission workflow (`.github/workflows/windows-winget-publish.yml`) uses
 only the generic `TunaOS.wootc` identifier. Publication still needs the
 maintainer's credentials, first-submission review and a successful workflow.
 Do not submit a branded package without a separate agreement for its namespace
