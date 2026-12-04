@@ -1990,16 +1990,14 @@ impl InstallConfig<'_> {
         // copy, so step 6 never touches its labels. Ubuntu's are absent and
         // Fedora's predate the target policy (run 47040151991: /var/home
         // stayed default_t, and rootless podman could not write there).
-        let package_home = (self.source == InstallSource::Package)
-            .then(|| Path::new("/home"))
-            .filter(|home| home.is_dir());
+        let package_home = package_home_job(self.source, Path::new("/home"));
         match relabel_with_target_policy(
             self.target_image,
             &deploy_root,
             self.source.physical_root(),
             self.source.stateroot_var(),
             var_copied,
-            package_home,
+            package_home.as_deref(),
         ) {
             Ok(Some(n)) => println!("[selinux] labelled {n} tree(s) with the target's policy"),
             Ok(None) => println!("[selinux] target does not enable SELinux; nothing to label"),
@@ -2673,8 +2671,9 @@ fn relabel_with_target_policy(
     // /boot/bootupd-state.json as unlabeled_t (run 47102188781).
     let host_without_selinux = !Path::new("/sys/fs/selinux/enforce").exists();
     if boot.is_dir()
-        && (host_without_selinux
-            || boot_shares_the_root_filesystem(Path::new(physical_root), &boot))
+        && should_relabel_boot(host_without_selinux, || {
+            boot_shares_the_root_filesystem(Path::new(physical_root), &boot)
+        })
     {
         let mounts = fs::read_to_string("/proc/self/mountinfo")
             .map(|m| mounts_below(&m, &boot))
@@ -2696,6 +2695,20 @@ fn relabel_with_target_policy(
         }
     }
     Ok(Some(done))
+}
+
+/// A package host's live `/home`, when there is one to label. Only the
+/// package route moves a home into `/var/home` without a copy.
+fn package_home_job(source: InstallSource, home: &Path) -> Option<PathBuf> {
+    (source == InstallSource::Package && home.is_dir()).then(|| home.to_path_buf())
+}
+
+/// Whether `/boot` is labelled after a migration: always when it shares the
+/// root filesystem (step 6 labelled it with the rest), and on a host that
+/// never ran SELinux even when it is its own partition, since nothing there
+/// ever labelled it.
+fn should_relabel_boot(host_without_selinux: bool, shares_root: impl FnOnce() -> bool) -> bool {
+    host_without_selinux || shares_root()
 }
 
 /// The target's binary policy (`policy.NN`, the highest version) as the
@@ -2728,25 +2741,46 @@ enum SetfilesOutcome {
     SomeFilesRefused,
 }
 
-/// Run a `podman run ... setfiles` argv. podman reports its own failures
-/// (no image, no runtime, no command) as exit 125, 126 and 127; those
-/// are errors. Any other failure exit came from setfiles itself.
+/// Run a `podman run ... setfiles` argv and classify how it ended.
 fn run_setfiles(argv: &[String]) -> Result<SetfilesOutcome> {
-    let status = Command::new(&argv[0])
+    let out = Command::new(&argv[0])
         .args(&argv[1..])
-        .status()
+        .output()
         .with_context(|| "failed to execute setfiles in the target image")?;
-    classify_setfiles_exit(status.code())
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    eprint!("{stderr}");
+    classify_setfiles_exit(out.status.code(), &stderr)
 }
 
-fn classify_setfiles_exit(code: Option<i32>) -> Result<SetfilesOutcome> {
+/// A refusal is only what the kernel says when asked to store a context its
+/// loaded policy lacks. podman reports its own failures as exit 125-127, and
+/// setfiles exits non-zero for other reasons too (missing file_contexts or
+/// policy file, bad arguments, a vanished path). Those must stay errors, so
+/// a non-zero exit is a refusal only when stderr names at least one refused
+/// context and every line it printed is such a refusal.
+fn classify_setfiles_exit(code: Option<i32>, stderr: &str) -> Result<SetfilesOutcome> {
     match code {
         Some(0) => Ok(SetfilesOutcome::Labelled),
         Some(c @ 125..=127) => {
             bail!("setfiles in the target image could not run (podman exit {c})")
         }
-        Some(_) => Ok(SetfilesOutcome::SomeFilesRefused),
         None => bail!("setfiles in the target image was killed by a signal"),
+        Some(c) => {
+            let mut lines = stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+            let first = lines.next();
+            let refusal = |l: &str| {
+                l.contains("Could not set context for") && l.ends_with("Invalid argument")
+                    || l.contains("invalid context")
+            };
+            if first.is_some_and(refusal) && lines.all(refusal) {
+                Ok(SetfilesOutcome::SomeFilesRefused)
+            } else {
+                bail!(
+                    "setfiles in the target image failed (exit {c}): {}",
+                    stderr.trim()
+                )
+            }
+        }
     }
 }
 
@@ -3832,23 +3866,52 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_context_degrades_but_podman_failures_do_not() {
+    fn a_refused_context_degrades_but_other_setfiles_failures_do_not() {
+        let refused = "setfiles: Could not set context for /etc/x:  Invalid argument\n";
         assert_eq!(
-            classify_setfiles_exit(Some(0)).unwrap(),
+            classify_setfiles_exit(Some(0), "").unwrap(),
             SetfilesOutcome::Labelled
         );
-        assert_eq!(
-            classify_setfiles_exit(Some(255)).unwrap(),
-            SetfilesOutcome::SomeFilesRefused
-        );
-        assert_eq!(
-            classify_setfiles_exit(Some(1)).unwrap(),
-            SetfilesOutcome::SomeFilesRefused
-        );
-        for c in [125, 126, 127] {
-            assert!(classify_setfiles_exit(Some(c)).is_err());
+        for c in [1, 255] {
+            assert_eq!(
+                classify_setfiles_exit(Some(c), refused).unwrap(),
+                SetfilesOutcome::SomeFilesRefused
+            );
         }
-        assert!(classify_setfiles_exit(None).is_err());
+        // podman's own failures, a signal, and setfiles failures that are
+        // not a refused context all stay errors.
+        for c in [125, 126, 127] {
+            assert!(classify_setfiles_exit(Some(c), refused).is_err());
+        }
+        assert!(classify_setfiles_exit(None, "").is_err());
+        assert!(classify_setfiles_exit(Some(1), "").is_err());
+        assert!(
+            classify_setfiles_exit(Some(255), "setfiles: Could not open file_contexts\n").is_err()
+        );
+        // A refusal mixed with an unrelated failure is still a failure.
+        let mixed = format!("{refused}setfiles: No such file or directory\n");
+        assert!(classify_setfiles_exit(Some(1), &mixed).is_err());
+    }
+
+    #[test]
+    fn boot_is_relabelled_on_a_host_without_selinux_even_when_separate() {
+        assert!(should_relabel_boot(true, || false));
+        assert!(should_relabel_boot(false, || true));
+        assert!(!should_relabel_boot(false, || false));
+    }
+
+    #[test]
+    fn only_the_package_route_relabels_the_live_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("absent");
+        assert_eq!(
+            package_home_job(InstallSource::Package, dir.path()),
+            Some(dir.path().to_path_buf())
+        );
+        assert_eq!(package_home_job(InstallSource::Package, &missing), None);
+        for other in [InstallSource::Composefs] {
+            assert_eq!(package_home_job(other, dir.path()), None);
+        }
     }
 
     #[test]

@@ -259,6 +259,15 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   store keeps its label, and the first-boot unit relabels `/etc` and `/var`
   under the target's policy. Proven on KVM: Fedora 44 Cloud to
   `bonito:gnome`, enforcing, no AVC denials on first boot.
+  Three related changes ship with it. A package host's live `/home` is now
+  relabelled too (it becomes `/var/home` without a copy, so it stayed
+  `default_t` and rootless podman could not write there). `/boot` is relabelled
+  on a host that never ran SELinux even when it is a separate partition
+  (Ubuntu's has no labels and bootupd was denied `bootupd-state.json`). The
+  `/sysroot/home` bind in the deployed fstab gains `rw`, since ostree mounts
+  `/sysroot` read-only and a bind keeps that flag. A `setfiles` failure is a
+  refused context only when its output says so; any other failure stops the
+  migration.
 - `--dry-run` no longer installs systemd-boot. Phase 5 stopped a dry run
   only when the ESP already had a `loader/entries` directory, and a first
   migration has none. The dry run then replaced `EFI/BOOT/BOOTX64.EFI` with
