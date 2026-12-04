@@ -482,6 +482,9 @@ const PROBE_PATHS: &[&str] = &[
     "usr/bin/apk",
     // Package databases used by the package-host software report (#377).
     "usr/lib/sysimage/rpm",
+    // fedora-bootc 43: usr/lib/sysimage/rpm -> ../../share/rpm, so the
+    // database itself is here and the link alone resolves to nothing.
+    "usr/share/rpm",
     "var/lib/rpm",
     "var/lib/dpkg/status",
     "var/lib/dpkg/info",

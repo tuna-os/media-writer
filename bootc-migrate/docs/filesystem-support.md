@@ -199,6 +199,15 @@ onto `/var`. `phase5_setup_bootloader` does these steps:
 
 `bootc-root-setup` then binds the target path onto `/var`, so user data appears at `/var`.
 
+### Package hosts
+
+A package host (Fedora, Ubuntu, Arch) keeps its old system as "Previous
+system". A dedicated `/var` therefore stays with the old system. The merged
+`/etc/fstab` of the new deployment drops the `/var` line. The tool carries the
+allowlisted trees from the live `/var` into the new stateroot, as on a host
+without a dedicated `/var`. The new system then gets the target's own `/var`
+skeleton, with `/var/roothome` and the `/var/home` mount point.
+
 For a direct Btrfs `subvol=/var` layout, the tool reuses the subvolume in place.
 It does not move data to subvolume ID 5.
 

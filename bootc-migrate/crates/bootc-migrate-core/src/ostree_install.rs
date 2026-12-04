@@ -1604,11 +1604,14 @@ impl InstallConfig<'_> {
             "{}",
             step(2, TOTAL_STEPS, &format!("Pull: {}", self.target_image))
         );
+        // On a package host the pull lands in the host's own
+        // /var/lib/containers, which the data stage carries. A store with no
+        // image before the pull holds only this tool's download afterwards,
+        // not the person's data; the later steps still run the image from it.
+        let carry_root_containers =
+            self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
-        run_checked(
-            Command::new("podman").args(["pull", "--policy", "always", self.target_image]),
-            "podman pull",
-        )?;
+        pull_target(self.target_image)?;
 
         // ---- Source boot snapshot ----
         let snapshot_kind = if self.source == InstallSource::Package {
@@ -1852,10 +1855,18 @@ impl InstallConfig<'_> {
             "{}",
             step(5, TOTAL_STEPS, "/etc: 3-way merge into the new deployment")
         );
+        let package_db = match self.source {
+            InstallSource::Package => match crate::source_host::detect_host_kind(Path::new("/")) {
+                crate::source_host::HostKind::Package(db) => Some(db),
+                _ => None,
+            },
+            _ => None,
+        };
         let (etc_merge, cross, carried_etc) = merge_etc_into(
             &deploy_root,
             booted_image.as_deref(),
             self.accept_cross_base,
+            package_db,
         )?;
         println!("[etc] {etc_merge}");
         let carried_etc_content = carried_etc
@@ -1899,7 +1910,11 @@ impl InstallConfig<'_> {
             )
         );
         let (var_copied, package_data_report) = if self.source == InstallSource::Package {
-            carry_package_data(self.source.stateroot_var(), &deploy_root)?
+            carry_package_data(
+                self.source.stateroot_var(),
+                &deploy_root,
+                carry_root_containers,
+            )?
         } else {
             (copy_var_into_stateroot(self.source.stateroot_var())?, None)
         };
@@ -1948,6 +1963,11 @@ impl InstallConfig<'_> {
             &deploy_root.join("etc"),
             var_copied.then(|| Path::new(self.source.stateroot_var())),
             false,
+            if self.source == InstallSource::Package {
+                Path::new("/")
+            } else {
+                Path::new("/var")
+            },
         )?;
 
         // ---- SELinux labels ----
@@ -2738,6 +2758,115 @@ fn which(tool: &str) -> Option<PathBuf> {
     })
 }
 
+/// `podman pull` the target. A registry that refuses the ranged blob reads
+/// of a zstd:chunked partial pull (ghcr.io answers `501 Unsupported client
+/// range`) fails the whole pull, so one retry turns partial pulls off.
+fn pull_target(target_image: &str) -> Result<()> {
+    let pull = |conf: Option<&Path>| {
+        let mut cmd = Command::new("podman");
+        // `podman pull` always contacts the registry; podman 4 (Ubuntu)
+        // has no `--policy` flag.
+        cmd.args(["pull", target_image]);
+        if let Some(conf) = conf {
+            cmd.env("CONTAINERS_STORAGE_CONF", conf);
+        }
+        run_checked(&mut cmd, "podman pull")
+    };
+    let Err(first) = pull(None) else {
+        return Ok(());
+    };
+    let current = [
+        "/etc/containers/storage.conf",
+        "/usr/share/containers/storage.conf",
+    ]
+    .iter()
+    .find_map(|path| fs::read_to_string(path).ok());
+    let Some(conf) = current
+        .as_deref()
+        .and_then(storage_conf_without_partial_pulls)
+    else {
+        return Err(first);
+    };
+    let path = Path::new("/run/bootc-rebase/storage-no-partial-pulls.conf");
+    fs::create_dir_all(path.parent().expect("absolute path"))?;
+    fs::write(path, conf)?;
+    eprintln!("[pull] {first:#}; retrying once without partial (zstd:chunked) pulls");
+    pull(Some(path))
+}
+
+/// The containers-storage.conf text with `enable_partial_images = "false"`,
+/// for the table form and for the inline `pull_options = {…}` form. None
+/// when an inline table spans lines, where an edit could break the TOML; the
+/// first pull error then stands.
+pub fn storage_conf_without_partial_pulls(text: &str) -> Option<String> {
+    let set = r#"enable_partial_images = "false""#;
+    let is_key = |line: &str| line.trim_start().starts_with("enable_partial_images");
+    let is_inline = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("pull_options") && line.contains('{')
+    };
+    if let Some(inline) = text.lines().find(|line| is_inline(line)) {
+        if !inline.contains('}') {
+            return None;
+        }
+        let open = inline.find('{')?;
+        let close = inline.rfind('}')?;
+        let kept: Vec<&str> = inline[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty() && !pair.starts_with("enable_partial_images"))
+            .collect();
+        let pairs = std::iter::once(set)
+            .chain(kept)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rewritten = format!("{}{{{pairs}}}{}", &inline[..open], &inline[close + 1..]);
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_inline(line) {
+                    rewritten.clone()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
+    if text.lines().any(is_key) {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_key(line) {
+                    set.to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
+    if text
+        .lines()
+        .any(|line| line.trim() == "[storage.options.pull_options]")
+    {
+        let mut out = String::new();
+        for line in text.lines() {
+            out.push_str(line);
+            out.push('\n');
+            if line.trim() == "[storage.options.pull_options]" {
+                out.push_str(set);
+                out.push('\n');
+            }
+        }
+        return Some(out);
+    }
+    if text.contains("pull_options") {
+        return None;
+    }
+    Some(format!("{text}\n[storage.options.pull_options]\n{set}\n"))
+}
+
 fn run_checked(cmd: &mut Command, what: &str) -> Result<()> {
     let status = cmd
         .status()
@@ -3131,6 +3260,7 @@ fn merge_etc_into(
     deploy_root: &Path,
     booted_image: Option<&str>,
     accept_cross_base: bool,
+    package_db: Option<crate::source_host::PackageDb>,
 ) -> Result<(
     String,
     Option<cross_family::CrossFamilyEtcOutcome>,
@@ -3188,22 +3318,52 @@ fn merge_etc_into(
     // merge writes the whole result. The directory itself stays: ostree
     // marks the deployment root immutable, so unlinking `etc` from it is
     // EPERM (the fourth E2E run); only its contents are ours.
-    clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
-    let carried_paths = mergetc::merge_etc_files_with_policy(
-        old_default,
-        current,
-        &new_default,
-        &out,
-        &MergePolicy {
-            overrides: manifest.as_ref(),
-            identity: if plan.is_some() {
-                IdentityMergePolicy::TargetFirst
-            } else {
-                IdentityMergePolicy::SourceFirst
+    let carried_paths = if let Some(db) = package_db {
+        // A package host has no factory /etc to diff against, so the generic
+        // merge kept every live path: the old os-release, issue and package
+        // defaults then overrode the target's (Fedora's os-release on Bonito,
+        // the pkla polkit rule on Bluefin; matrix runs 47040140634 to
+        // 47040158795). The package database tells user edits from vendor
+        // defaults instead.
+        let inventory = crate::package_etc::gather_live(db);
+        let (package_plan, identity) =
+            crate::package_etc::merge_etc(current, &new_default, &out, &inventory)
+                .context("package-host /etc merge into the new deployment failed")?;
+        print!(
+            "{}",
+            crate::package_etc::render_plan(&package_plan, &inventory)
+        );
+        if !identity.remap.steps.is_empty() {
+            println!(
+                "[etc] {} UID/GID collision(s) remapped for the target's accounts",
+                identity.remap.steps.len()
+            );
+        }
+        use crate::package_etc::PackagePathClass as Class;
+        package_plan
+            .classes
+            .iter()
+            .filter(|(_, class)| !matches!(class, Class::VendorDefault))
+            .map(|(path, _)| path.clone())
+            .collect()
+    } else {
+        clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
+        mergetc::merge_etc_files_with_policy(
+            old_default,
+            current,
+            &new_default,
+            &out,
+            &MergePolicy {
+                overrides: manifest.as_ref(),
+                identity: if plan.is_some() {
+                    IdentityMergePolicy::TargetFirst
+                } else {
+                    IdentityMergePolicy::SourceFirst
+                },
             },
-        },
-    )
-    .context("3-way /etc merge into the new deployment failed")?;
+        )
+        .context("3-way /etc merge into the new deployment failed")?
+    };
 
     let supplemented = supplement_identity_from_usr_lib(deploy_root, &out)?;
     if supplemented > 0 {
@@ -3226,7 +3386,9 @@ fn merge_etc_into(
             .as_ref()
             .map(|s| s.via)
             .unwrap_or("none — live /etc kept"),
-        if plan.is_some() {
+        if package_db.is_some() {
+            "package host: vendor defaults from the target, user edits kept"
+        } else if plan.is_some() {
             "cross-family"
         } else {
             "same-lineage"
@@ -3287,6 +3449,15 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
     Ok(supplemented)
 }
 
+/// Whether root's podman store holds any image. Unknown counts as yes, so
+/// a failed query never drops the person's containers.
+fn root_store_has_images() -> bool {
+    match Command::new("podman").args(["images", "--quiet"]).output() {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
 /// Package-host data stage (#376): expose `/home` at `/var/home` without
 /// copying it, and carry only the allowlisted `/var/lib` trees, `/opt` and
 /// `/usr/local` instead of the whole live `/var` (which holds package-manager
@@ -3295,16 +3466,29 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
 fn carry_package_data(
     stateroot_var: &str,
     deploy_root: &Path,
+    carry_root_containers: bool,
 ) -> Result<(bool, Option<crate::package_data::PackageDataReport>)> {
     use crate::package_data::{detect_home_layout, stage};
-    let separate_var = crate::migration::var_layout::detect_separate_var()?;
-    if let Some(var) = separate_var {
+    // A dedicated /var stays with the old system ("Previous system"): the
+    // deployed fstab drops its line (package_etc::rewrite_fstab, below), and the
+    // allowlisted trees are carried from the live mount like any other.
+    if let Some(var) = crate::migration::var_layout::detect_separate_var()? {
         println!(
-            "[var] /var is a dedicated filesystem (UUID={}); the merged /etc/fstab mounts it, \
-             nothing to copy",
+            "[var] /var is a dedicated filesystem (UUID={}); it stays with the previous \
+             system, and its allowlisted data moves into the new stateroot",
             var.uuid
         );
-        return Ok((false, None));
+    }
+    // The generic /etc merge carried the package host's fstab verbatim. Its
+    // `/` line (subvol=root) made systemd-remount-fs fail, and its `/var`
+    // line mounted the old system's /var over the new one (run 47015315269).
+    let deployed_fstab = deploy_root.join("etc/fstab");
+    if let Ok(contents) = fs::read_to_string(&deployed_fstab) {
+        fs::write(
+            &deployed_fstab,
+            crate::package_etc::rewrite_fstab(&contents),
+        )
+        .with_context(|| format!("rewriting {}", deployed_fstab.display()))?;
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let fstab = fs::read_to_string("/etc/fstab").unwrap_or_default();
@@ -3318,6 +3502,7 @@ fn carry_package_data(
         deploy_root,
         &home,
         ships_docker,
+        carry_root_containers,
     )
     .context("carrying package-host data into the OSTree stateroot")?;
     // The mountpoint for the no-copy /home must exist in the stateroot /var.
@@ -3459,6 +3644,38 @@ mod tests {
             )
         );
         assert_eq!(argv.last().map(String::as_str), Some("efibootmgr"));
+    }
+
+    #[test]
+    fn storage_conf_turns_off_partial_pulls_in_each_layout() {
+        let table = "[storage]\ndriver = \"overlay\"\n[storage.options.pull_options]\n# enable_partial_images = \"false\"\n";
+        let out = storage_conf_without_partial_pulls(table).unwrap();
+        assert!(
+            out.contains("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let set = "[storage.options.pull_options]\nenable_partial_images = \"true\"\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(set).unwrap(),
+            "[storage.options.pull_options]\nenable_partial_images = \"false\"\n"
+        );
+        let bare = "[storage]\ndriver = \"overlay\"\n";
+        assert!(
+            storage_conf_without_partial_pulls(bare)
+                .unwrap()
+                .ends_with("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let inline = "[storage.options]\npull_options = {enable_partial_images = \"true\", use_hard_links = \"false\", ostree_repos=\"\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(inline).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\", ostree_repos=\"\"}\n"
+        );
+        let without = "[storage.options]\npull_options = {use_hard_links = \"false\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(without).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\"}\n"
+        );
+        let spans = "[storage.options]\npull_options = {\n  use_hard_links = \"false\"\n}\n";
+        assert_eq!(storage_conf_without_partial_pulls(spans), None);
     }
 
     #[test]
