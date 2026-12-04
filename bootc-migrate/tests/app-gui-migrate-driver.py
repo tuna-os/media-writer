@@ -129,6 +129,12 @@ class Session:
 
     def start_shell(self) -> None:
         self.check_a11y_bus()
+        # The test user logs in for the first time, and GNOME Shell would put
+        # its welcome tour in front of the app. Mark it as shown.
+        subprocess.run(
+            ["gsettings", "set", "org.gnome.shell", "welcome-dialog-last-shown-version", "'999'"],
+            check=True,
+        )
         log("starting gnome-shell --headless")
         shell_log = open(os.path.join(self.out, "gnome-shell.log"), "w")  # noqa: SIM115 - lives with the process
         self.shell = subprocess.Popen(
