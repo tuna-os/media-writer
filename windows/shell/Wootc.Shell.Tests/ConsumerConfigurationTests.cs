@@ -439,4 +439,18 @@ public sealed class ConsumerConfigurationTests
         Assert.Throws<InvalidDataException>(() => model.ApplyDriveMapping(Directive(), "hosted-current"));
         Assert.Equal("user_choice", model.Username);
     }
+
+    // "Replace Windows" is never chosen for the person, reaches the plan only
+    // when chosen, and a new catalogue clears it.
+    [Fact]
+    public void ReplaceWindowsIsOffByDefaultAndReachesThePlan()
+    {
+        var model = Complete();
+        Assert.False(model.ReplaceWindows);
+        Assert.False(model.CreateDraft().ReplaceWindows);
+        model.ReplaceWindows = true;
+        Assert.True(model.CreateDraft().ReplaceWindows);
+        model.ApplyCatalogue(Catalogue());
+        Assert.False(model.ReplaceWindows);
+    }
 }

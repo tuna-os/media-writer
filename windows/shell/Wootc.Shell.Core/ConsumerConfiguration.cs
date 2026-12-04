@@ -81,6 +81,10 @@ public sealed class ConsumerConfiguration
     public string Encryption { get; set; } = "";
     public string LuksPassphrase { private get; set; } = "";
     public bool WindowsLook { get; set; }
+    // "Replace Windows" (media-writer#35, stage 1): also set aside space on
+    // C: for Linux now. Windows stays until the person is sure. Never chosen
+    // for the person; the engine checks the space.
+    public bool ReplaceWindows { get; set; }
     public bool ImageMismatch { get; private set; }
     public ConfigurationImage? SelectedImage => selected;
     public ConfigurationStorage? SelectedStorage => storage;
@@ -142,6 +146,7 @@ public sealed class ConsumerConfiguration
         DiskSizeGb = observation.Defaults.DiskSizeGb;
         Encryption = observation.Defaults.Encryption;
         WindowsLook = observation.Defaults.WindowsLook;
+        ReplaceWindows = false;
         storage = null;
         selected = null;
         ImageMismatch = false;
@@ -278,7 +283,7 @@ public sealed class ConsumerConfiguration
         if (FormProblem.Length != 0) throw new InvalidOperationException("Linux configuration is incomplete");
         return new InstallConfig { ImageRef = selected!.ImageRef, Username = Username, Password = Password,
             Hostname = Hostname, DiskSizeGB = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase,
-            WindowsLook = WindowsLook, Bootloader = catalogue!.Defaults.Bootloader,
+            WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, Bootloader = catalogue!.Defaults.Bootloader,
             ComposeFs = catalogue.Defaults.ComposeFs, StorageDrive = storage!.DriveLetter,
             ProfileAccounts = profileAccounts?.Select(account => new ProfileAccount { WindowsDir = account.WindowsDir, LinuxUser = account.LinuxUser }).ToList(),
             Flatpaks = SelectedFlatpaks.ToList() };
