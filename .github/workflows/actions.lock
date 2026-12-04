@@ -18,7 +18,7 @@ workflows:
         - 'embarkstudios/cargo-deny-action@v2.1.2'
         - 'extractions/setup-just@v4.0.0'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'taiki-e/install-action@cargo-llvm-cov'
+        - 'taiki-e/install-action@v2.90.13'
     '.github/workflows/bootc-migrate-e2e-single.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -106,6 +106,10 @@ workflows:
         - 'actions/setup-node@v7.1.0'
     '.github/workflows/windows-bitlocker-fixture-controls.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/windows-boot-assets.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/windows-ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
@@ -357,9 +361,9 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@cargo-llvm-cov':
-        ref: 'cargo-llvm-cov'
-        commit: 'sha1-7f60478a76e87e26fbcc019c77e80d9ec7efbbef'
+    'taiki-e/install-action@v2.90.13':
+        ref: 'v2.90.13'
+        commit: 'sha1-b581dad4aab2de49d9f6c9a8dfadeeef765c8960'
         owner_id: 43724913
         repo_id: 442947557
     'ublue-os/remove-unwanted-software@v9':

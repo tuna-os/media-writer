@@ -1,0 +1,112 @@
+name: Windows boot assets
+
+# The boot artifacts that the Windows app downloads from its own release
+# (windows/app/deployer_url.go): the deployer kernel and initramfs, the
+# signed shim, GRUB and MokManager, and best-effort wubildr. release.yml
+# calls this for a media-writer-vX.Y.Z release (#40).
+#
+# The build is the same as the "Build deployer boot artifacts" step of
+# windows-release.yml; windows/tests/unit/boot-assets-workflow.bats keeps
+# the shim pin of both files equal.
+#
+# Signing: a key for this release only. The private seed signs
+# boot-SHA256SUMS and is deleted in the same job; it never leaves the
+# runner. The public half goes into the artifact as artifact-public-key.hex,
+# and the MSI build stamps it into the engine (release-context in
+# windows-winui-preview.yml). The name is boot-SHA256SUMS because the
+# release's own SHA256SUMS lists the app downloads.
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: 'Name of the artifact to upload'
+        type: string
+        default: windows-boot-assets
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: deployer, shim and GRUB
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      # dotnet/android/ghc/boost/swift free ~25 GB, which is all the
+      # deployer image build needs. Never touch the toolcache.
+      - name: Reclaim disk (the deployer image build needs the room)
+        run: |
+          df -h / || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /usr/share/swift || true
+          sudo apt-get clean
+          docker image prune -af 2>/dev/null || true
+          echo "--- after cleanup ---"; df -h /
+      - uses: actions/setup-go@v7.1.0
+        with: { go-version: '1.27', cache: false }
+      - uses: $/windows/.github/actions/podman-runtime
+
+      - name: Build deployer boot artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          podman build -t wootc-deployer -f payload/deployer/Containerfile .
+          for artifact in deployer-vmlinuz deployer-initramfs.img; do
+            podman run --rm --entrypoint /bin/cat wootc-deployer "/out/$artifact" \
+              > "release-assets/$artifact"
+            [ -s "release-assets/$artifact" ] || { echo "::error::empty $artifact"; exit 1; }
+          done
+          # Dual-signed shim (Microsoft UEFI CA 2011 and 2023, #322); the
+          # --require check below holds the line. Same pin as
+          # windows-release.yml.
+          SHIM_NVR="shim-x64-16.1-7.x86_64"
+          SHIM_RPM="https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/${SHIM_NVR}.rpm"
+          CID=$(podman create quay.io/fedora/fedora:44 \
+            bash -c "dnf install -y -q '$SHIM_RPM' grub2-efi-x64 2>/dev/null && \
+              for f in shimx64.efi mmx64.efi; do \
+                cp /usr/lib/efi/shim/*/EFI/fedora/\$f /tmp/ 2>/dev/null || \
+                cp /boot/efi/EFI/fedora/\$f /tmp/; done && \
+              cp /boot/efi/EFI/fedora/grubx64.efi /tmp/ && echo DONE")
+          podman start -a "$CID"
+          podman cp "$CID:/tmp/shimx64.efi" release-assets/shimx64.efi
+          podman cp "$CID:/tmp/grubx64.efi" release-assets/grubx64.efi
+          podman cp "$CID:/tmp/mmx64.efi" release-assets/mmx64.efi
+          podman rm "$CID"
+          [ -s release-assets/shimx64.efi ] && [ -s release-assets/grubx64.efi ] \
+            && [ -s release-assets/mmx64.efi ] || {
+            echo "::error::signed shim/GRUB extraction failed"; exit 1; }
+          python3 packaging/shim-authorities.py --require 2023 --json \
+            release-assets/shimx64.efi > release-assets/shim-authorities.json
+          cat release-assets/shim-authorities.json
+          # wubildr is best-effort: the signed shim chain is the boot path.
+          if podman build -t wootc-wubildr -f payload/wubildr/Containerfile .; then
+            podman run --rm --entrypoint /bin/cat wootc-wubildr /out/wubildr.efi \
+              > release-assets/wubildr.efi || rm -f release-assets/wubildr.efi
+          fi
+          ls -lh release-assets/
+
+      - name: Sign boot-SHA256SUMS with a key for this release only
+        run: |
+          set -euo pipefail
+          key_dir=$(mktemp -d "$RUNNER_TEMP/boot-signing.XXXXXX")
+          trap 'rm -f "$key_dir/seed"' EXIT
+          (cd app && go run ./tools/signmanifest generate "$key_dir/seed" "$key_dir/public.hex")
+          (cd release-assets && sha256sum -- * > boot-SHA256SUMS)
+          (cd app && go run ./tools/signmanifest sign "$key_dir/seed" ../release-assets/boot-SHA256SUMS ../release-assets/boot-SHA256SUMS.sig)
+          (cd app && go run ./tools/signmanifest verify "$key_dir/public.hex" ../release-assets/boot-SHA256SUMS ../release-assets/boot-SHA256SUMS.sig)
+          cp "$key_dir/public.hex" release-assets/artifact-public-key.hex
+          cat release-assets/boot-SHA256SUMS
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: windows/release-assets/
+          if-no-files-found: error

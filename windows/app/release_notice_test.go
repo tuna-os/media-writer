@@ -19,6 +19,8 @@ func TestReleaseNotice(t *testing.T) {
 		{"reject malformed tags", "v1.0.0", `[{"tag_name":"<img src=x onerror=alert(1)>"},{"tag_name":"v2.0.0/../../"}]`, ""},
 		{"bad JSON", "v1.0.0", `[`, ""},
 		{"inconsistent prerelease", "v1.0.0", `[{"tag_name":"v2.0.0","prerelease":true}]`, ""},
+		{"media-writer tags advance", "media-writer-v0.3.0", `[{"tag_name":"media-writer-v0.4.0"},{"tag_name":"bootc-migrate-v9.0.0"},{"tag_name":"v9.0.0"}]`, "media-writer-v0.4.0"},
+		{"plain tags ignore other families", "v1.0.0", `[{"tag_name":"media-writer-v9.0.0"},{"tag_name":"bootc-migrate-v9.0.0"}]`, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

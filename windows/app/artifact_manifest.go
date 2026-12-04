@@ -81,6 +81,18 @@ func readLocalMetadata(path string, limit int64) ([]byte, error) {
 	return readBounded(f, limit)
 }
 
+func readRemoteManifest(ctx context.Context, name string) ([]byte, []byte, error) {
+	data, err := readArtifactMetadata(ctx, deployerBaseURL()+name, artifactauth.MaxManifestSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	sig, err := readArtifactMetadata(ctx, deployerBaseURL()+name+".sig", 64)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, sig, nil
+}
+
 func fetchArtifactChecksums(ctx context.Context, installDir string) (map[string]string, error) {
 	// A present but invalid local manifest fails closed. Never replace evidence
 	// of tampering with a network fallback that conceals the local failure.
@@ -90,9 +102,12 @@ func fetchArtifactChecksums(ctx context.Context, installDir string) (map[string]
 	if err == nil {
 		sig, err = readLocalMetadata(path+".sig", 64)
 	} else if os.IsNotExist(err) {
-		data, err = readArtifactMetadata(ctx, deployerBaseURL()+"SHA256SUMS", artifactauth.MaxManifestSize)
-		if err == nil {
-			sig, err = readArtifactMetadata(ctx, deployerBaseURL()+"SHA256SUMS.sig", 64)
+		data, sig, err = readRemoteManifest(ctx, bootManifestName)
+		if err != nil {
+			// A release of windows-release.yml signs SHA256SUMS itself.
+			// Both are verified with the stamped key below: an unsigned
+			// SHA256SUMS still fails closed.
+			data, sig, err = readRemoteManifest(ctx, "SHA256SUMS")
 		}
 	}
 	if err != nil {
