@@ -384,7 +384,8 @@ wait_for_package_ssh() {
 # GTK Broadway display, as root (pkexec then needs no agent). Prints the
 # driver's output; the caller reads its RESULT line.
 app_way_back() {
-    local action="$1"
+    local action="$1" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; *) display=7 ;; esac
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
         ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
         ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
@@ -401,10 +402,16 @@ app_way_back() {
         else
             run() { dbus-run-session -- "$@"; }
         fi
-        run sh -c "flatpak run --command=gtk4-broadwayd org.tunaos.MediaWriter :5 >/var/tmp/broadway.log 2>&1 &
+        # A new display for each run: the display of an earlier run can
+        # still hold its number, and then GTK finds no display.
+        run sh -c "flatpak run --command=gtk4-broadwayd org.tunaos.MediaWriter :'"$display"' >/var/tmp/broadway-'"$display"'.log 2>&1 &
+            broadway=\$!
             sleep 3
-            flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:5 \
-                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots"' \
+            flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:'"$display"' \
+                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots
+            status=\$?
+            kill \$broadway 2>/dev/null
+            exit \$status"' \
         2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
 }
 

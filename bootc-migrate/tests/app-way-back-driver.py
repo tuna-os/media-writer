@@ -23,8 +23,10 @@ import time
 sys.path.append("/app/share/tunaos-media-writer")
 os.environ.setdefault("GSK_RENDERER", "cairo")
 
-from gi.repository import GLib, Graphene  # noqa: E402
+import gi  # noqa: E402
 
+gi.require_version("Graphene", "1.0")
+from gi.repository import GLib, Graphene  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
 from tunaos_media_writer.migrate import MigrateStep  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
@@ -47,7 +49,8 @@ def capture(window, path: str) -> None:
         time.sleep(0.02)
     if node is None:
         return
-    texture = window.get_native().get_renderer().render_texture(node, Graphene.Rect().init(0, 0, width, height))
+    bounds = Graphene.Rect().init(0, 0, width, height)
+    texture = window.get_native().get_renderer().render_texture(node, bounds)
     texture.save_to_png(path)
     print(f"screenshot {path}", flush=True)
 
@@ -68,7 +71,8 @@ def scenario(app, action: str, out: str, result: dict):
     migrate.controller.enter()
     yield lambda: flow.step not in (MigrateStep.PROBING,)
     if flow.step is not MigrateStep.CHOOSE:
-        result["fail"] = f"probe ended at {flow.step.value}: {flow.unavailable_message if flow.unavailable else ''}"
+        reason = flow.unavailable_message if flow.unavailable else ""
+        result["fail"] = f"probe ended at {flow.step.value}: {reason}"
         return
     capture(win, os.path.join(out, "app-choose.png"))
     if flow.way_back_to is None or not migrate.go_back_group.get_visible():
