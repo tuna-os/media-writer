@@ -1,4 +1,4 @@
-# TunaOS Media Writer for macOS (Swift package `Bootsahi`) — partially CI-verified
+# TunaOS Escape Hatch for macOS (Swift package `Bootsahi`) — partially CI-verified
 
 One app, two modes. After the welcome screen the user chooses:
 
@@ -131,7 +131,7 @@ password prompt); `--catalog-base-url URL` is passed to `helper catalog`.
   administrator prompt (`HelperClient.swift`), the flow as a pure reducer
   (`FlowState.swift`) and its side effects (`FlowController.swift`), link
   parsing (`LaunchLink.swift`) and the writer's strings. Apache-2.0, copied
-  from the TunaOS Media Writer macOS app (iso-builder `desktop/macos`); each
+  from the TunaOS Escape Hatch macOS app (iso-builder `desktop/macos`); each
   file keeps its Apache notice and says what changed, and
   [`LICENSE-APACHE-2.0`](LICENSE-APACHE-2.0) is shipped in the app.
 
