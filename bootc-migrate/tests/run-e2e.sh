@@ -492,7 +492,7 @@ gui_migrate_run() {
     : > "$WORKSPACE_DIR/gui-driver.log"
     # gui-driver.log keeps everything; the job log shows the driver's own lines.
     ssh $SSH_OPTS -o ServerAliveInterval=15 realuser@localhost \
-        "dbus-run-session -- python3 -X faulthandler /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now; echo \"DRIVER_EXIT=\$?\"" \
+        "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; python3 -X faulthandler /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now; echo \"DRIVER_EXIT=\$?\"" \
         2>&1 | tee -a "$WORKSPACE_DIR/gui-driver.log" \
         | grep --line-buffered -E '^(STEP|RESULT|DRIVER_EXIT|Traceback|Fatal|  File|[A-Za-z.]*Error)' \
         | sed -u 's/^/[app-gui] /' &

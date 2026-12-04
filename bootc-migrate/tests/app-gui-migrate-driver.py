@@ -3,10 +3,15 @@
 (org.tunaos.MediaWriter) like a person: on a headless GNOME Shell, with
 keyboard events, against the real host.
 
-The harness runs it on the guest as a normal user, in a new session bus:
+The harness runs it on the guest as a normal user, logged in over SSH, on
+that user's own session bus (the one systemd --user runs, as on a desktop):
 
-    dbus-run-session -- python3 /var/tmp/app-gui-migrate-driver.py \
+    python3 /var/tmp/app-gui-migrate-driver.py \
         --target-image IMAGE --out DIR --restart-gate FILE
+
+Not in `dbus-run-session`: a bus of its own execs at-spi-bus-launcher
+itself, and SELinux on Utah refuses that (run 47377833309). The user bus
+starts the accessibility bus through at-spi-dbus-bus.service instead.
 
 What it does:
 
@@ -20,8 +25,8 @@ What it does:
   character. AT-SPI only reads the screen, as a screen reader does.
 - Saves a screenshot of each step through GNOME Shell's Screenshot API. The
   API answers only to the owners of the names in its allow list (GNOME 51:
-  the settings daemon's media keys and the GNOME portal). Neither runs on
-  the driver's own session bus, so the driver owns the first free one.
+  the settings daemon's media keys and the GNOME portal). Neither runs
+  without a desktop session, so the driver owns the first free one.
 
 The steps: start page → "Move this computer to TunaOS" → Probe → choose the
 offer whose imageRef is IMAGE → Check → Continue → type the name that the
@@ -111,7 +116,19 @@ class Session:
         )
         return bool(reply.unpack()[0])
 
+    def check_a11y_bus(self) -> None:
+        """libatspi aborts the process when it finds no accessibility bus;
+        fail with the reason instead."""
+        try:
+            address = self.call(
+                "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", timeout_ms=60000
+            ).unpack()[0]
+        except GLib.Error as exc:
+            raise DriverError(f"no accessibility bus: {exc.message}") from exc
+        log(f"accessibility bus at {address}")
+
     def start_shell(self) -> None:
+        self.check_a11y_bus()
         log("starting gnome-shell --headless")
         shell_log = open(os.path.join(self.out, "gnome-shell.log"), "w")  # noqa: SIM115 - lives with the process
         self.shell = subprocess.Popen(
