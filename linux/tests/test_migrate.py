@@ -41,6 +41,7 @@ import fake_host
 REPO = os.path.dirname(os.path.dirname(HERE))
 ROOT_CATALOG = os.path.join(REPO, "catalog", "catalog.json")
 CHECKOUT_COPY = os.path.join(os.path.dirname(HERE), "tunaos_media_writer", "data", "catalog.json")
+BOOTC_MIGRATE_SOURCES = os.path.join(REPO, "bootc-migrate", "catalog", "sources.json")
 BLUEFIN = "ghcr.io/projectbluefin/bluefin:stable"
 DAKOTA = "ghcr.io/projectbluefin/dakota:stable"
 
@@ -52,6 +53,22 @@ def test_embedded_catalog_is_the_repository_catalog(copy):
     reads must be byte-for-byte the shared catalog."""
     with open(ROOT_CATALOG, "rb") as root, open(copy, "rb") as embedded:
         assert embedded.read() == root.read(), f"{copy} differs from catalog/catalog.json; copy it again"
+
+
+def test_catalog_backends_agree_with_bootc_migrate_sources():
+    """bootc-migrate/catalog/sources.json is the second hand-edited list of
+    the same images, and its `backend` picks the route the bootc-migrate TUI
+    takes. Here `backend` decides what a package host is offered. The two
+    files must not disagree about an image both of them list."""
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        ours = {e["platforms"]["linux"]["imageRef"]: e["backend"]
+                for e in json.load(fh)["entries"] if "linux" in e["platforms"]}
+    with open(BOOTC_MIGRATE_SOURCES, encoding="utf-8") as fh:
+        theirs = {i["image"]: i["backend"] for i in json.load(fh)["images"]}
+    shared = sorted(set(ours) & set(theirs))
+    assert shared, "the two catalogs no longer share an image; is this test still needed?"
+    disagree = {ref: (ours[ref], theirs[ref]) for ref in shared if ours[ref] != theirs[ref]}
+    assert not disagree, f"backend differs (catalog/catalog.json, bootc-migrate/catalog/sources.json): {disagree}"
 
 
 def test_offers_are_the_entries_with_a_linux_block():
