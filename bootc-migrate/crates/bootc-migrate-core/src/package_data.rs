@@ -17,6 +17,10 @@ use crate::xattr::{self, CopyCounts};
 
 /// The relative paths under `/var/lib` that are user or application state.
 const VAR_LIB_ALLOWLIST: &[&str] = &[
+    // This tool's own state: the software report, and the "Previous
+    // system" snapshot that `bootc-rebase undo` reads on the new system.
+    "bootc-rebase",
+    "bootc-migrate",
     "containers",
     "flatpak",
     "libvirt",
@@ -266,12 +270,16 @@ impl PackageDataReport {
 /// target's stateroot `/var`.  The target image's `/var` skeleton must already
 /// be present in `target_var`; source package databases and caches are never
 /// copied over it.
+/// `carry_containers` is false when root's container store held no image
+/// before the migration pulled the target into it: the store then holds the
+/// tool's own download only.
 pub fn stage(
     source_root: &Path,
     target_var: &Path,
     deploy_root: &Path,
     home: &HomeLayout,
     target_ships_docker: bool,
+    carry_containers: bool,
 ) -> Result<PackageDataReport> {
     let started = Instant::now();
     fs::create_dir_all(target_var)
@@ -322,6 +330,9 @@ pub fn stage(
                         selected.push(allowed_path.to_path_buf());
                     }
                 }
+                if !carry_containers {
+                    selected.retain(|path| path != Path::new("containers"));
+                }
                 for relative in selected {
                     let source = source_lib.join(&relative);
                     let destination = target_var.join("lib").join(&relative);
@@ -340,12 +351,28 @@ pub fn stage(
     for (source_rel, destination_rel) in [("opt", "opt"), ("usr/local", "usrlocal")] {
         let source = source_root.join(source_rel);
         let destination = target_var.join(destination_rel);
-        if source.exists() || source.is_symlink() {
+        // An empty tree carries nothing and needs no link or bind entry.
+        let empty = source.is_dir()
+            && !source.is_symlink()
+            && fs::read_dir(&source).is_ok_and(|mut entries| entries.next().is_none());
+        if !empty && (source.exists() || source.is_symlink()) {
             if let Some(tree) = copy_tree(&source, &destination, &format!("/{source_rel}"))? {
                 report.add_tree(tree);
             }
-            ensure_persistent_path(deploy_root, source_rel, destination_rel)?;
+            ensure_persistent_path(deploy_root, source_rel, destination_rel).with_context(
+                || format!("linking /{source_rel} of the new deployment to /var/{destination_rel}"),
+            )?;
         }
+    }
+
+    // root's home: a bootc image links /root to /var/roothome, so the old
+    // /root (dotfiles, ~/.ssh/authorized_keys) moves there.
+    let source_root_home = source_root.join("root");
+    if source_root_home.is_dir()
+        && !source_root_home.is_symlink()
+        && let Some(tree) = copy_tree(&source_root_home, &target_var.join("roothome"), "/root")?
+    {
+        report.add_tree(tree);
     }
 
     report.elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
@@ -400,6 +427,32 @@ fn append_fstab_entry(path: &Path, entry: &str) -> Result<()> {
     fs::write(path, out).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Whether the symlink at `/<source_rel>` with contents `link` resolves to
+/// the absolute `target`, read lexically (no filesystem access).
+fn link_lands_on(source_rel: &str, link: &Path, target: &Path) -> bool {
+    use std::path::Component;
+    let base = Path::new("/").join(source_rel);
+    let joined = if link.is_absolute() {
+        link.to_path_buf()
+    } else {
+        base.parent().unwrap_or(Path::new("/")).join(link)
+    };
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in joined.components() {
+        match component {
+            Component::Normal(part) => parts.push(part),
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    let resolved: std::path::PathBuf = std::iter::once(std::ffi::OsStr::new("/"))
+        .chain(parts)
+        .collect();
+    resolved == target
+}
+
 fn ensure_persistent_path(
     deploy_root: &Path,
     source_rel: &str,
@@ -408,7 +461,13 @@ fn ensure_persistent_path(
     let path = deploy_root.join(source_rel);
     let target = format!("/var/{destination_rel}");
     if path.is_symlink() {
-        if fs::read_link(&path).ok().as_deref() == Some(Path::new(&target)) {
+        // fedora-bootc ships `/opt -> var/opt` and `/usr/local ->
+        // ../var/usrlocal`. The deployment root is immutable once `bootc
+        // install` returns, so a link that already lands on the target must
+        // stay as it is.
+        if fs::read_link(&path)
+            .is_ok_and(|link| link_lands_on(source_rel, &link, Path::new(&target)))
+        {
             return Ok(());
         }
         fs::remove_file(&path)?;
@@ -422,16 +481,11 @@ fn ensure_persistent_path(
         std::os::unix::fs::symlink(&target, &path)
             .with_context(|| format!("linking {} to {target}", path.display()))?;
         return Ok(());
-    } else if path.is_dir() && fs::read_dir(&path)?.next().is_none() {
-        fs::remove_dir(&path)?;
-        std::os::unix::fs::symlink(&target, &path)
-            .with_context(|| format!("linking {} to {target}", path.display()))?;
-        return Ok(());
     }
 
-    // A target image may intentionally ship a real directory.  A bind entry
-    // still makes the carried package-host tree visible without deleting the
-    // target's files while staging.
+    // A target image may ship a real directory, even an empty one
+    // (fedora-bootc 43's /opt). The deployment root is immutable by now, so
+    // a bind entry makes the carried tree visible without touching it.
     append_fstab_entry(
         &deploy_root.join("etc/fstab"),
         &format!("{target} /{source_rel} none bind 0 0\n"),
@@ -439,6 +493,15 @@ fn ensure_persistent_path(
 }
 
 fn copy_tree(source: &Path, destination: &Path, source_label: &str) -> Result<Option<CarriedTree>> {
+    copy_tree_inner(source, destination, source_label)
+        .with_context(|| format!("carrying {source_label} to {}", destination.display()))
+}
+
+fn copy_tree_inner(
+    source: &Path,
+    destination: &Path,
+    source_label: &str,
+) -> Result<Option<CarriedTree>> {
     if !source.exists() && !source.is_symlink() {
         return Ok(None);
     }
@@ -583,6 +646,10 @@ mod tests {
             assert!(!is_excluded_var_path(Path::new(path)), "{path}");
         }
         assert!(is_allowed_var_lib_path(Path::new("containers"), false));
+        assert!(is_allowed_var_lib_path(
+            Path::new("bootc-rebase/package-rollback"),
+            false
+        ));
         assert!(!is_allowed_var_lib_path(Path::new("docker"), false));
         assert!(is_allowed_var_lib_path(Path::new("docker"), true));
         assert!(!is_allowed_var_lib_path(Path::new("rpm"), true));
@@ -612,6 +679,8 @@ mod tests {
         fs::write(source.join("home/alice/marker"), "mount only").unwrap();
         fs::write(source.join("opt/bin/tool"), "opt").unwrap();
         fs::write(source.join("usr/local/bin/tool"), "local").unwrap();
+        fs::create_dir_all(source.join("root/.ssh")).unwrap();
+        fs::write(source.join("root/.ssh/authorized_keys"), "ssh-ed25519 key").unwrap();
         fs::create_dir_all(deploy.join("etc")).unwrap();
         fs::write(
             deploy.join("etc/fstab"),
@@ -624,6 +693,7 @@ mod tests {
             &deploy,
             &HomeLayout::RootDirectory,
             false,
+            true,
         )
         .unwrap();
 
@@ -634,6 +704,7 @@ mod tests {
         assert!(target_var.join("rebase-test/marker").is_file());
         assert!(target_var.join("opt/bin/tool").is_file());
         assert!(target_var.join("usrlocal/bin/tool").is_file());
+        assert!(target_var.join("roothome/.ssh/authorized_keys").is_file());
         assert!(!target_var.join("lib/rpm/Packages").exists());
         assert!(!target_var.join("cache/cached").exists());
         assert!(!target_var.join("home/alice/marker").exists());
@@ -647,5 +718,102 @@ mod tests {
         assert!(report.total_bytes >= "podman".len() as u64 + 5);
         assert!(report.trees.iter().any(|tree| tree.source == "/opt"));
         assert!(report.trees.iter().any(|tree| tree.source == "/usr/local"));
+    }
+
+    #[test]
+    fn stage_skips_a_container_store_that_held_only_the_pulled_target() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("source");
+        let target_var = root.path().join("var");
+        let deploy = root.path().join("deploy");
+        fs::create_dir_all(source.join("var/lib/containers/storage")).unwrap();
+        fs::write(source.join("var/lib/containers/storage/image"), "target").unwrap();
+        fs::create_dir_all(source.join("var/lib/flatpak")).unwrap();
+        fs::write(source.join("var/lib/flatpak/app"), "app").unwrap();
+        fs::create_dir_all(deploy.join("etc")).unwrap();
+        fs::write(deploy.join("etc/fstab"), "").unwrap();
+        stage(
+            &source,
+            &target_var,
+            &deploy,
+            &HomeLayout::RootDirectory,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(!target_var.join("lib/containers").exists());
+        assert!(target_var.join("lib/flatpak/app").is_file());
+    }
+
+    #[test]
+    fn relative_links_of_fedora_bootc_land_on_the_var_targets() {
+        assert!(link_lands_on(
+            "opt",
+            Path::new("var/opt"),
+            Path::new("/var/opt")
+        ));
+        assert!(link_lands_on(
+            "usr/local",
+            Path::new("../var/usrlocal"),
+            Path::new("/var/usrlocal")
+        ));
+        assert!(link_lands_on(
+            "opt",
+            Path::new("/var/opt"),
+            Path::new("/var/opt")
+        ));
+        assert!(!link_lands_on(
+            "opt",
+            Path::new("var/other"),
+            Path::new("/var/opt")
+        ));
+        assert!(!link_lands_on(
+            "usr/local",
+            Path::new("var/usrlocal"),
+            Path::new("/var/usrlocal")
+        ));
+    }
+
+    #[test]
+    fn persistent_path_keeps_a_relative_link_that_already_lands_on_var() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("usr")).unwrap();
+        std::os::unix::fs::symlink("var/opt", root.path().join("opt")).unwrap();
+        std::os::unix::fs::symlink("../var/usrlocal", root.path().join("usr/local")).unwrap();
+        // Read-only, as the immutable deployment root: any rewrite fails.
+        let ro = |p: &Path, mode| {
+            fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap()
+        };
+        ro(root.path(), 0o555);
+        ro(&root.path().join("usr"), 0o555);
+        let kept = ensure_persistent_path(root.path(), "opt", "opt")
+            .and_then(|()| ensure_persistent_path(root.path(), "usr/local", "usrlocal"));
+        ro(root.path(), 0o755);
+        ro(&root.path().join("usr"), 0o755);
+        kept.unwrap();
+        assert_eq!(
+            fs::read_link(root.path().join("opt")).unwrap(),
+            Path::new("var/opt")
+        );
+    }
+
+    #[test]
+    fn persistent_path_binds_over_an_empty_image_directory_without_touching_the_root() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("opt")).unwrap();
+        fs::create_dir_all(root.path().join("etc")).unwrap();
+        fs::write(root.path().join("etc/fstab"), "").unwrap();
+        let mode = |p: &Path, m| {
+            fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap()
+        };
+        mode(root.path(), 0o555);
+        let result = ensure_persistent_path(root.path(), "opt", "opt");
+        mode(root.path(), 0o755);
+        result.unwrap();
+        assert!(root.path().join("opt").is_dir());
+        assert_eq!(
+            fs::read_to_string(root.path().join("etc/fstab")).unwrap(),
+            "/var/opt /opt none bind 0 0\n"
+        );
     }
 }

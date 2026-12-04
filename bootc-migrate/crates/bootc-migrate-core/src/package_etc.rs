@@ -258,15 +258,103 @@ impl PackageEtcPlan {
 
 /// Reuse [`cross_family::plan_etc`] after translating package evidence into
 /// its "factory path + user-modified" vocabulary.
+/// Package-manager configuration belongs to the system that runs it: the
+/// target's copy wins, and a user edit of the host's copy survives as a
+/// `.rebase-old` sidecar instead of overriding it.
+const TARGET_OWNED_PREFIXES: &[&str] = &[
+    "dnf/",
+    "yum/",
+    "yum.conf",
+    "yum.repos.d/",
+    "rpm/",
+    "apt/",
+    "pacman.conf",
+    "pacman.d/",
+    "zypp/",
+];
+
+/// Files that tools regenerate from the installed packages. They are never
+/// a user's work, so the target's copy wins and no sidecar is kept.
+const GENERATED_PREFIXES: &[&str] = &[
+    "pki/ca-trust/extracted/",
+    "ld.so.cache",
+    "ssl/certs/ca-bundle",
+];
+
+/// Whether `path` sits in a systemd `*.wants/`, `*.requires/` or
+/// `*.upholds/` directory, where every entry is read as a unit name.
+fn is_unit_dependency_dir(path: &str) -> bool {
+    path.starts_with("systemd/")
+        && std::path::Path::new(path)
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| {
+                n.ends_with(".wants") || n.ends_with(".requires") || n.ends_with(".upholds")
+            })
+}
+
+/// Whether `path` enables a systemd-networkd unit (the service, its
+/// sockets, or `systemd-networkd-wait-online`).
+fn is_networkd_enablement(path: &str) -> bool {
+    is_unit_dependency_dir(path)
+        && std::path::Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("systemd-networkd"))
+}
+
+/// Whether the source configured networkd in `/etc` itself. Ubuntu's
+/// netplan writes its networkd files to `/run` at boot instead, and a target
+/// without netplan would then run networkd with nothing to manage: its
+/// wait-online unit times out on every boot (run 47137729998).
+fn source_configures_networkd(states: &[EtcPathState]) -> bool {
+    states.iter().any(|state| {
+        state.in_current
+            && state.path.starts_with("systemd/network/")
+            && state.path.ends_with(".network")
+    })
+}
+
+fn has_prefix(path: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|p| path == *p || path.starts_with(p))
+}
+
 pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> PackageEtcPlan {
     let mut adjusted = Vec::with_capacity(states.len());
     let mut classes = BTreeMap::new();
     let mut rebase_new = Vec::new();
     let mut removed = Vec::new();
+    let networkd_configured = source_configures_networkd(states);
 
     for state in states {
         let mut state = state.clone();
-        if state.in_current && !mergetc::is_identity_db(&state.path) {
+        if state.in_current
+            && !state.in_target_default
+            && !networkd_configured
+            && is_networkd_enablement(&state.path)
+        {
+            // Treated as the source vendor's link: dropped, not carried.
+            classes.insert(state.path.clone(), PackagePathClass::VendorDefault);
+            state.in_source_default = true;
+            state.user_modified = false;
+            adjusted.push(state);
+            continue;
+        }
+        let target_owned = has_prefix(&state.path, TARGET_OWNED_PREFIXES);
+        let generated = has_prefix(&state.path, GENERATED_PREFIXES);
+        if state.in_current && (target_owned || generated) {
+            let class = inventory.classify(&state.path);
+            classes.insert(state.path.clone(), class);
+            // Seen as the source vendor's file: the shared planner takes the
+            // target's copy (or drops it), with a sidecar only for an edit.
+            state.in_source_default = true;
+            state.user_modified = target_owned
+                && matches!(
+                    class,
+                    PackagePathClass::UserModified | PackagePathClass::UserAdded
+                );
+        } else if state.in_current && !mergetc::is_identity_db(&state.path) {
             let class = inventory.classify(&state.path);
             classes.insert(state.path.clone(), class);
             match class {
@@ -277,7 +365,10 @@ pub fn plan_etc(states: &[EtcPathState], inventory: &PackageEtcInventory) -> Pac
                 PackagePathClass::UserModified
                 | PackagePathClass::UserAdded
                 | PackagePathClass::Unknown => {
-                    if state.in_target_default {
+                    // A sidecar beside an enablement link is not a unit name:
+                    // systemd warns "…timer.rebase-new is not a valid unit
+                    // name" on every boot (run 47107340500).
+                    if state.in_target_default && !is_unit_dependency_dir(&state.path) {
                         rebase_new.push(state.path.clone());
                     }
                     // Make the shared planner see a user-only path, so it is
@@ -828,8 +919,13 @@ pub fn merge_etc(
     Ok((plan, identity))
 }
 
-/// Remove the package host's root mount, move `/home` to `/var/home`, and keep
-/// every other mount unchanged.  Comments, options, and field spacing survive.
+/// Remove the package host's root and `/var` mounts, move `/home` to
+/// `/var/home`, and keep every other mount unchanged.  Comments, options, and
+/// field spacing survive.
+///
+/// A dedicated `/var` belongs to the old system, which stays bootable as
+/// "Previous system": the new deployment gets its own stateroot `/var` with
+/// the carried data, and must not mount the old one.
 pub fn rewrite_fstab(contents: &str) -> String {
     let mut out = String::with_capacity(contents.len());
     for line in contents.split_inclusive('\n') {
@@ -855,7 +951,7 @@ pub fn rewrite_fstab(contents: &str) -> String {
             .find(char::is_whitespace)
             .map_or(body.len(), |offset| second_start + offset);
         match &body[second_start..second_end] {
-            "/" => continue,
+            "/" | "/var" => continue,
             "/home" => {
                 out.push_str(&body[..second_start]);
                 out.push_str("/var/home");
@@ -1119,7 +1215,7 @@ mod tests {
 
     #[test]
     fn fstab_rewrite_drops_root_moves_home_and_keeps_other_mounts() {
-        let input = "# host mounts\nUUID=root / btrfs subvol=root 0 0\nUUID=home   /home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n";
+        let input = "# host mounts\nUUID=root / btrfs subvol=root 0 0\nUUID=root /var btrfs subvol=var 0 0\nUUID=home   /home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n";
         assert_eq!(
             rewrite_fstab(input),
             "# host mounts\nUUID=home   /var/home   btrfs subvol=home 0 0\nUUID=boot /boot ext4 defaults 0 2\nserver:/srv /srv nfs defaults 0 0\n"
@@ -1138,5 +1234,88 @@ mod tests {
             PackagePathClass::Unknown
         );
         assert_eq!(inventory.classify("fstab"), PackagePathClass::MachineState);
+    }
+
+    #[test]
+    fn netplan_networkd_enablement_is_dropped_unless_etc_configures_networkd() {
+        let link =
+            "systemd/system/network-online.target.wants/systemd-networkd-wait-online.service";
+        let other = "systemd/system/multi-user.target.wants/sshd.service";
+        let user_only = |path: &str| EtcPathState {
+            path: path.into(),
+            in_source_default: false,
+            in_current: true,
+            in_target_default: false,
+            user_modified: true,
+        };
+        let inventory = PackageEtcInventory {
+            complete: true,
+            ..Default::default()
+        };
+
+        let plan = plan_etc(&[user_only(link), user_only(other)], &inventory);
+        assert!(plan.policy.dropped.contains(&link.to_string()));
+        assert!(plan.policy.carried.contains(&other.to_string()));
+
+        let plan = plan_etc(
+            &[user_only(link), user_only("systemd/network/10-eth.network")],
+            &inventory,
+        );
+        assert!(plan.policy.carried.contains(&link.to_string()));
+    }
+
+    #[test]
+    fn package_manager_config_and_generated_files_take_the_target_copy() {
+        let state = |path: &str, in_target: bool| EtcPathState {
+            path: path.to_string(),
+            in_source_default: false,
+            in_current: true,
+            in_target_default: in_target,
+            user_modified: true,
+        };
+        let inventory = PackageEtcInventory {
+            complete: true,
+            owned: ["dnf/dnf.conf", "ssh/sshd_config"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            modified: ["dnf/dnf.conf", "ssh/sshd_config"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let plan = plan_etc(
+            &[
+                state("dnf/dnf.conf", true),
+                state("pki/ca-trust/extracted/pem/tls-ca-bundle.pem", true),
+                state("ssh/sshd_config", true),
+            ],
+            &inventory,
+        );
+        assert!(
+            plan.policy
+                .take_target
+                .contains(&"dnf/dnf.conf".to_string())
+        );
+        assert!(plan.policy.sidecars.contains(&"dnf/dnf.conf".to_string()));
+        assert!(
+            plan.policy
+                .take_target
+                .contains(&"pki/ca-trust/extracted/pem/tls-ca-bundle.pem".to_string())
+        );
+        assert!(
+            !plan
+                .policy
+                .sidecars
+                .contains(&"pki/ca-trust/extracted/pem/tls-ca-bundle.pem".to_string())
+        );
+        assert!(is_unit_dependency_dir(
+            "systemd/user/timers.target.wants/grub-boot-success.timer"
+        ));
+        assert!(!is_unit_dependency_dir("systemd/system/foo.service"));
+        // An ordinary user edit still wins, with the target copy as .rebase-new.
+        assert!(plan.rebase_new.contains(&"ssh/sshd_config".to_string()));
+        assert!(!plan.rebase_new.contains(&"dnf/dnf.conf".to_string()));
     }
 }

@@ -21,6 +21,17 @@ fn prompt_for_apply_confirmation(total: &str) -> Result<bool> {
 }
 
 pub(crate) fn run(args: &CommitArgs) -> Result<()> {
+    // A package host that switched: its old system sits beside the OSTree
+    // deployment on the same filesystem.
+    {
+        use bootc_migrate_core::package_commit;
+        if package_commit::applies(&package_commit::Layout::host()) {
+            let yes = args.yes;
+            return package_commit::run_host(args.apply, &|total| {
+                Ok(yes || prompt_for_apply_confirmation(total)?)
+            });
+        }
+    }
     println!("=== Commit: composefs -> ostree (removing the old composefs state) ===");
     if !args.apply {
         println!("*** DRY RUN — nothing will be deleted (pass --apply to delete) ***");

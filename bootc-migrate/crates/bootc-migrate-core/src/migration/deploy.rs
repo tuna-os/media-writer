@@ -7,7 +7,7 @@
 //! lives in those modules, not here.
 
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::VerityDigest;
 use crate::cross_family::{self, PostMergeInputs, StagedVar};
@@ -168,7 +168,7 @@ pub fn phase4_stage_deploy(
         VarStaging::InPlace => None,
     };
     // The /etc merge keeps the machine-id here on purpose: not breakage.
-    crate::firstboot_repair::stage_repair(&layout.etc_dir, staged_var, false)?;
+    crate::firstboot_repair::stage_repair(&layout.etc_dir, staged_var, false, Path::new("/var"))?;
 
     layout.install_runtime_composefs_mount();
 

@@ -45,7 +45,7 @@ from tunaos_media_writer import strings  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
 from tunaos_media_writer.flow import Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
-from tunaos_media_writer.migrate import MigrateStep  # noqa: E402
+from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
@@ -240,6 +240,16 @@ def scenario(app: Application, out: str):
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
     assert "TunaOS GNOME" in titles and "Dakota" in titles, titles
     shot("7-migrate-choose")
+    # After a package host switched: go back, or remove the old system.
+    assert not migrate.go_back_group.get_visible()
+    migrate.flow.way_back_to = WayBack("Ubuntu 24.04 LTS")
+    migrate.flow._changed()  # re-render the choose page
+    assert migrate.go_back_group.get_visible()
+    assert migrate.go_back_row.get_title() == GLib.markup_escape_text(migrate.flow.go_back_title)
+    assert migrate.remove_row.get_title() == GLib.markup_escape_text(migrate.flow.remove_title)
+    shot("7-migrate-way-back")
+    migrate.flow.way_back_to = None
+    migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
     os.environ["FAKE_HOST_SCAN"] = "no"

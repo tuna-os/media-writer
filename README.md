@@ -40,6 +40,11 @@ which shows every screen of every app.
 | **Windows** | **Website** |
 | <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/windows/startup.png" width="380" alt="Windows app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/website/01-home.png" width="380" alt="iso.tunaos.org: the download page"> |
 
+## One process on every platform
+
+[`docs/migrators.md`](docs/migrators.md) sets the steps, the three switch
+modes and the status of each app.
+
 ## Make your own
 
 Fork this repository, edit `brand/brand.json`, and run
