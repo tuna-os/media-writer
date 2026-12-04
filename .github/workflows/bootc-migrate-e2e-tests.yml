@@ -59,6 +59,7 @@ jobs:
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-26.04
+    timeout-minutes: 5  # 15 runs: max 0.2 min
     outputs:
       scenarios: ${{ steps.pick.outputs.scenarios }}
     steps:
