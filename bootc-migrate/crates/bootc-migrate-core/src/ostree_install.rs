@@ -3909,9 +3909,7 @@ mod tests {
             Some(dir.path().to_path_buf())
         );
         assert_eq!(package_home_job(InstallSource::Package, &missing), None);
-        for other in [InstallSource::Composefs] {
-            assert_eq!(package_home_job(other, dir.path()), None);
-        }
+        assert_eq!(package_home_job(InstallSource::Composefs, dir.path()), None);
     }
 
     #[test]
