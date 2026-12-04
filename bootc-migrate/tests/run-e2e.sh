@@ -479,6 +479,8 @@ fetch_gui_artifacts() {
     ssh $SSH_OPTS root@localhost "journalctl -b --no-pager -t pkexec -t polkitd" \
         > "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" 2>/dev/null || true
     [ -f "$WORKSPACE_DIR/gui-driver.log" ] && cp "$WORKSPACE_DIR/gui-driver.log" "$WORKSPACE_DIR/app-gui-shots/"
+    # The harness runs as root; the upload step does not.
+    chmod -R a+rX "$WORKSPACE_DIR/app-gui-shots"
     ls -la "$WORKSPACE_DIR/app-gui-shots" 2>/dev/null || true
 }
 
@@ -488,10 +490,12 @@ fetch_gui_artifacts() {
 gui_migrate_run() {
     step "=== gui-migrate: driving the app (realuser, headless GNOME Shell) ==="
     : > "$WORKSPACE_DIR/gui-driver.log"
+    # gui-driver.log keeps everything; the job log shows the driver's own lines.
     ssh $SSH_OPTS -o ServerAliveInterval=15 realuser@localhost \
-        "dbus-run-session -- python3 /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now" \
-        2>&1 | grep --line-buffered -E '^(STEP|RESULT|Traceback|  File|[A-Za-z]*Error)' \
-        | tee -a "$WORKSPACE_DIR/gui-driver.log" | sed -u 's/^/[app-gui] /' &
+        "dbus-run-session -- python3 -X faulthandler /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now; echo \"DRIVER_EXIT=\$?\"" \
+        2>&1 | tee -a "$WORKSPACE_DIR/gui-driver.log" \
+        | grep --line-buffered -E '^(STEP|RESULT|DRIVER_EXIT|Traceback|Fatal|  File|[A-Za-z.]*Error)' \
+        | sed -u 's/^/[app-gui] /' &
     GUI_DRIVER_PID=$!
     local start=$SECONDS state=""
     while [ $((SECONDS - start)) -le 6000 ]; do
@@ -510,6 +514,10 @@ gui_migrate_run() {
     fetch_gui_artifacts
     if [ "$state" != "done" ]; then
         echo "FAIL: the app did not finish the move: ${state:-timed out}"
+        echo "--- driver output (last 40 lines) ---"; tail -40 "$WORKSPACE_DIR/gui-driver.log"
+        for f in gnome-shell.log app.log; do
+            echo "--- $f (last 30 lines) ---"; tail -30 "$WORKSPACE_DIR/app-gui-shots/$f" 2>/dev/null
+        done
         ssh $SSH_OPTS root@localhost "tail -40 /var/log/bootc-rebase.log" 2>/dev/null | sed 's/^/  [bootc-rebase.log] /' || true
         exit 1
     fi
