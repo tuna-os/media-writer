@@ -1,4 +1,4 @@
-# TunaOS Media Writer — Linux
+# TunaOS Escape Hatch — Linux
 
 GTK4 + libadwaita app (Python 3 + PyGObject), shipped as a Flatpak bundle
 `TunaOS-Media-Writer-Linux-<arch>.flatpak` with app id `org.tunaos.MediaWriter`.

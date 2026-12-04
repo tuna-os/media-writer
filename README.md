@@ -1,7 +1,10 @@
-# TunaOS Media Writer
+# TunaOS Escape Hatch
 
 One repository for every way onto TunaOS: an app per operating system, the
 browser ISO builder, and the migration engine.
+
+Until December 2026, the name of the project was TunaOS Media Writer. That
+name covered only one of the two modes below, so the project took a new one.
 
 The apps have two modes:
 
