@@ -2645,10 +2645,10 @@ fn relabel_with_target_policy(
         // so those files keep the host's label. The target loads its own
         // policy on first boot: relabel there, before sysinit, as the
         // cross-family route does.
+        // Phase 4 may already have staged this unit with deferred /var
+        // remap steps; add the relabel to it rather than replacing it.
         let etc = deploy_root.join("etc");
-        let unit = cross_family::render_firstboot_unit(&[], true)
-            .expect("a relabel unit is always rendered");
-        cross_family::install_firstboot_unit(&etc, &unit)
+        cross_family::ensure_firstboot_relabel(&etc)
             .context("failed to stage the first-boot relabel")?;
         // Label the unit and its marker with what this host can store.
         let argv = with_policy(
