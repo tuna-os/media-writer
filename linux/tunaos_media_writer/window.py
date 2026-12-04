@@ -324,7 +324,7 @@ class MainWindow(Adw.ApplicationWindow):
         start_over.connect("clicked", lambda *_: self.flow.start_over())
         for widget in (self.docs_link, self.show_file_button, start_over):
             buttons.append(widget)
-        self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", child=buttons)
+        self.done_status = Adw.StatusPage(icon_name="object-select-symbolic", child=buttons)
         self.done_status.add_css_class("done-page")
         page, _header = _page("done", strings.APP_NAME, self.done_status, can_pop=False)
         return page
@@ -881,7 +881,7 @@ class MigratePages:
         self.restart_later_button.connect("clicked", lambda *_: self.window.close())
         buttons.append(reboot)
         buttons.append(self.restart_later_button)
-        self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", title=strings.MIGRATE_DONE_TITLE,
+        self.done_status = Adw.StatusPage(icon_name="object-select-symbolic", title=strings.MIGRATE_DONE_TITLE,
                                           child=buttons)
         self.done_status.add_css_class("done-page")
         page, _header = _page("m-done", strings.MODE_MIGRATE, self.done_status, can_pop=False)
@@ -1010,7 +1010,7 @@ class MigratePages:
         elif scan.compatible:
             self.verdict_row.set_title(strings.MIGRATE_COMPATIBLE)
             self.verdict_row.set_subtitle("")
-            self.verdict_icon.set_from_icon_name("emblem-ok-symbolic")
+            self.verdict_icon.set_from_icon_name("object-select-symbolic")
         else:
             self.verdict_row.set_title(strings.MIGRATE_INCOMPATIBLE)
             self.verdict_row.set_subtitle(GLib.markup_escape_text(strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name)))
