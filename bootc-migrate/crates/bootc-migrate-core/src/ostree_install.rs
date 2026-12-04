@@ -1966,12 +1966,20 @@ impl InstallConfig<'_> {
                 "SELinux: labelling the merged /etc, the carried /var and /boot"
             )
         );
+        // A package host's /home becomes the target's /var/home without a
+        // copy, so step 6 never touches its labels. Ubuntu's are absent and
+        // Fedora's predate the target policy (run 47040151991: /var/home
+        // stayed default_t, and rootless podman could not write there).
+        let package_home = (self.source == InstallSource::Package)
+            .then(|| Path::new("/home"))
+            .filter(|home| home.is_dir());
         match relabel_with_target_policy(
             self.target_image,
             &deploy_root,
             self.source.physical_root(),
             self.source.stateroot_var(),
             var_copied,
+            package_home,
         ) {
             Ok(Some(n)) => println!("[selinux] labelled {n} tree(s) with the target's policy"),
             Ok(None) => println!("[selinux] target does not enable SELinux; nothing to label"),
@@ -2558,6 +2566,7 @@ fn relabel_with_target_policy(
     physical_root: &str,
     stateroot_var: &str,
     var_copied: bool,
+    package_home: Option<&Path>,
 ) -> Result<Option<usize>> {
     if !deployment_enables_selinux(deploy_root) {
         return Ok(None);
@@ -2575,6 +2584,12 @@ fn relabel_with_target_policy(
     let mut jobs: Vec<(&Path, &Path)> = vec![(deploy_root, etc.as_path())];
     if var_copied {
         jobs.push((stateroot.as_path(), var));
+    }
+    // The live /home, labelled as /home under the physical root: the
+    // target's policy gives /var/home the same contexts (file_contexts.subs).
+    let physical = Path::new(physical_root);
+    if let Some(home) = package_home {
+        jobs.push((physical, home));
     }
     // setfiles checks each context against the policy the running kernel
     // loaded unless -c names a binary policy. A host whose policy is older
@@ -2633,7 +2648,14 @@ fn relabel_with_target_policy(
     // Best-effort: bootc labelled what it needs to boot, and an error here
     // must not undo a migration whose /etc and /var are labelled.
     let boot = Path::new(physical_root).join("boot");
-    if boot_shares_the_root_filesystem(Path::new(physical_root), &boot) {
+    // A separate /boot keeps its own labels, except on a host that never ran
+    // SELinux: Ubuntu's /boot partition has none, and bootupd was denied
+    // /boot/bootupd-state.json as unlabeled_t (run 47102188781).
+    let host_without_selinux = !Path::new("/sys/fs/selinux/enforce").exists();
+    if boot.is_dir()
+        && (host_without_selinux
+            || boot_shares_the_root_filesystem(Path::new(physical_root), &boot))
+    {
         let mounts = fs::read_to_string("/proc/self/mountinfo")
             .map(|m| mounts_below(&m, &boot))
             .unwrap_or_default();
