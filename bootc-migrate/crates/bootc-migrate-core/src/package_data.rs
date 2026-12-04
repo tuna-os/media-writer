@@ -59,8 +59,10 @@ impl HomeLayout {
     /// The deployed fstab line that exposes the source home at `/var/home`.
     pub fn fstab_entry(&self) -> String {
         match self {
+            // ostree mounts /sysroot read-only, and a bind keeps the source
+            // mount's flags; `rw` makes mount(8) remount the bind writable.
             Self::RootDirectory => {
-                "/sysroot/home /var/home none bind,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
+                "/sysroot/home /var/home none bind,rw,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
                     .to_string()
             }
             Self::Filesystem {
@@ -616,7 +618,7 @@ mod tests {
         let home = HomeLayout::RootDirectory;
         assert_eq!(
             home.fstab_entry(),
-            "/sysroot/home /var/home none bind,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
+            "/sysroot/home /var/home none bind,rw,x-systemd.requires-mounts-for=/sysroot/home 0 0\n"
         );
     }
 

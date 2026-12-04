@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 /// the new deployment with `/var`). OstreeInstall keeps its own richer
 /// report; see below.
 pub const MIGRATE_REPORT: &str = "/var/lib/bootc-migrate/report.json";
+/// The same report in the copied `/var` of the staged deployment. Phase 4
+/// writes it there when it copies `/var`, so before the reboot the live
+/// [`MIGRATE_REPORT`] does not exist yet.
+pub const STAGED_MIGRATE_REPORT: &str =
+    "/sysroot/state/os/default/var/lib/bootc-migrate/report.json";
 /// OstreeInstall's report, written pre-reboot and carried with `/var`.
 pub const OSTREE_INSTALL_REPORT: &str = "/var/lib/bootc-rebase/ostree-install-report.json";
 
@@ -110,6 +115,9 @@ pub enum Commit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusState {
     pub route: Option<String>,
+    /// The route was read from the staged deployment's report: the
+    /// migration is staged and this boot is still the source system.
+    pub staged_only: bool,
     pub target_image: Option<String>,
     pub source_distro: Option<String>,
     pub rollback_entry: Option<String>,
@@ -123,6 +131,7 @@ pub struct StatusState {
 #[derive(Debug, Clone)]
 pub struct StatusPaths {
     pub migrate_report: PathBuf,
+    pub staged_migrate_report: PathBuf,
     pub ostree_install_report: PathBuf,
     pub package_install_report: PathBuf,
     pub software_report: PathBuf,
@@ -137,6 +146,7 @@ impl StatusPaths {
     fn production() -> Self {
         Self {
             migrate_report: PathBuf::from(MIGRATE_REPORT),
+            staged_migrate_report: PathBuf::from(STAGED_MIGRATE_REPORT),
             ostree_install_report: PathBuf::from(OSTREE_INSTALL_REPORT),
             package_install_report: PathBuf::from(PACKAGE_INSTALL_REPORT),
             software_report: PathBuf::from(crate::software_report::STATE_DIR)
@@ -158,7 +168,13 @@ pub fn gather() -> StatusState {
 
 /// [`gather`] over explicit paths, so tests use fixtures.
 pub fn gather_from(p: &StatusPaths) -> StatusState {
-    let (route, target_image) = read_route(p);
+    let (route, target_image, staged_only) = match read_route(p) {
+        (None, _) => match read_report_route(&p.staged_migrate_report) {
+            Some((route, image)) => (Some(route), image, true),
+            None => (None, None, false),
+        },
+        (route, image) => (route, image, false),
+    };
     let source_distro = read_source_distro(p);
     let rollback_entry = read_rollback_entry(p);
     let (software_report, software_summary) = read_software_report(p);
@@ -204,6 +220,7 @@ pub fn gather_from(p: &StatusPaths) -> StatusState {
     };
     StatusState {
         route,
+        staged_only,
         target_image,
         source_distro,
         rollback_entry,
@@ -233,17 +250,8 @@ fn legacy_ostree_content(ostree_dir: &Path) -> bool {
 /// over the ostree-install one when both are present (a host migrated twice
 /// reports its latest staging).
 fn read_route(p: &StatusPaths) -> (Option<String>, Option<String>) {
-    if let Ok(text) = std::fs::read_to_string(&p.migrate_report)
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-    {
-        let route = v.get("route").and_then(|r| r.as_str()).map(str::to_string);
-        let image = v
-            .get("target_image")
-            .and_then(|r| r.as_str())
-            .map(str::to_string);
-        if route.is_some() {
-            return (route, image);
-        }
+    if let Some((route, image)) = read_report_route(&p.migrate_report) {
+        return (Some(route), image);
     }
     if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
@@ -265,6 +273,18 @@ fn read_route(p: &StatusPaths) -> (Option<String>, Option<String>) {
     }
     (None, None)
 }
+/// Route and target image of a [`MigrationReport`] file, when it has a route.
+fn read_report_route(path: &Path) -> Option<(String, Option<String>)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    let route = v.get("route").and_then(|r| r.as_str())?.to_string();
+    let image = v
+        .get("target_image")
+        .and_then(|r| r.as_str())
+        .map(str::to_string);
+    Some((route, image))
+}
+
 fn read_source_distro(p: &StatusPaths) -> Option<String> {
     if let Ok(text) = std::fs::read_to_string(&p.package_install_report)
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
@@ -421,6 +441,9 @@ pub fn render(s: &StatusState) -> String {
         (Some(r), None) => out.push_str(&format!("  Route: {r}\n")),
         (None, _) => out.push_str("  Route: no migration has been staged here\n"),
     }
+    if s.staged_only {
+        out.push_str("  State: staged, not booted yet. Reboot to start the new system.\n");
+    }
     if let Some(distro) = &s.source_distro {
         out.push_str(&format!("  Migrated from: {distro}\n"));
     }
@@ -481,6 +504,7 @@ mod tests {
     fn paths(dir: &Path) -> StatusPaths {
         StatusPaths {
             migrate_report: dir.join("report.json"),
+            staged_migrate_report: dir.join("staged-report.json"),
             ostree_install_report: dir.join("ostree-install-report.json"),
             package_install_report: dir.join("package-install-report.json"),
             software_report: dir.join("software-report.md"),
@@ -518,6 +542,7 @@ mod tests {
             s,
             StatusState {
                 route: Some("ostree -> composefs via CoreMigration".to_string()),
+                staged_only: false,
                 target_image: Some("img:t".to_string()),
                 source_distro: None,
                 rollback_entry: None,
@@ -624,6 +649,7 @@ mod tests {
     fn day2_checks_render_only_for_ostree_install() {
         let base = StatusState {
             route: None,
+            staged_only: false,
             target_image: None,
             source_distro: None,
             rollback_entry: None,
@@ -728,6 +754,46 @@ mod tests {
         let s3 = gather_from(&p);
         assert!(matches!(s3.commit, Commit::NotApplicable(_)), "{s3:?}");
     }
+    /// Right after a successful migration, still on the source (himachal,
+    /// Utah -> Ohio, 2026-12-04): the report is only in the staged `/var`.
+    #[test]
+    fn staged_migration_is_reported_before_the_reboot() {
+        let dir = tempdir().unwrap();
+        let p = paths(dir.path());
+        seed_report(
+            &p.staged_migrate_report,
+            "ostree -> composefs via CoreMigration",
+            "ghcr.io/tuna-os/ohio:stable",
+        );
+        std::fs::write(
+            &p.cmdline,
+            "root=UUID=x ostree=/ostree/boot.1/default/a/0\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(p.ostree_dir.join("deploy")).unwrap();
+        let s = gather_from(&p);
+        assert_eq!(
+            s.route.as_deref(),
+            Some("ostree -> composefs via CoreMigration")
+        );
+        assert_eq!(
+            s.target_image.as_deref(),
+            Some("ghcr.io/tuna-os/ohio:stable")
+        );
+        assert!(s.staged_only);
+        assert!(matches!(s.commit, Commit::NotApplicable(_)), "{s:?}");
+        let text = render(&s);
+        assert!(!text.contains("no migration has been staged"), "{text}");
+
+        // After the reboot the live report exists and wins.
+        seed_report(
+            &p.migrate_report,
+            "ostree -> composefs via CoreMigration",
+            "ghcr.io/tuna-os/ohio:stable",
+        );
+        assert!(!gather_from(&p).staged_only);
+    }
+
     #[test]
     fn untouched_system() {
         let dir = tempdir().unwrap();

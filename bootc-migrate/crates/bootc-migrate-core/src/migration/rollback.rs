@@ -7,6 +7,44 @@ use anyhow::{Context, Result, bail};
 use std::path::Path;
 use std::process::Command;
 
+/// Where the migrated system keeps its own copy of the migration binary
+/// for `rollback`: `bootc-migrate`, or `bootc-rebase` when that ran the
+/// migration (both have `rollback`). The target image ships neither, and
+/// the copy the user ran is wherever they ran it from (or, on a read-only
+/// `/usr`, gone), so Phase 4 puts one here, in the `/var` the new system
+/// mounts.
+pub const ROLLBACK_BIN_DIR: &str = "/var/lib/bootc-migrate/bin";
+
+/// `<ROLLBACK_BIN_DIR>/<file name of binary>`.
+pub fn rollback_binary_for(binary: &Path) -> std::path::PathBuf {
+    let name = binary
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("bootc-migrate"));
+    Path::new(ROLLBACK_BIN_DIR).join(name)
+}
+
+/// Copy `binary` to `dest` (the staged [`rollback_binary_for`]) through a
+/// temporary file and a rename, mode 0755. Copying a file onto itself is a
+/// no-op.
+pub fn stage_rollback_binary(binary: &Path, dest: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::canonicalize(binary).ok() == std::fs::canonicalize(dest).ok() && dest.exists() {
+        return Ok(());
+    }
+    let dir = dest
+        .parent()
+        .with_context(|| format!("{} has no parent directory", dest.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    let tmp = dir.join(".bootc-migrate.tmp");
+    std::fs::copy(binary, &tmp)
+        .with_context(|| format!("failed to copy {} to {}", binary.display(), tmp.display()))?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("failed to make {} executable", tmp.display()))?;
+    std::fs::rename(&tmp, dest)
+        .with_context(|| format!("failed to move {} to {}", tmp.display(), dest.display()))?;
+    Ok(())
+}
+
 /// Check prerequisites for rolling back to OSTree.
 pub fn verify_rollback_prerequisites() -> Result<()> {
     // 1. UEFI firmware check
@@ -224,6 +262,28 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollback_binary_is_staged_executable_and_idempotent() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("bootc-migrate");
+        std::fs::write(&src, b"#!/bin/sh\n").unwrap();
+        let dest = dir.path().join("var/lib/bootc-migrate/bin/bootc-migrate");
+        stage_rollback_binary(&src, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\n");
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        // Again, and from the staged copy itself.
+        stage_rollback_binary(&src, &dest).unwrap();
+        stage_rollback_binary(&dest, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\n");
+        assert!(!dest.with_file_name(".bootc-migrate.tmp").exists());
+        assert_eq!(
+            rollback_binary_for(Path::new("/var/usrlocal/bin/bootc-rebase")),
+            Path::new("/var/lib/bootc-migrate/bin/bootc-rebase")
+        );
+    }
 
     #[test]
     fn test_parse_ostree_boot_entry_id() {

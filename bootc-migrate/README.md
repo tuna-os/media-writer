@@ -67,8 +67,16 @@ sudo install -m755 bootc-rebase /usr/local/bin/bootc-rebase
 On Bluefin LTS, `/usr/local` is part of the read-only `/usr`, so the
 `install` commands fail. Run the binaries from the directory where you
 unpacked them instead (`sudo ./bootc-migrate …`). Nothing later needs them on
-`PATH`: the bootloader resync hook keeps its own copy under
-`/var/lib/bootc-migrate/bin`.
+`PATH`. The migration puts a copy of the binary in
+`/var/lib/bootc-migrate/bin/` of the new system, for `rollback`. The
+bootloader resync hook also keeps its copy in that directory.
+
+Run the binary from your terminal with `sudo`. Do not start a binary in
+`/var/tmp` or `/tmp` with `systemd-run`. SELinux gives the files there the
+label `user_tmp_t`. A service cannot execute a file with this label, so the
+unit fails with "Permission denied". You can start the migration as a
+service, for example so that it continues when your SSH session stops. For
+this, install the binary to `/usr/local/bin` first, then start that copy.
 
 <details><summary>…or pull the container image</summary>
 
@@ -284,7 +292,9 @@ Six phases (numbered 0–5 to match console output), run as one command:
   databases. It reads from the sealed mount and removes broken
   `/usr/*` symlinks. It keeps `/home` ↔ `/var/home` compatibility and
   preserves `/var`. `.origin` stores `boot_digest` and `manifest_digest`;
-  `tini` writes it.
+  `tini` writes it. It puts a copy of the running binary in
+  `/var/lib/bootc-migrate/bin/` of the new system for `rollback`, because
+  the target image does not include `bootc-migrate`.
   The `/var` copy uses a pool of up to 4 worker threads. The same pass
   records the identity manifest for the first-boot repair. Every 5 seconds,
   the copy prints a line such as
@@ -459,6 +469,11 @@ the sole default with timeout 0.
 | `--force`             | Proceed past non-fatal warnings                                    |
 | `--accept-cross-base` | Migrate to a target from another OS family with the cross-family `/etc` policy (see below). `--force` does not imply it |
 | `--accept-hardware-gaps` | Migrate although the hardware check (see below) expects hardware that works today to stop working. `--force` does not imply it |
+| `--debug-boot`        | For tests only. The new boot entry gets boot diagnostics in place of your `quiet` and splash arguments: `plymouth.enable=0 systemd.log_target=console systemd.journald.forward_to_console=1 systemd.show_status=1`. There is then no boot splash and no graphical LUKS prompt, and PID 1 messages go to the console, not to the journal. `BOOTC_MIGRATE_DEBUG_BOOT=1` does the same. The tool does not read the `CI` variable |
+
+The new boot entry keeps `quiet`, `rhgb` and `splash` from your current
+command line. When your command line asks for a splash (`rhgb` or `splash`)
+and the target image ships Plymouth, the tool adds `splash`.
 
 ### Hardware and firmware check
 
@@ -477,7 +492,14 @@ only the devices that use a loadable kernel module now. It does these checks:
 - **Firmware.** For each module, the tool lists the firmware files that
   your machine has. The target must ship at least one of them.
 - **CPU microcode.** Your machine can have microcode updates for its CPU.
-  Then the target must also have them.
+  Then the target must also have them. When the target has none, the
+  warning names the target image: the image must ship the microcode. Your
+  computer and your setup are not the cause.
+
+The tool does not judge the drivers that your current kernel has built in
+(PCIe ports, the ACPI embedded controller, `alarmtimer`). It also reads the
+`modules.builtin` and `modules.builtin.modinfo` files of the target kernel.
+Thus it does not report a driver that the target kernel has built in.
 
 Each result has a level:
 
@@ -566,12 +588,14 @@ deployment stays bootable:
 
 #### Automatic rollback subcommand
 
-To return to the original OSTree deployment with the command line:
+To return to the original OSTree deployment with the command line, run the
+copy that the migration put on the new system. The target image does not
+include `bootc-migrate`:
 
 ```bash
-sudo bootc-migrate rollback --reboot
-# or via the universal re-base CLI:
-sudo bootc-rebase rollback --reboot
+sudo /var/lib/bootc-migrate/bin/bootc-migrate rollback --reboot
+# after a migration that bootc-rebase ran:
+sudo /var/lib/bootc-migrate/bin/bootc-rebase rollback --reboot
 ```
 
 This verifies prerequisites, re-orders UEFI `BootOrder` so the OSTree entry (Fedora/GRUB) takes top priority, and reboots immediately into the OSTree deployment.
@@ -608,6 +632,12 @@ duplicated machine-id, broken Flatpak installations, and SELinux labels.
 Other findings stay as they are; the repair log reports them. To stop the
 repair, run `sudo bootc-migrate repair --disable` before the reboot. See
 [docs/first-boot-repair.md](docs/first-boot-repair.md).
+
+The login screen comes after the repair. With many files in the homes, this
+can take some time. The boot splash and the console show the progress, for
+example "File check after the system migration: 45% done". Do not turn off
+the computer. If a reboot stops the repair, it starts again on the next
+boot.
 
 ### What's preserved
 

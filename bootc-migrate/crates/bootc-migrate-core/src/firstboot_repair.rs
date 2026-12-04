@@ -64,6 +64,12 @@ pub const REPAIR_LOG: &str = "repair-log.json";
 /// One-line summary, in [`STATE_DIR_REL`]: `CLEAN`, or
 /// `REPAIRED <n> FAILED <n> REPORTED <n>`.
 pub const REPAIR_RESULT: &str = "repair-result";
+/// How many times the first-boot pass started without finishing.
+pub const REPAIR_ATTEMPTS: &str = "repair-attempts";
+/// After this many starts that did not finish, the next start gives up and
+/// disarms the unit, so that a repair that cannot finish does not delay
+/// every boot.
+pub const MAX_REPAIR_ATTEMPTS: u32 = 3;
 /// Copies of the L1 verify report before and after the repairs.
 pub const VERIFY_BEFORE: &str = "repair-verify-before.json";
 pub const VERIFY_AFTER: &str = "repair-verify-after.json";
@@ -464,115 +470,271 @@ pub fn repair_ownership(
     manifest: &Path,
     dry_run: bool,
 ) -> Result<OwnershipOutcome> {
-    use rustix::fs::{AtFlags, CWD, Gid, Mode, Timespec, Timestamps, UTIME_OMIT, Uid};
+    repair_ownership_with(var_root, manifest, dry_run, repair_jobs(), &|_| {})
+}
 
-    let file = std::fs::File::open(manifest)
-        .with_context(|| format!("failed to open {}", manifest.display()))?;
+/// The environment variable that sets the number of ownership workers
+/// (1 to [`MAX_REPAIR_JOBS`]); `1` checks the manifest on one thread.
+pub const REPAIR_JOBS_ENV: &str = "BOOTC_MIGRATE_REPAIR_JOBS";
+/// The default and the upper limit of ownership workers. The check is
+/// mostly `lstat` of cold inodes, which an NVMe drive serves in parallel;
+/// eight keep its queue full without starving the rest of the boot.
+pub const DEFAULT_REPAIR_JOBS: usize = 8;
+pub const MAX_REPAIR_JOBS: usize = 32;
+/// A manifest smaller than this is checked on one thread.
+const PARALLEL_MIN_BYTES: u64 = 1 << 20;
+/// How often [`repair_ownership_with`] reports progress.
+const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The worker count: [`REPAIR_JOBS_ENV`] when it is a number from 1 to
+/// [`MAX_REPAIR_JOBS`], otherwise the available CPUs, at most
+/// [`DEFAULT_REPAIR_JOBS`].
+pub fn repair_jobs_from(env: Option<&str>, available: usize) -> usize {
+    match env.and_then(|v| v.trim().parse::<usize>().ok()) {
+        Some(n) if (1..=MAX_REPAIR_JOBS).contains(&n) => n,
+        _ => available.clamp(1, DEFAULT_REPAIR_JOBS),
+    }
+}
+
+fn repair_jobs() -> usize {
+    repair_jobs_from(
+        std::env::var(REPAIR_JOBS_ENV).ok().as_deref(),
+        std::thread::available_parallelism().map_or(1, |n| n.get()),
+    )
+}
+
+/// [`repair_ownership`] on `jobs` threads, each on its own byte range of
+/// the manifest. A record belongs to the range its first byte is in, so
+/// every record is checked exactly once. `progress` gets the fraction of
+/// the manifest done (0.0 to 1.0) every [`PROGRESS_INTERVAL`] and at the end.
+///
+/// The first boot after a migration waits for this check (see
+/// [`render_repair_unit`]), and a home of six million entries took more
+/// than 50 s on one thread (himachal, 2026-12-04).
+pub fn repair_ownership_with(
+    var_root: &Path,
+    manifest: &Path,
+    dry_run: bool,
+    jobs: usize,
+    progress: &(dyn Fn(f64) + Sync),
+) -> Result<OwnershipOutcome> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let size = std::fs::metadata(manifest)
+        .with_context(|| format!("failed to open {}", manifest.display()))?
+        .len();
     let home = std::fs::canonicalize(var_root.join("home"))
         .with_context(|| format!("failed to resolve {}/home", var_root.display()))?;
+    let jobs = if size < PARALLEL_MIN_BYTES {
+        1
+    } else {
+        jobs.max(1) as u64
+    };
+    let done = AtomicU64::new(0);
+    let ranges: Vec<(u64, u64)> = (0..jobs)
+        .map(|i| (size * i / jobs, size * (i + 1) / jobs))
+        .collect();
+    let results: Vec<Result<OwnershipOutcome>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = ranges
+            .iter()
+            .map(|&(start, end)| {
+                let (home, done) = (&home, &done);
+                scope.spawn(move || {
+                    repair_range(var_root, home, manifest, start, end, dry_run, done)
+                })
+            })
+            .collect();
+        let mut last = std::time::Instant::now();
+        while !handles.iter().all(|h| h.is_finished()) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if last.elapsed() >= PROGRESS_INTERVAL && size > 0 {
+                progress(done.load(Ordering::Relaxed) as f64 / size as f64);
+                last = std::time::Instant::now();
+            }
+        }
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("an ownership worker panicked")))
+            })
+            .collect()
+    });
+    progress(1.0);
     let mut out = OwnershipOutcome::default();
-    // Records come grouped by directory: cache the last parent's verdict.
-    let mut last_parent: Option<(PathBuf, bool)> = None;
-    for line in std::io::BufReader::new(file).split(b'\n') {
-        let line = line?;
-        if line.is_empty() {
-            continue;
-        }
-        let Some(record) = parse_record(&line) else {
-            out.malformed += 1;
-            continue;
-        };
-        out.records += 1;
-        let path = var_root.join(&record.rel);
-        let parent = path.parent().unwrap_or(var_root).to_path_buf();
-        let inside = match &last_parent {
-            Some((p, ok)) if *p == parent => *ok,
-            _ => {
-                let ok = record.rel == Path::new("home")
-                    || std::fs::canonicalize(&parent)
-                        .map(|p| p.starts_with(&home))
-                        .unwrap_or(false);
-                last_parent = Some((parent, ok));
-                ok
-            }
-        };
-        if !inside {
-            out.refused += 1;
-            continue;
-        }
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(_) => {
-                out.missing += 1;
-                continue;
-            }
-        };
-        let d = drift(
-            &record,
-            (meta.uid(), meta.gid(), meta.mtime(), meta.mtime_nsec()),
-        );
-        if d.is_empty() {
-            continue;
-        }
-        if dry_run {
-            out.rechowned += usize::from(d.chown.is_some());
-            out.retimed += usize::from(d.mtime.is_some());
-            continue;
-        }
-        if let Some((uid, gid)) = d.chown {
-            let mode_before = meta.mode() & 0o7777;
-            match rustix::fs::chownat(
-                CWD,
-                &path,
-                Some(Uid::from_raw(uid)),
-                Some(Gid::from_raw(gid)),
-                AtFlags::SYMLINK_NOFOLLOW,
-            ) {
-                Ok(()) => {
-                    out.rechowned += 1;
-                    // chown drops setuid/setgid on files; put them back.
-                    if !meta.file_type().is_symlink()
-                        && mode_before & 0o6000 != 0
-                        && let Ok(after) = std::fs::symlink_metadata(&path)
-                        && after.mode() & 0o7777 != mode_before
-                    {
-                        let _ = rustix::fs::chmodat(
-                            CWD,
-                            &path,
-                            Mode::from_raw_mode(mode_before),
-                            AtFlags::empty(),
-                        );
-                    }
-                }
-                Err(e) => push_error(&mut out.errors, &path, "chown", e),
+    let mut omitted = false;
+    for r in results {
+        let r = r?;
+        out.records += r.records;
+        out.missing += r.missing;
+        out.rechowned += r.rechowned;
+        out.retimed += r.retimed;
+        out.refused += r.refused;
+        out.malformed += r.malformed;
+        for e in r.errors {
+            if e == ERRORS_OMITTED || out.errors.len() >= MAX_ERRORS {
+                omitted = true;
+            } else {
+                out.errors.push(e);
             }
         }
-        if let Some((sec, nsec)) = d.mtime {
-            let times = Timestamps {
-                last_access: Timespec {
-                    tv_sec: 0,
-                    tv_nsec: UTIME_OMIT,
-                },
-                last_modification: Timespec {
-                    tv_sec: sec,
-                    tv_nsec: nsec,
-                },
-            };
-            match rustix::fs::utimensat(CWD, &path, &times, AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(()) => out.retimed += 1,
-                Err(e) => push_error(&mut out.errors, &path, "set mtime", e),
-            }
-        }
+    }
+    if omitted {
+        out.errors.push(ERRORS_OMITTED.to_string());
     }
     Ok(out)
 }
 
+/// Check the records that start in `[start, end)` of the manifest.
+fn repair_range(
+    var_root: &Path,
+    home: &Path,
+    manifest: &Path,
+    start: u64,
+    end: u64,
+    dry_run: bool,
+    done: &std::sync::atomic::AtomicU64,
+) -> Result<OwnershipOutcome> {
+    use std::io::{Seek, SeekFrom};
+    let file = std::fs::File::open(manifest)
+        .with_context(|| format!("failed to open {}", manifest.display()))?;
+    let mut reader = std::io::BufReader::new(file);
+    let mut pos = start;
+    let mut line = Vec::new();
+    if start > 0 {
+        // The record that started before `start` belongs to the range
+        // before: skip to the byte after the newline that ends it.
+        reader.seek(SeekFrom::Start(start - 1))?;
+        pos = start - 1 + reader.read_until(b'\n', &mut line)? as u64;
+    }
+    let mut out = OwnershipOutcome::default();
+    // Records come grouped by directory: cache the last parent's verdict.
+    let mut last_parent: Option<(PathBuf, bool)> = None;
+    while pos < end {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        pos += n as u64;
+        done.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        repair_record(var_root, home, &line, dry_run, &mut last_parent, &mut out);
+    }
+    Ok(out)
+}
+
+/// Check one manifest line and fix its entry.
+fn repair_record(
+    var_root: &Path,
+    home: &Path,
+    line: &[u8],
+    dry_run: bool,
+    last_parent: &mut Option<(PathBuf, bool)>,
+    out: &mut OwnershipOutcome,
+) {
+    use rustix::fs::{AtFlags, CWD, Gid, Mode, Timespec, Timestamps, UTIME_OMIT, Uid};
+
+    let Some(record) = parse_record(line) else {
+        out.malformed += 1;
+        return;
+    };
+    out.records += 1;
+    let path = var_root.join(&record.rel);
+    let parent = path.parent().unwrap_or(var_root).to_path_buf();
+    let inside = match &*last_parent {
+        Some((p, ok)) if *p == parent => *ok,
+        _ => {
+            let ok = record.rel == Path::new("home")
+                || std::fs::canonicalize(&parent)
+                    .map(|p| p.starts_with(home))
+                    .unwrap_or(false);
+            *last_parent = Some((parent, ok));
+            ok
+        }
+    };
+    if !inside {
+        out.refused += 1;
+        return;
+    }
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(_) => {
+            out.missing += 1;
+            return;
+        }
+    };
+    let d = drift(
+        &record,
+        (meta.uid(), meta.gid(), meta.mtime(), meta.mtime_nsec()),
+    );
+    if d.is_empty() {
+        return;
+    }
+    if dry_run {
+        out.rechowned += usize::from(d.chown.is_some());
+        out.retimed += usize::from(d.mtime.is_some());
+        return;
+    }
+    if let Some((uid, gid)) = d.chown {
+        let mode_before = meta.mode() & 0o7777;
+        match rustix::fs::chownat(
+            CWD,
+            &path,
+            Some(Uid::from_raw(uid)),
+            Some(Gid::from_raw(gid)),
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Ok(()) => {
+                out.rechowned += 1;
+                // chown drops setuid/setgid on files; put them back.
+                if !meta.file_type().is_symlink()
+                    && mode_before & 0o6000 != 0
+                    && let Ok(after) = std::fs::symlink_metadata(&path)
+                    && after.mode() & 0o7777 != mode_before
+                {
+                    let _ = rustix::fs::chmodat(
+                        CWD,
+                        &path,
+                        Mode::from_raw_mode(mode_before),
+                        AtFlags::empty(),
+                    );
+                }
+            }
+            Err(e) => push_error(&mut out.errors, &path, "chown", e),
+        }
+    }
+    if let Some((sec, nsec)) = d.mtime {
+        let times = Timestamps {
+            last_access: Timespec {
+                tv_sec: 0,
+                tv_nsec: UTIME_OMIT,
+            },
+            last_modification: Timespec {
+                tv_sec: sec,
+                tv_nsec: nsec,
+            },
+        };
+        match rustix::fs::utimensat(CWD, &path, &times, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(()) => out.retimed += 1,
+            Err(e) => push_error(&mut out.errors, &path, "set mtime", e),
+        }
+    }
+}
+
+const MAX_ERRORS: usize = 20;
+const ERRORS_OMITTED: &str = "further errors omitted";
+
 /// Keep the log bounded: the first 20 errors, then a count.
 fn push_error(errors: &mut Vec<String>, path: &Path, what: &str, e: rustix::io::Errno) {
-    if errors.len() < 20 {
+    if errors.len() < MAX_ERRORS {
         errors.push(format!("{what} {}: {e}", path.display()));
-    } else if errors.len() == 20 {
-        errors.push("further errors omitted".to_string());
+    } else if errors.len() == MAX_ERRORS {
+        errors.push(ERRORS_OMITTED.to_string());
     }
 }
 
@@ -828,6 +990,12 @@ impl FirstbootRun<'_> {
     /// Run every class not skipped, re-run the L1 probe, and return the
     /// log. Never fails: a class that cannot run is logged as such.
     pub fn run(&self) -> RepairLog {
+        self.run_with_progress(&|_| {})
+    }
+
+    /// [`FirstbootRun::run`], reporting the ownership check's progress
+    /// (0.0 to 1.0) to `progress`.
+    pub fn run_with_progress(&self, progress: &(dyn Fn(f64) + Sync)) -> RepairLog {
         let mut log = RepairLog {
             generated_unix: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -871,7 +1039,7 @@ impl FirstbootRun<'_> {
                 }
             } else {
                 match class {
-                    RepairClass::Ownership => self.ownership(),
+                    RepairClass::Ownership => self.ownership(progress),
                     RepairClass::MachineId => self.machine_id(&config),
                     RepairClass::Flatpak => self.flatpak(),
                     RepairClass::SelinuxLabel => self.selinux(&findings),
@@ -906,7 +1074,7 @@ impl FirstbootRun<'_> {
         log
     }
 
-    fn ownership(&self) -> ClassOutcome {
+    fn ownership(&self, progress: &(dyn Fn(f64) + Sync)) -> ClassOutcome {
         let class = RepairClass::Ownership;
         let manifest = self.state_dir().join(IDENTITY_MANIFEST);
         if !manifest.exists() {
@@ -917,7 +1085,13 @@ impl FirstbootRun<'_> {
                 actions: vec![],
             };
         }
-        match repair_ownership(&self.var(), &manifest, self.dry_run) {
+        let jobs = repair_jobs();
+        eprintln!(
+            "repair: [ownership] checking {} ({} MB) on {jobs} thread(s)",
+            manifest.display(),
+            std::fs::metadata(&manifest).map_or(0, |m| m.len() >> 20)
+        );
+        match repair_ownership_with(&self.var(), &manifest, self.dry_run, jobs, progress) {
             Err(e) => ClassOutcome {
                 class,
                 status: Status::Failed,
@@ -932,6 +1106,22 @@ impl FirstbootRun<'_> {
                 } else {
                     Status::Clean
                 };
+                let mut actions = o.errors;
+                // The manifest is the repair's input only, and it can be
+                // larger than a gigabyte (1.2 GB on himachal). Keep it when
+                // the class failed, so that the log can be checked against
+                // it and the repair can run again.
+                if !self.dry_run && status != Status::Failed {
+                    let size = std::fs::metadata(&manifest).map_or(0, |m| m.len());
+                    actions.push(match std::fs::remove_file(&manifest) {
+                        Ok(()) => format!(
+                            "removed {} ({} MB): the check is complete",
+                            manifest.display(),
+                            size >> 20
+                        ),
+                        Err(e) => format!("could not remove {}: {e}", manifest.display()),
+                    });
+                }
                 ClassOutcome {
                     class,
                     status,
@@ -939,7 +1129,7 @@ impl FirstbootRun<'_> {
                         "{} recorded, {} rechowned, {} retimed, {} missing, {} refused, {} malformed",
                         o.records, o.rechowned, o.retimed, o.missing, o.refused, o.malformed
                     ),
-                    actions: o.errors,
+                    actions,
                 }
             }
         }
@@ -1112,6 +1302,40 @@ impl FirstbootRun<'_> {
             .and_then(|s| parse_verify_report(&s))
     }
 
+    /// Count this start of the first-boot pass in [`REPAIR_ATTEMPTS`] and
+    /// return the count, this start included.
+    pub fn record_attempt(&self) -> Result<u32> {
+        let path = self.state_dir().join(REPAIR_ATTEMPTS);
+        let n = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        write_file(&path, format!("{n}\n").as_bytes(), 0o644)?;
+        Ok(n)
+    }
+
+    /// Disarm the unit after a pass that ran to its end: remove the marker,
+    /// the staged binary and the attempt count. Until this runs, the unit
+    /// starts again on the next boot, so a pass that a reboot or a power
+    /// loss stopped is not lost.
+    pub fn finish(&self) -> Result<()> {
+        for path in [
+            self.etc().join(REPAIR_MARKER),
+            self.etc().join(REPAIR_BIN_REL),
+            self.state_dir().join(REPAIR_ATTEMPTS),
+        ] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(e).with_context(|| format!("failed to remove {}", path.display()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Write the log and the one-line result into the state directory.
     pub fn write_log(&self, log: &RepairLog) -> Result<()> {
         let dir = self.state_dir();
@@ -1149,30 +1373,101 @@ fn run_tool(cmd: &[String]) -> bool {
 
 // ---- Staging ---------------------------------------------------------------
 
-/// Render the oneshot unit. It runs once (the marker goes either way: the
-/// repair line is `-`-prefixed), after the cross-family and L1 units when
-/// they are staged (an `After=` on an absent unit is ignored), and before
-/// any user session starts.
+/// Render the oneshot unit. It runs after the cross-family and L1 units
+/// when they are staged (an `After=` on an absent unit is ignored), and
+/// before any user session starts.
+///
+/// It stays before the login screen on purpose. The ownership class fixes
+/// the owner of files in the homes; a desktop session that starts on a home
+/// it cannot write to fails, and a fix after login would also reset the
+/// times of files the user changed since the boot. So the pass is made fast
+/// ([`repair_ownership_with`]) and visible: progress goes to the console
+/// (`journal+console`) and to the boot splash (`plymouth display-message`),
+/// after `plymouth-start.service`.
+///
+/// The binary disarms the unit when its pass ends ([`FirstbootRun::finish`]).
+/// A pass that a reboot stops runs again on the next boot, at most
+/// [`MAX_REPAIR_ATTEMPTS`] times.
 pub fn render_repair_unit() -> String {
     format!(
         "[Unit]\n\
          Description=bootc-migrate first-boot repair of known migration breakage\n\
          ConditionPathExists=/etc/{REPAIR_MARKER}\n\
+         ConditionPathExists=/etc/{REPAIR_BIN_REL}\n\
          ConditionPathExists=!/etc/{REPAIR_DISABLED_REL}\n\
          ConditionKernelCommandLine=!{CMDLINE_DISABLE}\n\
-         After=local-fs.target {cross} {VERIFY_UNIT}\n\
+         After=local-fs.target plymouth-start.service {cross} {VERIFY_UNIT}\n\
          Before=systemd-user-sessions.service display-manager.service\n\
          \n\
          [Service]\n\
          Type=oneshot\n\
          RemainAfterExit=no\n\
-         ExecStart=-/etc/{REPAIR_BIN_REL} repair --firstboot\n\
-         ExecStart=/usr/bin/rm -f /etc/{REPAIR_MARKER} /etc/{REPAIR_BIN_REL}\n\
+         StandardOutput=journal+console\n\
+         ExecStart=/etc/{REPAIR_BIN_REL} repair --firstboot\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
         cross = crate::cross_family::FIRSTBOOT_UNIT,
     )
+}
+
+/// The message on the boot splash and the console while the ownership
+/// check runs; `fraction` is from 0.0 to 1.0.
+pub fn progress_message(fraction: f64) -> String {
+    let pct = (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32;
+    format!("File check after the system migration: {pct}% done. Do not turn off the computer.")
+}
+
+/// Shows progress on the boot splash, when Plymouth runs.
+struct Splash {
+    on: bool,
+    last: std::sync::Mutex<Option<String>>,
+}
+
+impl Splash {
+    fn new() -> Self {
+        let on = which("plymouth").is_some()
+            && Command::new("plymouth")
+                .arg("--ping")
+                .status()
+                .is_ok_and(|s| s.success());
+        Self {
+            on,
+            last: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn show(&self, text: &str) {
+        println!("repair: {text}");
+        if !self.on {
+            return;
+        }
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(old) = last.take() {
+            let _ = Command::new("plymouth")
+                .args(["hide-message", &format!("--text={old}")])
+                .status();
+        }
+        let _ = Command::new("plymouth")
+            .args(["display-message", &format!("--text={text}")])
+            .status();
+        *last = Some(text.to_string());
+    }
+
+    fn clear(&self) {
+        let mut last = self
+            .last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let (true, Some(old)) = (self.on, last.take()) {
+            let _ = Command::new("plymouth")
+                .args(["hide-message", &format!("--text={old}")])
+                .status();
+        }
+    }
 }
 
 /// The notification script: once per desktop user, when a repair log
@@ -1391,14 +1686,31 @@ pub fn cli(action: CliAction) -> Result<()> {
                 dry_run: action == CliAction::DryRun,
                 run_tools: true,
             };
-            let log = run.run();
             if action == CliAction::Firstboot {
+                let attempt = run.record_attempt()?;
+                let log = if attempt > MAX_REPAIR_ATTEMPTS {
+                    RepairLog {
+                        disabled: Some(format!(
+                            "{} earlier runs did not finish; the repair gives up",
+                            attempt - 1
+                        )),
+                        ..RepairLog::default()
+                    }
+                } else {
+                    let splash = Splash::new();
+                    splash.show(&progress_message(0.0));
+                    let log = run.run_with_progress(&|f| splash.show(&progress_message(f)));
+                    splash.clear();
+                    log
+                };
                 run.write_log(&log)?;
+                run.finish()?;
                 println!(
                     "repair: {}; log at /var/{STATE_DIR_REL}/{REPAIR_LOG}",
                     log.summary()
                 );
             } else {
+                let log = run.run();
                 println!("{}", serde_json::to_string_pretty(&log)?);
             }
             Ok(())
@@ -1946,17 +2258,211 @@ pub(crate) mod tests {
             format!("ConditionPathExists=/etc/{REPAIR_MARKER}"),
             format!("ConditionPathExists=!/etc/{REPAIR_DISABLED_REL}"),
             format!("ConditionKernelCommandLine=!{CMDLINE_DISABLE}"),
+            format!("ConditionPathExists=/etc/{REPAIR_BIN_REL}"),
             format!(
-                "After=local-fs.target {} {VERIFY_UNIT}",
+                "After=local-fs.target plymouth-start.service {} {VERIFY_UNIT}",
                 crate::cross_family::FIRSTBOOT_UNIT
             ),
             "Before=systemd-user-sessions.service display-manager.service".to_string(),
-            format!("ExecStart=-/etc/{REPAIR_BIN_REL} repair --firstboot"),
-            format!("ExecStart=/usr/bin/rm -f /etc/{REPAIR_MARKER} /etc/{REPAIR_BIN_REL}"),
+            "StandardOutput=journal+console".to_string(),
+            format!("ExecStart=/etc/{REPAIR_BIN_REL} repair --firstboot"),
             "WantedBy=multi-user.target".to_string(),
         ] {
             assert!(unit.contains(&needle), "unit lost {needle}:\n{unit}");
         }
+        // The binary disarms the unit only when its pass ends: no `-`
+        // prefix and no unconditional removal of the marker, so a pass that
+        // a reboot stopped runs again (himachal, 2026-12-04).
+        assert_eq!(unit.matches("ExecStart=").count(), 1, "{unit}");
+        assert!(!unit.contains("ExecStart=-"), "{unit}");
+    }
+
+    #[test]
+    fn repair_jobs_table() {
+        for (env, cpus, want) in [
+            (None, 12, DEFAULT_REPAIR_JOBS),
+            (None, 2, 2),
+            (None, 0, 1),
+            (Some("1"), 12, 1),
+            (Some(" 16 "), 4, 16),
+            (Some("0"), 4, 4),
+            (Some("999"), 4, 4),
+            (Some("many"), 64, DEFAULT_REPAIR_JOBS),
+        ] {
+            assert_eq!(repair_jobs_from(env, cpus), want, "{env:?} {cpus}");
+        }
+    }
+
+    #[test]
+    fn progress_message_percent() {
+        for (f, pct) in [
+            (0.0, "0%"),
+            (0.456, "45%"),
+            (1.0, "100%"),
+            (7.0, "100%"),
+            (-1.0, "0%"),
+        ] {
+            assert!(
+                progress_message(f).contains(pct),
+                "{f}: {}",
+                progress_message(f)
+            );
+        }
+    }
+
+    /// The parallel check reads every record once, whatever the split:
+    /// ranges that cut a record in half, and more workers than records.
+    #[test]
+    fn parallel_ownership_matches_the_serial_pass() {
+        let root = tempdir().unwrap();
+        let var = root.path();
+        let mut expected_mtimes = Vec::new();
+        for d in 0..40 {
+            let dir = var.join(format!("home/u/d{d:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in 0..60 {
+                let path = dir.join(format!("a file {f} with a long name to make big records"));
+                std::fs::write(&path, "x").unwrap();
+                set_mtime(&path, Mtime(1_600_000_000 + f, 0));
+                expected_mtimes.push((path, 1_600_000_000 + f));
+            }
+        }
+        let manifest = root.path().join("m.tsv");
+        let records = write_identity_manifest(var, &manifest).unwrap();
+        let size = std::fs::metadata(&manifest).unwrap().len();
+        let drift_all = || {
+            for (p, _) in &expected_mtimes {
+                set_mtime(p, Mtime(1_900_000_000, 0));
+            }
+        };
+        let serial = {
+            drift_all();
+            let o = repair_range(
+                var,
+                &std::fs::canonicalize(var.join("home")).unwrap(),
+                &manifest,
+                0,
+                size,
+                false,
+                &Default::default(),
+            )
+            .unwrap();
+            assert_eq!(o.records, records);
+            o
+        };
+        assert_eq!(serial.retimed, expected_mtimes.len());
+        for jobs in [1usize, 2, 3, 7, 64] {
+            drift_all();
+            let seen = std::sync::Mutex::new(Vec::new());
+            // Below the parallel threshold the public entry point keeps one
+            // thread, so the split is driven through repair_range here.
+            let home = std::fs::canonicalize(var.join("home")).unwrap();
+            let done = std::sync::atomic::AtomicU64::new(0);
+            let mut total = OwnershipOutcome::default();
+            for i in 0..jobs as u64 {
+                let (a, b) = (size * i / jobs as u64, size * (i + 1) / jobs as u64);
+                let o = repair_range(var, &home, &manifest, a, b, false, &done).unwrap();
+                total.records += o.records;
+                total.retimed += o.retimed;
+                total.malformed += o.malformed;
+            }
+            assert_eq!(
+                done.load(std::sync::atomic::Ordering::Relaxed),
+                size,
+                "jobs={jobs}"
+            );
+            assert_eq!(
+                (total.records, total.retimed, total.malformed),
+                (serial.records, serial.retimed, 0),
+                "jobs={jobs}"
+            );
+            for (p, want) in &expected_mtimes {
+                assert_eq!(
+                    std::fs::metadata(p).unwrap().mtime(),
+                    *want,
+                    "{}",
+                    p.display()
+                );
+            }
+            // And the threaded entry point reports progress up to 1.0.
+            drift_all();
+            let o = repair_ownership_with(var, &manifest, false, jobs, &|f| {
+                seen.lock().unwrap().push(f)
+            })
+            .unwrap();
+            assert_eq!((o.records, o.retimed), (serial.records, serial.retimed));
+            assert_eq!(seen.lock().unwrap().last(), Some(&1.0));
+        }
+    }
+
+    /// Cold-cache dry-run time of the ownership check, one thread against
+    /// the default. Needs root (it drops the page cache). Run with
+    /// `BENCH_DIR=<dir on the disk to test> BENCH_FILES=300000 cargo test
+    /// --release -- --ignored bench_ownership --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_ownership_parallel_vs_serial() {
+        let base = std::env::var("BENCH_DIR").unwrap_or_else(|_| "/var/tmp".into());
+        let files: usize = std::env::var("BENCH_FILES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300_000);
+        let root = tempfile::tempdir_in(base).unwrap();
+        let var = root.path();
+        for i in 0..files {
+            let dir = var.join(format!("home/u/{:03}/{:03}", i % 997, (i / 997) % 50));
+            if i < 997 * 50 {
+                std::fs::create_dir_all(&dir).unwrap();
+            }
+            std::fs::File::create(dir.join(format!("f{i}"))).unwrap();
+        }
+        let manifest = root.path().join("m.tsv");
+        let n = write_identity_manifest(var, &manifest).unwrap();
+        let drop_caches = || {
+            rustix::fs::sync();
+            std::fs::write("/proc/sys/vm/drop_caches", "3").expect("needs root");
+        };
+        let mut times = Vec::new();
+        for jobs in [1, repair_jobs()] {
+            drop_caches();
+            let t = std::time::Instant::now();
+            let o = repair_ownership_with(var, &manifest, true, jobs, &|_| {}).unwrap();
+            assert_eq!(o.records, n);
+            times.push((jobs, t.elapsed()));
+        }
+        println!("{n} records: {times:?}");
+    }
+
+    #[test]
+    fn interrupted_pass_stays_armed_and_gives_up_after_the_limit() {
+        let root = fixture_root();
+        let p = root.path();
+        let etc = p.join("etc");
+        let bin = p.join("fake-bin");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        install_repair_unit(&etc, &bin, &RepairConfig::default()).unwrap();
+        let run = FirstbootRun {
+            root: p,
+            cmdline: "",
+            dry_run: false,
+            run_tools: false,
+        };
+        // Starts that a reboot stopped: counted, unit still armed.
+        for n in 1..=MAX_REPAIR_ATTEMPTS {
+            assert_eq!(run.record_attempt().unwrap(), n);
+            assert!(etc.join(REPAIR_MARKER).exists());
+        }
+        assert_eq!(run.record_attempt().unwrap(), MAX_REPAIR_ATTEMPTS + 1);
+        run.finish().unwrap();
+        assert!(!etc.join(REPAIR_MARKER).exists());
+        assert!(!etc.join(REPAIR_BIN_REL).exists());
+        assert!(
+            !p.join("var")
+                .join(STATE_DIR_REL)
+                .join(REPAIR_ATTEMPTS)
+                .exists()
+        );
+        run.finish().unwrap();
     }
 
     #[test]
@@ -2066,6 +2572,14 @@ pub(crate) mod tests {
         assert_eq!(log.report_only[0].class, "missing-user");
         assert_eq!(log.verify_before.as_ref().map(Vec::len), Some(2));
         assert_eq!(log.summary(), "REPAIRED 2 FAILED 0 REPORTED 1");
+        // The 1.2 GB manifest of himachal stayed behind: it goes once the
+        // check is complete.
+        assert!(
+            !p.join("var")
+                .join(STATE_DIR_REL)
+                .join(IDENTITY_MANIFEST)
+                .exists()
+        );
 
         run.write_log(&log).unwrap();
         let state = p.join("var").join(STATE_DIR_REL);
@@ -2110,6 +2624,14 @@ pub(crate) mod tests {
         }
         .run();
         assert_eq!(log.classes[0].status, Status::Repaired);
+        assert!(
+            root.path()
+                .join("var")
+                .join(STATE_DIR_REL)
+                .join(IDENTITY_MANIFEST)
+                .exists(),
+            "a dry run keeps the manifest"
+        );
         assert_eq!(
             std::fs::read_to_string(root.path().join("etc/machine-id")).unwrap(),
             "abc\n"

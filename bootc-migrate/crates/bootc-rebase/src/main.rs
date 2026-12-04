@@ -326,6 +326,13 @@ struct Args {
     #[arg(long)]
     skip_import: bool,
 
+    /// Boot diagnostics for tests (see `bootc-migrate --help`): the new
+    /// composefs boot entry turns off Plymouth and sends PID 1 messages to
+    /// the console. Do not use it on a computer you use. The variable
+    /// BOOTC_MIGRATE_DEBUG_BOOT=1 does the same.
+    #[arg(long)]
+    debug_boot: bool,
+
     /// Dry-run: print every action without executing
     #[arg(long)]
     dry_run: bool,
@@ -641,6 +648,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    bootc_migrate_core::migration::kernel_options::set_debug_boot(cli.rebase_args.debug_boot);
     if let Some((txn, classification)) =
         bootc_migrate_core::ostree_install::inspect_boot_transaction()?
     {
