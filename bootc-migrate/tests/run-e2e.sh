@@ -422,8 +422,10 @@ app_way_back() {
         2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
 }
 
-# gui-migrate: install the app and let realuser run it. The polkit rule
-# stands in for the person at the keyboard: GNOME Shell's password dialog
+# gui-migrate: install the app and let a desktop user run it. That user is
+# mwuser, not realuser: GNOME Shell writes its user's dconf database, and
+# realuser's home holds the fixtures that the migration must keep as they
+# are (run 47428792597 changed realuser's dconf). The polkit rule stands in for the person at the keyboard: GNOME Shell's password dialog
 # needs a seat session, and the driver's session has none. It allows only
 # what the app asks for: `pkexec bootc` (the probe on a booted bootc
 # system), `pkexec .../libexec/bootc-rebase` (the move) and a reboot, which
@@ -443,7 +445,7 @@ gui_migrate_setup() {
 set -e
 cat > /etc/polkit-1/rules.d/49-e2e-media-writer.rules <<'RULES'
 polkit.addRule(function(action, subject) {
-    if (subject.user != "realuser")
+    if (subject.user != "mwuser")
         return polkit.Result.NOT_HANDLED;
     if (action.id == "org.freedesktop.policykit.exec") {
         var program = action.lookup("program") || "";
@@ -458,15 +460,15 @@ polkit.addRule(function(action, subject) {
 RULES
 chmod 644 /etc/polkit-1/rules.d/49-e2e-media-writer.rules
 systemctl try-restart polkit.service
-install -d -m 700 -o realuser -g realuser /var/home/realuser/.ssh
-cp /root/.ssh/authorized_keys /var/home/realuser/.ssh/authorized_keys
-chown realuser:realuser /var/home/realuser/.ssh/authorized_keys
-chmod 600 /var/home/realuser/.ssh/authorized_keys
+id mwuser >/dev/null 2>&1 || useradd -m -U mwuser
+home=$(getent passwd mwuser | cut -d: -f6)
+install -d -m 700 -o mwuser -g mwuser "$home/.ssh"
+install -m 600 -o mwuser -g mwuser /root/.ssh/authorized_keys "$home/.ssh/authorized_keys"
 rm -rf /var/tmp/gui-shots /var/tmp/gui-restart-now
-install -d -m 755 -o realuser -g realuser /var/tmp/gui-shots
+install -d -m 755 -o mwuser -g mwuser /var/tmp/gui-shots
 GUISETUP
-    ssh $SSH_OPTS realuser@localhost "id -un" >/dev/null \
-        || { echo "FAIL: realuser cannot log in over SSH"; exit 1; }
+    ssh $SSH_OPTS mwuser@localhost "id -un" >/dev/null \
+        || { echo "FAIL: mwuser cannot log in over SSH"; exit 1; }
 }
 
 # Copy the screenshots, the screen text and the logs of the app run out of
@@ -484,14 +486,14 @@ fetch_gui_artifacts() {
     ls -la "$WORKSPACE_DIR/app-gui-shots" 2>/dev/null || true
 }
 
-# Run the driver as realuser in the background and wait until the app shows
+# Run the driver as mwuser in the background and wait until the app shows
 # "Restart to finish" or fails. The driver then waits for
 # /var/tmp/gui-restart-now before it activates "Restart now".
 gui_migrate_run() {
-    step "=== gui-migrate: driving the app (realuser, headless GNOME Shell) ==="
+    step "=== gui-migrate: driving the app (mwuser, headless GNOME Shell) ==="
     : > "$WORKSPACE_DIR/gui-driver.log"
     # gui-driver.log keeps everything; the job log shows the driver's own lines.
-    ssh $SSH_OPTS -o ServerAliveInterval=15 realuser@localhost \
+    ssh $SSH_OPTS -o ServerAliveInterval=15 mwuser@localhost \
         "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; python3 -X faulthandler /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now; echo \"DRIVER_EXIT=\$?\"" \
         2>&1 | tee -a "$WORKSPACE_DIR/gui-driver.log" \
         | grep --line-buffered -E '^(STEP|RESULT|DRIVER_EXIT|Traceback|Fatal|  File|[A-Za-z.]*Error)' \
@@ -521,15 +523,15 @@ gui_migrate_run() {
         ssh $SSH_OPTS root@localhost "tail -40 /var/log/bootc-rebase.log" 2>/dev/null | sed 's/^/  [bootc-rebase.log] /' || true
         exit 1
     fi
-    # The move must be the real command line, run by pkexec for realuser.
+    # The move must be the real command line, run by pkexec for mwuser.
     local cmd="libexec/bootc-rebase rebase --target-image $VM_TARGET_IMAGE"
     if grep -qF "COMMAND=/var/lib/flatpak/app/org.tunaos.MediaWriter/" "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" \
-        && grep -q "realuser: Executing command .*/files/$cmd\]\$" \
+        && grep -q "mwuser: Executing command .*/files/$cmd\]\$" \
             "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt"; then
-        echo "OK: pkexec ran the bundled bootc-rebase for realuser:"
+        echo "OK: pkexec ran the bundled bootc-rebase for mwuser:"
         grep "COMMAND=.*bootc-rebase rebase" "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" | sed 's/^/  /'
     else
-        echo "FAIL: no pkexec record of '$cmd' for realuser"
+        echo "FAIL: no pkexec record of '$cmd' for mwuser"
         cat "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt"
         exit 1
     fi
