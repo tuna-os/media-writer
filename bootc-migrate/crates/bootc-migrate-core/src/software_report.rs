@@ -618,6 +618,22 @@ fn read_rpm_packages(root: &Path) -> Result<Vec<InstalledPackage>> {
     } else {
         "/var/lib/rpm"
     };
+    // A Debian or Arch host has no `rpm`: read the sqlite database directly.
+    let has_rpm = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("rpm").is_file()));
+    if !has_rpm {
+        return crate::rpmdb::read_sqlite(&root.join(database.trim_start_matches('/')))
+            .map(|packages| {
+                packages
+                    .into_iter()
+                    .map(|package| InstalledPackage {
+                        name: package.name,
+                        files: package.files,
+                    })
+                    .collect()
+            })
+            .context("reading the rpm database without an rpm binary");
+    }
     let output = Command::new("rpm")
         .arg("--root")
         .arg(root)

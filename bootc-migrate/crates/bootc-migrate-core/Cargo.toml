@@ -19,6 +19,9 @@ tini.workspace = true
 # Layer blobs: decode zstd in-process so `tar` never needs an external `zstd`.
 zstd = "0.14"
 composefs = "0.10"
+# Reads a target image's rpmdb.sqlite when the host has no `rpm` binary
+# (Ubuntu, Arch): bundled, so no system libsqlite3 is needed.
+rusqlite = { version = "0.37", features = ["bundled"] }
 composefs-oci = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
