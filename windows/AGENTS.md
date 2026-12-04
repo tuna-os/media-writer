@@ -211,11 +211,11 @@ killed live runs.
 Prefer a **GitHub hosted runner** over the laptops:
 
 ```bash
-gh workflow run e2e-nightly.yml --ref <branch> \
+gh workflow run windows-e2e-nightly.yml --ref <branch> \
   -f image=ghcr.io/tuna-os/yellowfin:gnome -f win_version=11 -f bitlocker=off
 ```
 
-ubuntu-latest exposes `/dev/kvm`, and `e2e-hosted.yml` handles disk reclaim and
+ubuntu-latest exposes `/dev/kvm`, and `windows-e2e-hosted.yml` handles disk reclaim and
 storage placement. The three laptop runners have each failed in a different
 host-specific way (see the table at the end of `docs/agent-lessons.md`).
 

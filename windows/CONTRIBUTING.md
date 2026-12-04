@@ -122,17 +122,17 @@ CI runners are shared by all tuna-os repositories, so a PR runs only the
 jobs that its change can affect:
 
 - Lint and the fast tier run on every PR.
-- The other jobs in `ci.yml` run only when the PR changes
+- The other jobs in `windows-ci.yml` run only when the PR changes
   their inputs. `.github/scripts/ci-scope.sh` holds the path map. A change to
   that script, to that workflow, or to `.github/actions/` runs all jobs.
-- `winui-preview.yml` packages one brand per PR. The brand changes with the
+- `windows-winui-preview.yml` packages one brand per PR. The brand changes with the
   run number. The PR also packages each brand whose `app/branding/<brand>/`
   it changes. Set the `WINUI_PREVIEW_BRANDS_PER_PR` repository variable to
   package more brands.
 
 A push to `main` uses the same path map on the pushed commits, so each
 commit that changes a job's inputs still gets its own run of that job (#363).
-A manual dispatch and a nightly schedule run all jobs. `winui-preview.yml`
+A manual dispatch and a nightly schedule run all jobs. `windows-winui-preview.yml`
 also packages all brands each night.
 
 Other workflows can also fail a pull request:
@@ -146,11 +146,11 @@ Other workflows can also fail a pull request:
   count in `windows/` is not the number in `windows/.ste-budget`. That budget
   only goes down: do not raise it to make a PR pass.
 - Some control workflows run only when a PR changes the files that they
-  check. For example, `native-rpc-capabilities.yml` runs for a change to
-  `app/serve.go`, and `offline-image-bundle.yml` runs for a change to
+  check. For example, `windows-native-rpc-capabilities.yml` runs for a change to
+  `app/serve.go`, and `windows-offline-image-bundle.yml` runs for a change to
   `payload/bundle/`. The `on.pull_request.paths` list in each workflow names
   its inputs. A change to the workflow file also runs it. To see each
-  workflow that a pull request can start, run
+  workflow that a pull request can start, run this from the repository root:
   `grep -l pull_request .github/workflows/*.yml`.
 
 ## Before opening a PR

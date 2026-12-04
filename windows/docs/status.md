@@ -162,7 +162,7 @@ This September component run used Wails as the default. The later native cutover
 ## Build/test matrix
 
 Red/green status per combination, from the KVM E2E rig (laptop runners) and
-the hosted-runner matrix (`.github/workflows/e2e-matrix.yml`). Legend:
+the hosted-runner matrix (`.github/workflows/windows-e2e-matrix.yml`). Legend:
 ✅ proven green · 🟡 in progress / partially proven · 🔴 known-red (tracked
 issue) · ⚪ not yet run.
 
@@ -305,6 +305,6 @@ tests/e2e/publish-visual.sh --from-host <host>   # or a local artifact dir
 git add pages && git commit -m 'docs: refresh E2E walkthrough' && git push origin main
 ```
 
-A GitHub-hosted workflow (`.github/workflows/pages.yml`) then deploys it to
+A GitHub-hosted workflow (`.github/workflows/windows-pages.yml`) then deploys it to
 Pages — no self-hosted runner required. The README hero is a committed
 relative path, so it renders inline on GitHub even before Pages redeploys.

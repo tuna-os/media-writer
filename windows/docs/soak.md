@@ -2,7 +2,7 @@
 
 The soak has **not started**. We claim no 30-day streak.
 
-The [ledger workflow](../.github/workflows/soak-ledger.yml) updates
+The [ledger workflow](../../.github/workflows/windows-soak-ledger.yml) updates
 [the live ledger](https://github.com/tuna-os/wootc/blob/soak-ledger/soak.md)
 after GUI runs and each day. Its separate branch retains each try and the SHA
 of the collector. It does not change main. The first update imports 90 days;
