@@ -466,9 +466,10 @@ def run(args, session: Session) -> str:
     except DriverError:
         log("the check finished before its page could be captured")
     verdicts = (strings.MIGRATE_COMPATIBLE, strings.MIGRATE_INCOMPATIBLE, strings.MIGRATE_UNCHECKED)
+    # The scan reads the target's kernel from the registry: minutes.
     wait_for(
         lambda: any(find(app, role="label", name=verdict) for verdict in verdicts),
-        600,
+        1200,
         "the verdict",
         alive=person.app_alive,
     )
