@@ -49,7 +49,7 @@ has the newest set from `main`.
 ## Get it
 
 **[⬇ Download TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi)**
-from the latest [release](https://github.com/tuna-os/media-writer/releases/latest) of TunaOS Media Writer.
+from the latest [release](https://github.com/tuna-os/media-writer/releases/latest) of TunaOS Escape Hatch (the name was TunaOS Media Writer until December 2026).
 The MSI installs the WinUI shell and its engine. The engine downloads the
 boot files during the install, so this one file is enough. The native shell
 does not need WebView2.
