@@ -1,6 +1,6 @@
 # tunaos-media-helper
 
-The backend every TunaOS Escape Hatch app spawns for the "Write a USB
+The backend every Escape Hatch app spawns for the "Write a USB
 installer" mode: it lists the catalog and safe drives, stages the prepared
 installer image (`medium`, tacklebox `write-medium`), and writes it to a USB
 stick with a read-back check. It also still builds a live ISO locally with
@@ -44,7 +44,7 @@ module at the pinned version, so its dependencies are exactly tacklebox's
 `purebuild` declares `punchReader` only for Linux and does not compile for
 macOS or Windows; `build-engine` adds
 [`punch_other.go.txt`](cmd/build-engine/punch_other.go.txt) (a plain
-reader for `--rootfs-tar`, a flag TunaOS Escape Hatch never passes) to the copy.
+reader for `--rootfs-tar`, a flag Escape Hatch never passes) to the copy.
 No tacklebox file is modified. Upstreaming that file to tacklebox removes the
 shim.
 

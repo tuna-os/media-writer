@@ -32,12 +32,12 @@ has the newest set from `main`.
 For step-by-step browser instructions and current limits, see the [browser quickstart](docs/browser-quickstart.md).
 
 1. **Pick a desktop:** the bare URL is one screen: desktop cards, a "Based on" menu and one button. A tunaos.org link (`?image=tuna-os/<variant>:<flavor>`) opens the same screen on that image.
-2. **One click:** the button builds the ISO in your browser when the image has a qualification receipt. Your browser must also be able to build it. If not, the button offers TunaOS Escape Hatch, or the steps to build it on your computer.
-3. **Write the USB stick:** use Fedora Media Writer, balenaEtcher, or TunaOS Escape Hatch. The page offers TunaOS Escape Hatch under the button. It also gives an "Open in Escape Hatch" link and the image's `build-request.json`.
+2. **One click:** the button builds the ISO in your browser when the image has a qualification receipt. Your browser must also be able to build it. If not, the button offers Escape Hatch, or the steps to build it on your computer.
+3. **Write the USB stick:** use Fedora Media Writer, balenaEtcher, or Escape Hatch. The page offers Escape Hatch under the button. It also gives an "Open in Escape Hatch" link and the image's `build-request.json`.
 
 **Customize settings** (or `?customize=1`) opens the full builder. It offers any image and platform, system packages ([remora](https://github.com/tuna-os/remora)), custom repos and a custom registry relay. It also has the build-on-your-computer fallback. The app planner stays hidden until the engine applies the chosen Flatpaks. Today the engine only writes them to `/LiveOS/flatpak-preload.json`, and no live session or installer reads that file.
 
-**TunaOS Escape Hatch** is the native app for macOS, Windows and Linux; it lives in [tuna-os/media-writer](https://github.com/tuna-os/media-writer). Besides moving a computer to TunaOS, it writes the installer image to a USB stick with the same tacklebox engine. Downloads: the latest [`media-writer-v*` release](https://github.com/tuna-os/media-writer/releases); `downloads.json` links them from iso.tunaos.org at deploy time.
+**Escape Hatch** is the native app for macOS, Windows and Linux; it lives in [tuna-os/media-writer](https://github.com/tuna-os/media-writer). Besides moving a computer to TunaOS, it writes the installer image to a USB stick with the same tacklebox engine. Downloads: the latest [`media-writer-v*` release](https://github.com/tuna-os/media-writer/releases); `downloads.json` links them from iso.tunaos.org at deploy time.
 
 ---
 
