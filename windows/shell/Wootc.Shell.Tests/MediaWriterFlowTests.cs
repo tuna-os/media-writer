@@ -105,7 +105,7 @@ public sealed class MediaWriterFlowTests : IDisposable
     [Fact]
     public async Task ACellLinkWithoutTheFetcherShowsTheHelpersErrorAndWritesNothing()
     {
-        const string missing = "The installer-image fetcher that comes with this app is missing. Please reinstall TunaOS Media Writer.";
+        const string missing = "The installer-image fetcher that comes with this app is missing. Please reinstall Escape Hatch.";
         var launcher = Helper(run =>
         {
             if (run.Subcommand[0] != "medium") return null;

@@ -1,6 +1,6 @@
 name: media-writer-release
 
-# Publishes TunaOS Media Writer: on a tag media-writer-vX.Y.Z, builds the
+# Publishes Escape Hatch: on a tag media-writer-vX.Y.Z, builds the
 # three platform apps through their own workflows (workflow_call), collects
 # exactly the stable asset names the website links
 # (releases/latest/download/<name>), writes SHA256SUMS and creates the GitHub
@@ -197,7 +197,7 @@ jobs:
           cp ../signing.json signing.json
           cat SHA256SUMS
           {
-            echo "### TunaOS Media Writer $VERSION ($([ "$DRY_RUN" = true ] && echo 'dry run, no release' || echo "release $TAG"))"
+            echo "### Escape Hatch $VERSION ($([ "$DRY_RUN" = true ] && echo 'dry run, no release' || echo "release $TAG"))"
             echo '```'
             cat SHA256SUMS
             echo '```'
@@ -221,9 +221,9 @@ jobs:
         run: |
           set -euo pipefail
           # The display name is the first heading of README.md at the tag
-          # (TunaOS Media Writer until the rename to Escape Hatch, #81).
+          # (TunaOS Media Writer at tags before the rename to Escape Hatch, #81).
           name="$(gh api "repos/$GH_REPO/contents/README.md?ref=$TAG" -H 'Accept: application/vnd.github.raw' | sed -n '1s/^# //p')"
-          name="${name:-TunaOS Media Writer}"
+          name="${name:-Escape Hatch}"
           formerly=""
           [ "$name" = "TunaOS Media Writer" ] || formerly=" (formerly TunaOS Media Writer)"
           # The previous media-writer-vX.Y.Z tag: the notes list the PRs merged since it.

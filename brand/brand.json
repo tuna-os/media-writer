@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "osName": "TunaOS",
-  "productName": "TunaOS Media Writer",
+  "productName": "Escape Hatch",
   "appId": "org.tunaos.MediaWriter",
   "urlScheme": "tunaos-media-writer",
   "assetPrefix": "TunaOS-Media-Writer",

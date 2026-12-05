@@ -5,7 +5,7 @@
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
 // the root of this Swift package). Modified in Bootsahi: the target id check
 // needs no regular expression, and `parse` returns target, cell and digest.
-// Distributed as part of Bootsahi (TunaOS Media Writer for macOS, GPL-3.0).
+// Distributed as part of Bootsahi (Escape Hatch for macOS, GPL-3.0).
 
 import Foundation
 

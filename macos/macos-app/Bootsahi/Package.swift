@@ -13,7 +13,7 @@ let package = Package(
         // The "Write a USB installer" mode without UI: helper protocol
         // models, the JSON Lines parser, helper process launching (direct and
         // elevated), the write flow as a pure reducer and its side effects.
-        // Apache-2.0, copied from the TunaOS Media Writer macOS app (see
+        // Apache-2.0, copied from the Escape Hatch macOS app (see
         // LICENSE-APACHE-2.0); a library so it is unit-testable without
         // SwiftUI or the install flow.
         .target(

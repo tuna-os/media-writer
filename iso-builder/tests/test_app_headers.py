@@ -1,7 +1,7 @@
 """tunaos.org reads iso.tunaos.org's public JSON from the browser.
 
 The download page on tunaos.org fetches downloads.json (prebuilt ISOs and
-TunaOS Media Writer releases) cross-origin, so iso.tunaos.org must send
+Escape Hatch releases) cross-origin, so iso.tunaos.org must send
 Access-Control-Allow-Origin for it. The app is served by Workers static
 assets, which take response headers from app/public/_headers.
 """

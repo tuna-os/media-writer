@@ -1,4 +1,4 @@
-// Command tunaos-media-helper is the TunaOS Media Writer's backend: the
+// Command tunaos-media-helper is the Escape Hatch's backend: the
 // macOS, Windows and Linux GUIs spawn it and read JSON Lines events. See
 // helper/PROTOCOL.md for the contract.
 package main

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assembles "TunaOS Media Writer.app" (universal arm64 + x86_64) from the
+# Assembles "Escape Hatch.app" (universal arm64 + x86_64) from the
 # Bootsahi Swift package and signs it.
 #
 #   VERSION=1.2.3 BUILD_NUMBER=45 SIGN_IDENTITY=- scripts/build-app.sh
@@ -17,7 +17,7 @@
 #
 # Behaviour ported from tuna-os/iso-builder desktop/macos/scripts/build-app.sh
 # (Apache-2.0). The Swift product stays "Bootsahi"; the bundle is named and
-# displayed "TunaOS Media Writer". Needs Xcode (multi-arch swift build).
+# displayed "Escape Hatch". Needs Xcode (multi-arch swift build).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,7 +29,7 @@ helper_dir="${HELPER_DIR:-$out/helper}"
 version="${VERSION:-0.0.0}"
 build_number="${BUILD_NUMBER:-0}"
 identity="${SIGN_IDENTITY:--}"
-app="$out/TunaOS Media Writer.app"
+app="$out/Escape Hatch.app"
 helpers=(tunaos-media-helper tunaos-media-engine tunaos-media-write-medium)
 
 for bin in "${helpers[@]}"; do

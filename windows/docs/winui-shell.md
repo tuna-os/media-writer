@@ -207,12 +207,12 @@ Each control keeps its AutomationId.
 
 The first screen offers two modes: "Move this PC to <distribution>" (the
 migration flow above, selected at start) and "Write a USB installer". Every
-brand has both; the TunaOS build is named "TunaOS Media Writer".
+brand has both; the TunaOS build is named "Escape Hatch".
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
 with `--events PATH --cancel-file PATH` in
-`%LOCALAPPDATA%\TunaOS Media Writer\runs`:
+`%LOCALAPPDATA%\Escape Hatch\runs`:
 
 1. `catalog`, then `drives --exclude <cache>` (unelevated).
 2. The person picks an image and a USB stick and confirms the erase.

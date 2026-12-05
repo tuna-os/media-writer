@@ -23,7 +23,7 @@ public sealed record LaunchParse(LaunchRequest? Request, string? Refusal)
 public static partial class LaunchLink
 {
     public const string Scheme = "tunaos-media-writer";
-    public const string NotABuildLink = "This link cannot be opened. A TunaOS Media Writer link is tunaos-media-writer://build with exactly one target.";
+    public const string NotABuildLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://build with exactly one target.";
     public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an empty image.";
     public const string BadDigest = "This link cannot be opened. Its image digest is not sha256: followed by 64 hexadecimal digits, or it names no image.";
 

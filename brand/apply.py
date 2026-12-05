@@ -69,6 +69,9 @@ SURFACE: list[tuple[tuple[str, ...], frozenset[str]]] = [
     # Only the link scheme here: the TunaOS-Installer names are wootc's brand,
     # and the MSI's release file name is read from brand/brand.json at run time.
     ((".github/workflows/windows-winui-preview.yml",), frozenset({"urlScheme"})),
+    # Only the product name here: the spike's header names the product whose
+    # reserved Store identity the package carries.
+    ((".github/workflows/windows-msix-spike.yml",), frozenset({"productName"})),
     (("README.md",), ALL),
     # The package-route E2E installs the Linux app's Flatpak and drives it.
     ((".github/workflows/bootc-migrate-e2e-single.yml", "bootc-migrate/tests/run-e2e.sh",

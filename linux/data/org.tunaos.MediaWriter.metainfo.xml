@@ -3,14 +3,14 @@
   <id>org.tunaos.MediaWriter</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
-  <name>TunaOS Media Writer</name>
+  <name>Escape Hatch</name>
   <summary>Make a bootable TunaOS USB stick</summary>
   <developer id="org.tunaos">
     <name>TunaOS</name>
   </developer>
   <description>
     <p>
-      Pick the desktop you want, and TunaOS Media Writer builds the TunaOS
+      Pick the desktop you want, and Escape Hatch builds the TunaOS
       live system on your computer and writes it to a USB stick. Restart
       from the stick to try TunaOS and install it.
     </p>
