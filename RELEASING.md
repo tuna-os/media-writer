@@ -97,19 +97,33 @@ A dry run makes no tag and no release.
 
 ## The name of the app
 
-The title of the release is the first heading of `README.md` at the tag.
-The project changes its name from TunaOS Media Writer to Escape Hatch. When
-the first heading is the new name, the notes also give the old name. The tag
-prefix and the names of the files stay the same. The website uses these file
-names.
+The app is Escape Hatch. Until December 2026 its name was TunaOS Media
+Writer. The title of the release is the first heading of `README.md` at the
+tag, thus "Escape Hatch X.Y.Z". The notes also give the old name. The tag
+prefix `media-writer-v` and the names of the files stay the same. The
+website uses these file names.
 
 ## The MSIX and the Microsoft Store
 
-The MSIX package for the Microsoft Store is a spike. It is not in a release
-yet. When the MSIX build is in `main`, add it to `release.yml` as a file of
-the release, next to the MSI. Do not attach the development certificate of
-the spike. That certificate must never ship.
+Each release contains `EscapeHatch.msix`, next to the MSI. It is the
+package for the Microsoft Store. `release.yml` builds it through
+`windows-msix-spike.yml` with `store_package`. The package has no
+signature and no certificate.
+
+The Store signs the package after it accepts it. Persons cannot install the
+package directly. They get it from the Store.
 
 The automatic release stops when the MSIX is built and attached. The
-upload to the Store (Partner Center) is a manual step for the owner. It
-needs the account and the credentials of the owner. No workflow has them.
+submission to the Store is a manual step for the owner. No workflow does
+it, because it needs the Partner Center account of the owner:
+
+1. Download `EscapeHatch.msix` from the GitHub Release.
+2. In Partner Center, open the app "Escape Hatch" and make a new
+   submission.
+3. Upload the package in the Packages section. The version of the package
+   is the version of the release with a fourth part 0.
+4. Write the notes for the Store and send the submission to certification.
+
+Before the first submission, read the open problems in
+`windows/docs/msix.md`. The `allowElevation` capability needs approval from
+Microsoft.

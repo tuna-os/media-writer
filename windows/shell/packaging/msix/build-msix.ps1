@@ -23,6 +23,8 @@
 # certificate whose subject is the reserved Publisher, signs with it, and
 # writes the .cer beside the .msix so the test machine can trust it. That
 # certificate proves nothing about the publisher and must never ship.
+# -Unsigned skips signing altogether: the package for a GitHub release,
+# which a person uploads to Partner Center and the Store signs.
 param(
     [Parameter(Mandatory=$true)][ValidateSet('wootc','tunaos','aurora','bazzite','bluefin')][string]$BrandId,
     [Parameter(Mandatory=$true)][string]$PackageDirectory,
@@ -32,9 +34,11 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^\d{1,3}\.\d{1,3}\.\d{1,5}$')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*\.msix$')][string]$FileName,
     [Parameter(Mandatory=$false)][string]$CertificatePfx,
-    [Parameter(Mandatory=$false)][string]$CertificatePassword
+    [Parameter(Mandatory=$false)][string]$CertificatePassword,
+    [switch]$Unsigned
 )
 $ErrorActionPreference='Stop'
+if ($Unsigned -and $CertificatePfx) { throw '-Unsigned and -CertificatePfx exclude each other' }
 
 # The identity Partner Center issued for the reserved name "Escape Hatch".
 # The manifest in the tree must already carry it; this script refuses a
@@ -90,7 +94,9 @@ try {
 
     $pfx=$CertificatePfx
     $password=$CertificatePassword
-    if (-not $pfx) {
+    if ($Unsigned) {
+        Write-Host 'Unsigned package for Store submission: the Store signs what it distributes.'
+    } elseif (-not $pfx) {
         # One-run development certificate. Exported beside the package so
         # the test machine can trust it; see the header of this script.
         $cert=New-SelfSignedCertificate -Type Custom -Subject $expectedPublisher `
@@ -104,12 +110,14 @@ try {
         Export-Certificate -Cert $cert -FilePath $cer | Out-Null
         Write-Host "Development certificate $($cert.Thumbprint); trust $cer on the test machine before you install the package."
     }
-    & $signtool.FullName sign /fd SHA256 /f $pfx /p $password $msix | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'signtool sign refused' }
+    if (-not $Unsigned) {
+        & $signtool.FullName sign /fd SHA256 /f $pfx /p $password $msix | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'signtool sign refused' }
+    }
     if ($CertificatePfx) {
         & $signtool.FullName verify /pa /v $msix | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'signtool verify refused' }
-    } else {
+    } elseif (-not $Unsigned) {
         # A one-run self-signed certificate chains to a root this machine
         # does not trust, so /pa verification cannot pass here by design
         # (run 47457405505: the package packed and signed, then this check
