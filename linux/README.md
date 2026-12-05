@@ -262,10 +262,49 @@ the release workflow.
 The bundle is unsigned; integrity comes from the release's `SHA256SUMS`
 (see the job summary of each build).
 
+## Moving a real computer in CI
+
+The `gui-migrate (utah -> ohio)` job of
+[`.github/workflows/linux.yml`](../.github/workflows/linux.yml) moves a
+real computer with the app. It is the `utah -> ohio` cell of
+[`../bootc-migrate/.github/e2e-scenarios.yml`](../bootc-migrate/.github/e2e-scenarios.yml)
+in the harness mode `gui-migrate`:
+
+1. A VM boots `ghcr.io/projectbluefin/utah:testing` on OSTree, with btrfs on
+   a LUKS2 root and an ext4 `/boot`.
+2. The x86_64 bundle of the same run is installed with `flatpak install
+   --system`.
+3. [`../bootc-migrate/tests/app-gui-migrate-driver.py`](../bootc-migrate/tests/app-gui-migrate-driver.py)
+   runs as a normal user. It starts `gnome-shell --headless` and then the app
+   with `flatpak run`. It finds each widget through AT-SPI by the text of the
+   installed app's `strings.py`. It sends Tab and Return through the
+   RemoteDesktop interface of mutter. It types the name that the
+   confirmation page asks for.
+4. The driver goes through Probe, Choose (Ohio), Check, Confirm and Migrate.
+   It saves a screenshot of each step. The app itself runs `pkexec
+   bootc-rebase rebase --target-image ghcr.io/tuna-os/ohio:stable`, and the
+   pkexec journal must show that command for that user.
+5. "Restart now" restarts the VM. Then the harness makes sure that Ohio is
+   the booted image and that GDM shows its login screen. The Utah entry must
+   stay in the boot menu. Every check of the CLI cell runs too: `/etc`,
+   `/var` and `/home` stay, and the Utah entry boots.
+
+A polkit rule answers for the person: it allows `pkexec bootc`, `pkexec
+.../libexec/bootc-rebase` of this app and a reboot for the test user only.
+The job runs when the move path of the app or the cell changes, or when you
+start the workflow with `gui_migrate`. It needs about an hour on a KVM
+runner. Single runs go through `bootc-migrate-e2e-single.yml` with mode
+`gui-migrate` and the id of a `linux.yml` run in `app_flatpak_run`. The
+artifact `app-gui-walkthrough` holds the screenshots, the text of each
+screen, the log of `bootc-rebase` and the pkexec journal.
+
 ## Not covered automatically
 
-- The polkit prompt itself (CI and the loop test run with root authority).
-- Writing a physical USB stick.
-- A real `bootc-rebase rebase` (run it only on a disposable bootc VM) and the
-  host's polkit prompt for it; the tests run the real command lines against
-  `tests/fake_host.py`.
+- The polkit prompt itself. CI and the loop test run with root authority,
+  and the `gui-migrate` job uses a polkit rule.
+- A write to a physical USB stick.
+- A move through the app from Utah to a system other than Ohio. A move from
+  a different system or from a package host. The tests run these command
+  lines against `tests/fake_host.py` only.
+- "Go back" and "Remove" on a real system run only in the package-install
+  cells of `bootc-migrate-e2e-single.yml` with `app_flatpak_run`.
