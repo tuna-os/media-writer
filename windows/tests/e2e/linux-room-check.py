@@ -10,7 +10,7 @@ ProgramData and the copy for Linux under \\wootc\\install. The checker never
 trusts the receipt alone: each GUID it names must be a real partition of the
 Linux type, of the right size, with no drive letter, after C:.
 
-"made": C: shrank by the room (1 GiB /boot + disk-gb GiB root, plus at most
+"made": C: shrank by the room (2 GiB /boot + disk-gb GiB root, plus at most
 the 16 MiB alignment slack), the receipt and its copy are identical, and the
 receipt records the size C: had before.
 "returned": after uninstall with -remove-partition, neither GUID of the made
@@ -23,7 +23,8 @@ import sys
 GIB = 1 << 30
 MIB = 1 << 20
 LINUX_TYPE = '0fc63daf-8483-4772-8e79-3d69d8477de4'
-BOOT_BYTES = GIB
+# app/linux_room.go linuxRoomBootBytes: the /boot of root.disk is 2 GiB.
+BOOT_BYTES = 2 * GIB
 SLACK_BYTES = 16 * MIB
 
 

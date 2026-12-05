@@ -1,7 +1,7 @@
 # Embedded policy for "Replace Windows" (media-writer#35, stage 1). It needs the
 # helpers of partition-policy.ps1 (Convert-WootcPartitionGuid) loaded first.
 # The room is two EMPTY, UNFORMATTED partitions of GPT type "Linux filesystem"
-# after C: on the Windows disk: /boot (1 GiB) and root (the root.disk size).
+# after C: on the Windows disk: /boot (2 GiB) and root (the root.disk size).
 # Every observation is read-only until an explicit creation or removal.
 
 function Get-WootcLinuxPartitionType { '0fc63daf-8483-4772-8e79-3d69d8477de4' }
@@ -49,7 +49,7 @@ function Get-WootcLinuxRoomLocation {
 function New-WootcLinuxRoom {
     param([uint64]$BootBytes, [uint64]$RootBytes, [uint64]$SlackBytes)
     $ErrorActionPreference = 'Stop'
-    if ($BootBytes -ne 1GB -or $RootBytes -lt 20GB -or ($RootBytes % 1GB) -ne 0 -or $SlackBytes -lt 2MB -or $SlackBytes -gt 64MB) { throw 'Linux room sizes are invalid' }
+    if ($BootBytes -ne 2GB -or $RootBytes -lt 20GB -or ($RootBytes % 1GB) -ne 0 -or $SlackBytes -lt 2MB -or $SlackBytes -gt 64MB) { throw 'Linux room sizes are invalid' }
     $created = @()
     $resized = $false
     $sizeBefore = [uint64]0

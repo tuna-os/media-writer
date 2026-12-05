@@ -95,7 +95,7 @@ Until then, the deployer and fisherman stay the only payload.
 The plan in media-writer#35 is "keep, then reclaim". Stage 1 is in the source.
 The app shows a new choice on the account page. When the person selects it,
 the install shrinks C: and makes two empty partitions for Linux after C:. The
-partitions are a 1 GiB `/boot` and a root of the same size as `root.disk`.
+partitions are a 2 GiB `/boot` and a root of the same size as `root.disk`.
 Windows stays, and `root.disk` stays on its drive.
 
 - The receipt is `linux-room.json` in the protected receipt folder of

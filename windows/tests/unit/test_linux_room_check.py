@@ -25,21 +25,21 @@ ROOT_GUID = '55555555-5555-5555-5555-555555555555'
 
 
 def made_observation():
-    room = GIB + DISK_GB * GIB + 16 * MIB
+    room = 2 * GIB + DISK_GB * GIB + 16 * MIB
     after = (BEFORE - room) // MIB * MIB
     c_offset = 300 * MIB
     receipt = json.dumps({
         'schemaVersion': 1, 'diskGuid': '22222222-2222-2222-2222-222222222222',
         'sourceCPartitionGuid': C_GUID.strip('{}'), 'sourceCSizeBeforeBytes': BEFORE,
-        'bootPartitionGuid': BOOT, 'bootSizeBytes': GIB,
+        'bootPartitionGuid': BOOT, 'bootSizeBytes': 2 * GIB,
         'rootPartitionGuid': ROOT_GUID, 'rootSizeBytes': DISK_GB * GIB,
         'partitionType': LINUX.strip('{}'), 'createdAt': '2026-12-04T00:00:00Z'})
     return {
         'cSize': after, 'cGuid': C_GUID, 'cOffset': c_offset,
         'partitions': [
             {'guid': C_GUID, 'type': '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}', 'size': after, 'offset': c_offset, 'letter': 'C'},
-            {'guid': '{' + BOOT + '}', 'type': LINUX, 'size': GIB, 'offset': c_offset + after, 'letter': ''},
-            {'guid': '{' + ROOT_GUID + '}', 'type': LINUX, 'size': DISK_GB * GIB, 'offset': c_offset + after + GIB, 'letter': ''},
+            {'guid': '{' + BOOT + '}', 'type': LINUX, 'size': 2 * GIB, 'offset': c_offset + after, 'letter': ''},
+            {'guid': '{' + ROOT_GUID + '}', 'type': LINUX, 'size': DISK_GB * GIB, 'offset': c_offset + after + 2 * GIB, 'letter': ''},
         ],
         'receipt': receipt, 'copy': receipt,
     }
