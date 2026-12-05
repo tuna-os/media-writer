@@ -944,3 +944,11 @@ Setup saw `encrypting` there and carved E:, so the gap never showed.
   `setup-wootc.ps1` mirrors it.
 - **A cache hit can hide a product path.** The snapshot kept C: in one state.
   A cache miss exercised the state real new laptops ship in.
+
+The fix run 47544250518 then failed at the next step. The fixture could not add
+a TPM protector to C:: HRESULT 0x80310030, `FVE_E_BOOTABLE_CD_OR_DVD`. A fresh
+install leaves the Windows installer ISO in the drive, and BitLocker refuses
+while bootable media is present. A restored base image boots without it. The
+harness now ejects the ISO through QMP before setup
+(`bitlocker_eject_installer_media`). The deployer's reboot is the restart that
+Windows asks for.
