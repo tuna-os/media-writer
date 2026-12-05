@@ -210,7 +210,7 @@ jobs:
     permissions:
       contents: read
       actions: read  # downloads this run's bundle
-    uses: ./.github/workflows/bootc-migrate-e2e-single.yml
+    uses: $/.github/workflows/bootc-migrate-e2e-single.yml
     with:
       # The e2e-scenarios.yml cell "utah -> ohio", driven through the app.
       base: ghcr.io/projectbluefin/utah:testing
