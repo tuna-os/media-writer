@@ -8,8 +8,9 @@ package:
 - Publisher: `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`
 
 The package is a spike. On 2026-12-05, no person had installed it on a
-test machine, and the Store had not accepted it. A hosted runner installs
-it in CI. The [test checklist](#test-checklist) gives the status of each
+test machine, and the Store had not accepted it. On the same day, a
+hosted runner installed, started and removed it in run
+[47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The [test checklist](#test-checklist) gives the status of each
 step. The MSI and the setup program stay the packages that persons
 install today.
 
@@ -86,17 +87,24 @@ Each status below is "proven", "unproven" or "not run". A status is
    `Add-AppxPackage .\EscapeHatch.msix`. The package must show in
    Settings, Apps, with the name Escape Hatch and the publisher
    `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`.
-   - Trust, install and the identity on a hosted runner: not run.
+   - Trust, install and the identity on a hosted runner: proven, run
+     [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The family name is
+     `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
    - The entry in Settings, Apps: not run.
 2. **Start.** Start the app from the Start menu. The app window must
    open, and no engine process must start. The app must find
    `native-package.json` and `Branding\brand.json` in the package folder.
-   - Start, window and no engine process on a hosted runner: not run.
+   - Start, window and no engine process on a hosted runner: proven,
+     run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner starts the app
+     through its application id, not the Start menu.
    - The app reads its bundle files: not run.
 3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
    from a browser. The app must open with the link as its argument. The
    MSI gives the same result through its registry entry.
-   - The link on a hosted runner (no browser): not run.
+   - The link on a hosted runner (no browser): proven, run
+     [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). Windows gives the app the
+     link as `tunaos-media-writer://build/?target=...`, with a slash
+     after `build`. The app accepts that form.
    - The link from a browser: not run.
 4. **Engine as administrator.** Start a move. The UAC prompt for
    `wootc-engine.exe` must show. The engine must run as administrator
@@ -119,7 +127,8 @@ Each status below is "proven", "unproven" or "not run". A status is
    app removes it, as for the MSI. Run that flow before you remove the
    package, and make sure that `C:\wootc` is gone.
    - Removal, the package folder and the link scheme on a hosted
-     runner: not run.
+     runner: proven, run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner
+     removes the package with `Remove-AppxPackage`, not in Settings.
    - The uninstall flow of the app: not run.
 8. **Update.** Build the package with a higher version. Install it over
    the package from step 1. Look at the recovery tasks that the engine
