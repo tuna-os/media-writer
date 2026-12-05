@@ -4146,7 +4146,8 @@ BIN=bootc-migrate
 for V in /sysroot/state/os/default/var /var; do
     [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/$BIN" --version || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
+# --help: bootc-rebase has no --version.
+"$V/lib/bootc-migrate/bin/$BIN" --help >/dev/null || { echo "FAIL: no working rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
 if [ "$E2E_MODE" = gui-migrate ]; then
     echo "NOTE: the app passes no --debug-boot; boot diagnostics not checked"
