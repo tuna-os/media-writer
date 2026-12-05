@@ -52,5 +52,5 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if DirExists(ExpandConstant('{app}')) then
-    Result := 'This preview destination already exists. Preserve its files before installing a new preview.';
+    Result := 'A preview of {#ProductName} is already installed. Save the files that you need from it, uninstall it, then run this setup again.';
 end;

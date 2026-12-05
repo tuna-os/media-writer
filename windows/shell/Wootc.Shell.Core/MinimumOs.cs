@@ -18,5 +18,5 @@ public static class MinimumOs
         (observed.Major == 10 && observed.Minor == 0 && observed.Build >= Build);
 
     public static string RefusalMessage(Version observed) =>
-        $"This preview requires {Release} (build {Build}) or later. This computer reports Windows {observed.Major}.{observed.Minor} build {observed.Build}. Nothing was changed.";
+        $"This app needs {Release} (build {Build}) or later. This PC has Windows {observed.Major}.{observed.Minor} build {observed.Build}. Nothing on this PC was changed.";
 }

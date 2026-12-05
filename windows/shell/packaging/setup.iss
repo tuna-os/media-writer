@@ -84,7 +84,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if DirExists(ExpandConstant('{app}')) then
-    Result := 'This setup destination already exists. Remove the existing shell before installing this release.';
+    Result := '{#ProductName} is already installed. Uninstall it in Settings > Apps > Installed apps, then run this setup again.';
 end;
 
 const

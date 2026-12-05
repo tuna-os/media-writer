@@ -37,8 +37,9 @@ public sealed partial class MediaWriterView : UserControl
         try
         {
             var screen = model.Screen;
-            WriterLinkMessage.Text = model.LinkMessage;
-            WriterLinkMessage.Visibility = model.LinkMessage.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            WriterLinkMessage.Message = model.LinkMessage;
+            WriterLinkMessage.Severity = model.LinkRefused ? InfoBarSeverity.Warning : InfoBarSeverity.Informational;
+            WriterLinkMessage.IsOpen = model.LinkMessage.Length != 0;
             WriterLoadingPanel.Visibility = screen is WriterScreen.Loading or WriterScreen.CatalogFailed ? Visibility.Visible : Visibility.Collapsed;
             WriterChoosePanel.Visibility = screen == WriterScreen.Choose ? Visibility.Visible : Visibility.Collapsed;
             WriterConfirmPanel.Visibility = screen == WriterScreen.Confirm ? Visibility.Visible : Visibility.Collapsed;
@@ -51,9 +52,16 @@ public sealed partial class MediaWriterView : UserControl
 
             if (!ReferenceEquals(shownImages, model.Images)) { shownImages = model.Images; WriterImageChoice.ItemsSource = model.Images; }
             WriterImageChoice.SelectedItem = model.SelectedImage;
+            // Plain words on screen. The image names and the checksum stay
+            // in the tooltip and the help text for those who look for them.
             WriterSourceText.Text = model.SelectedImage is null ? "Choose an installer image." : model.SourceCell.Length != 0
-                ? $"Downloaded as the prepared installer image {model.SourceCell}{(model.SourceDigest.Length != 0 ? $" ({model.SourceDigest})" : "")}, then checked."
-                : $"Built from {model.SelectedImage.Target.Image} on this PC, then written.";
+                ? "The app downloads a ready-made installer, checks it, then writes it to the USB stick."
+                : "The app makes the installer on this PC, then writes it to the USB stick.";
+            string source = model.SelectedImage is null ? "" : model.SourceCell.Length != 0
+                ? $"{model.SourceCell}{(model.SourceDigest.Length != 0 ? $" ({model.SourceDigest})" : "")}"
+                : model.SelectedImage.Target.Image;
+            ToolTipService.SetToolTip(WriterSourceText, source.Length == 0 ? null : source);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WriterSourceText, source);
             if (!ReferenceEquals(shownDrives, model.Drives)) { shownDrives = model.Drives; WriterDriveChoice.ItemsSource = model.Drives; }
             WriterDriveChoice.SelectedItem = model.SelectedDrive;
             WriterDriveStatus.Text = model.ReadingDrives ? "Looking for USB sticks…"
@@ -77,7 +85,7 @@ public sealed partial class MediaWriterView : UserControl
                 (WriterResultTitle.Text, WriterResultBody.Text) = screen switch
                 {
                     WriterScreen.Done => ("The USB installer is ready", MediaWriterText.DoneBody(model.SelectedImage, model.Written!)),
-                    WriterScreen.Cancelled => ("Cancelled", "The write was cancelled. A stick that was being written must be written again before it can be used."),
+                    WriterScreen.Cancelled => ("Writing cancelled", "You cancelled the write. If the app had started to write the USB stick, write it again before you use it."),
                     _ => (MediaWriterText.FailureTitle(outcome), outcome.Message),
                 };
             }
