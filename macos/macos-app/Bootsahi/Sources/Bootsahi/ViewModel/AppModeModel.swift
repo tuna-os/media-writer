@@ -1,7 +1,7 @@
 import Foundation
 import MediaWriterCore
 
-/// Which half of TunaOS Media Writer is on screen: the welcome page, the mode
+/// Which half of Escape Hatch is on screen: the welcome page, the mode
 /// chooser, the Mac install (InstallFlowViewModel, unchanged) or the USB
 /// installer writer (MediaWriterCore's FlowController).
 ///

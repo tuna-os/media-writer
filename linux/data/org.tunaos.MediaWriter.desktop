@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=TunaOS Media Writer
+Name=Escape Hatch
 GenericName=USB Stick Writer
 Comment=Make a bootable TunaOS USB stick
 Exec=tunaos-media-writer %u

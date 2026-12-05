@@ -4,7 +4,7 @@
 // Copied from tuna-os/iso-builder desktop/macos/Tests/MediaWriterCoreTests/HelperClientTests.swift
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
 // the root of this Swift package). Modified in Bootsahi: runs record their `done` event.
-// Distributed as part of Bootsahi (TunaOS Media Writer for macOS, GPL-3.0).
+// Distributed as part of Bootsahi (Escape Hatch for macOS, GPL-3.0).
 
 import Foundation
 @testable import MediaWriterCore
@@ -206,7 +206,7 @@ final class HelperClientTests: XCTestCase {
     func testOsascriptSourceCompiles() throws {
         let dir = try Fixture.temporaryDirectory()
         let command = HelperClient.elevatedShellCommand(
-            executable: "/Applications/TunaOS Media Writer.app/Contents/MacOS/tunaos-media-helper",
+            executable: "/Applications/Escape Hatch.app/Contents/MacOS/tunaos-media-helper",
             args: ["write", "--iso", "/Users/Jo's Mac/a \"b\".iso", "--device", "x\\y"],
             stderrPath: "/tmp/e", exitCodePath: "/tmp/x")
         let args = HelperClient.osascriptArguments(shellCommand: command, prompt: Strings.elevationPrompt)

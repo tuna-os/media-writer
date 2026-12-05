@@ -284,7 +284,7 @@ public sealed class MediaHelperClientTests : IDisposable
     // ShellExecute passes one string; CommandLineToArgvW must split it back
     // into the same arguments, or the elevated helper writes the wrong file.
     [Theory]
-    [InlineData(@"C:\Users\Ann Lee\AppData\Local\TunaOS Media Writer\staged.img", @"""C:\Users\Ann Lee\AppData\Local\TunaOS Media Writer\staged.img""")]
+    [InlineData(@"C:\Users\Ann Lee\AppData\Local\Escape Hatch\staged.img", @"""C:\Users\Ann Lee\AppData\Local\Escape Hatch\staged.img""")]
     [InlineData(@"C:\dir with space\", @"""C:\dir with space\\""")]
     [InlineData(@"a""b", @"""a\""b""")]
     [InlineData(@"a\""b c", @"""a\\\""b c""")]

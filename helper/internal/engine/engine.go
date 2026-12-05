@@ -39,7 +39,7 @@ const EnvEngine = "TUNAOS_MEDIA_ENGINE"
 // Locate finds the engine: $TUNAOS_MEDIA_ENGINE, then next to the helper
 // executable, then PATH.
 func Locate() (string, error) {
-	return locate(BinaryName, EnvEngine, "The image builder that comes with this app is missing. Please reinstall TunaOS Media Writer.")
+	return locate(BinaryName, EnvEngine, "The image builder that comes with this app is missing. Please reinstall Escape Hatch.")
 }
 
 // locate finds a shipped binary by env override, then beside the helper
@@ -245,7 +245,7 @@ func Build(ctx context.Context, o Options) (Result, error) {
 	}
 	t.progress(protocol.PhaseDownload, protocol.UnitSteps, 0, 0, "Starting")
 	if err := cmd.Start(); err != nil {
-		return Result{}, protocol.Wrap(protocol.KindEngine, err, "The image builder that comes with this app could not be started. Please reinstall TunaOS Media Writer.")
+		return Result{}, protocol.Wrap(protocol.KindEngine, err, "The image builder that comes with this app could not be started. Please reinstall Escape Hatch.")
 	}
 	var readers sync.WaitGroup
 	var mirrorMu sync.Mutex

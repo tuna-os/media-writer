@@ -33,7 +33,7 @@ const EnvWriteMedium = "TUNAOS_MEDIA_WRITE_MEDIUM"
 // LocateWriteMedium finds the write-medium engine: $TUNAOS_MEDIA_WRITE_MEDIUM,
 // then next to the helper executable, then PATH.
 func LocateWriteMedium() (string, error) {
-	return locate(WriteMediumBinaryName, EnvWriteMedium, "The installer-image fetcher that comes with this app is missing. Please reinstall TunaOS Media Writer.")
+	return locate(WriteMediumBinaryName, EnvWriteMedium, "The installer-image fetcher that comes with this app is missing. Please reinstall Escape Hatch.")
 }
 
 // MediumOptions configures one cell fetch.
@@ -91,7 +91,7 @@ func FetchMedium(ctx context.Context, o MediumOptions) (MediumResult, error) {
 	}
 	em, track := o.Emitter, &mediumTracker{em: o.Emitter}
 	if err := cmd.Start(); err != nil {
-		return MediumResult{}, protocol.Wrap(protocol.KindEngine, err, "The installer-image fetcher that comes with this app could not be started. Please reinstall TunaOS Media Writer.")
+		return MediumResult{}, protocol.Wrap(protocol.KindEngine, err, "The installer-image fetcher that comes with this app could not be started. Please reinstall Escape Hatch.")
 	}
 	mirror := o.Stderr
 	if mirror == nil {

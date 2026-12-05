@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The first screen of TunaOS Media Writer: what the app can do, said plainly
+/// The first screen of Escape Hatch: what the app can do, said plainly
 /// before anything is touched. The next screen (`ModeChooserView`) picks one.
 ///
 /// It applies no hardware gate. The Mac install's gate lives on the install
@@ -40,7 +40,7 @@ struct WelcomeView: View {
     var body: some View {
         WizardPage(
             symbol: "sparkles",
-            title: "TunaOS Media Writer",
+            title: "Escape Hatch",
             subtitle: "Install TunaOS, Dakota, or Bluefin alongside macOS on this Apple "
                     + "Silicon Mac, or make a USB installer for another computer."
         ) {

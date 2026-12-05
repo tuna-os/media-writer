@@ -10,7 +10,7 @@ _translation = gettext.translation("tunaos-media-writer", fallback=True)
 _ = _translation.gettext
 ngettext = _translation.ngettext
 
-APP_NAME = _("TunaOS Media Writer")
+APP_NAME = _("Escape Hatch")
 INSTALL_DOCS_URL = "https://tunaos.org/docs"
 
 # Step 1: choose
@@ -130,7 +130,7 @@ ERROR_TITLE_FALLBACK = _("Something went wrong")
 ERROR_STORAGE_AMOUNTS = _("This needs about {required} GB free; you have {available} GB.")
 ERROR_STORAGE_NEXT = _("Free up some space, then try again.")
 ERROR_IMAGE_MISMATCH_NEXT = _("Try again later, or choose a different system.")
-ERROR_HELPER_MISSING = _("The TunaOS Media Writer installation is incomplete. Reinstall it and try again.")
+ERROR_HELPER_MISSING = _("The Escape Hatch installation is incomplete. Reinstall it and try again.")
 ERROR_HELPER_CRASHED = _("The writer stopped unexpectedly.")
 ERROR_UNMOUNT = _("The USB stick is in use. Close any files open on it and try again.")
 ERROR_DRIVE_GONE = _("The USB stick was removed. Plug it back in and try again.")
@@ -145,7 +145,7 @@ ERROR_PERMISSION = _("Writing to the USB stick needs your permission. Try again 
 DETAILS_TITLE = _("Details")
 COPY = _("Copy")
 COPIED = _("Copied")
-ABOUT = _("About TunaOS Media Writer")
+ABOUT = _("About Escape Hatch")
 QUIT_HEADING = _("Quit while working?")
 QUIT_BODY = _("If you quit now, you will have to start again, and a USB stick that was being written will not start your computer.")
 QUIT_KEEP = _("Keep Working")

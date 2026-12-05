@@ -69,6 +69,9 @@ SURFACE: list[tuple[tuple[str, ...], frozenset[str]]] = [
     # Only the link scheme here: the TunaOS-Installer names are wootc's brand,
     # and the MSI's release file name is read from brand/brand.json at run time.
     ((".github/workflows/windows-winui-preview.yml",), frozenset({"urlScheme"})),
+    # Only the product name here: the spike's header names the product whose
+    # reserved Store identity the package carries.
+    ((".github/workflows/windows-msix-spike.yml",), frozenset({"productName"})),
     (("README.md",), ALL),
     # The Store package's release artifact carries the asset prefix, so
     # release.yml's TunaOS-Media-Writer-* download collects it.

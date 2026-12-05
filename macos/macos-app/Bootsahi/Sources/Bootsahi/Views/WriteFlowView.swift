@@ -6,7 +6,7 @@
 // the root of this Swift package). Modified in Bootsahi: every step is a
 // `WizardPage`, Back on step 1 returns to the mode chooser, cell links show
 // their installer image and cannot be saved as an ISO, and the UI-smoke hooks
-// are gone. Distributed as part of Bootsahi (TunaOS Media Writer for macOS,
+// are gone. Distributed as part of Bootsahi (Escape Hatch for macOS,
 // GPL-3.0).
 
 import AppKit

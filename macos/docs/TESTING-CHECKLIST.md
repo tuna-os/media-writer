@@ -145,7 +145,7 @@ actually run.
 cd macos-app/Bootsahi
 swift run
 ```
-Expect: a window titled "TunaOS Media Writer" showing the welcome screen. This is the
+Expect: a window titled "Escape Hatch" showing the welcome screen. This is the
 very first real-hardware milestone — if it doesn't get this far, nothing
 downstream matters yet.
 

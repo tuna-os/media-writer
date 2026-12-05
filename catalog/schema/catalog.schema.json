@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tuna-os/media-writer-core/schema/catalog.schema.json",
-  "title": "TunaOS Media Writer catalog",
+  "title": "Escape Hatch catalog",
   "description": "One logical image, offered per platform. A platform block is the offer gate: an entry that is `green` (Windows) or `verified` (macOS) MUST carry evidence. Shape only; scripts/validate-catalog.py enforces the cross-field rules a schema cannot (clean pass rate, unique refs, trusted signers).",
   "type": "object",
   "additionalProperties": false,

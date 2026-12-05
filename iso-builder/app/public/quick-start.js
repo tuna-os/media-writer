@@ -17,7 +17,7 @@
  *   3. prebuilt: download.tunaos.org publishes an ISO for it. Only for cells
  *                with no installer pin (spec on-demand-live-iso-parity,
  *                "Safe per-target cutover").
- *   4. app:      TunaOS Media Writer, the native app that writes the USB
+ *   4. app:      Escape Hatch, the native app that writes the USB
  *                stick, has a release for this operating system.
  *   5. local:    none of the above; the full builder's build-on-your-computer
  *                instructions.
@@ -53,7 +53,7 @@
   const offered = GUIDED && !BUILDER_CONFIG.preview_only;
   const OS = detectOs();
   const OS_NAMES = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
-  const APP_NAME = 'TunaOS Media Writer';
+  const APP_NAME = 'Escape Hatch';
   let downloads = { prebuilt: {}, mediaWriter: null };
   const loaded = fetch('downloads.json', { tboxMetadataOnly: true })
     .then((r) => (r.ok ? r.json() : null))
@@ -379,7 +379,7 @@
       : 'This desktop ships no extra apps. Add more from Flathub after you install.';
   }
 
-  // TunaOS Media Writer: the action itself on the app route, else the second
+  // Escape Hatch: the action itself on the app route, else the second
   // action under the primary one.
   function renderApp(leaf, r) {
     const app = $q('quick-app');

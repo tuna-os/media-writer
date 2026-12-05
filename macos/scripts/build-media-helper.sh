@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the three helper binaries TunaOS Media Writer bundles in
+# Builds the three helper binaries Escape Hatch bundles in
 # Contents/MacOS, each a universal (arm64 + x86_64) Mach-O:
 #
 #   tunaos-media-helper        the protocol CLI the app spawns (../helper,

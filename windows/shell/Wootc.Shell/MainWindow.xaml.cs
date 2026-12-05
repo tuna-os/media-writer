@@ -131,7 +131,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // images and the helper's event files go to the user's cache.
     private static MediaWriterFlow CreateWriter()
     {
-        string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TunaOS Media Writer");
+        string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform());
     }

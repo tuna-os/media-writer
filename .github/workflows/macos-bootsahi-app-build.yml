@@ -283,7 +283,7 @@ jobs:
       - name: swift test
         run: swift test -v
 
-  # The shipped app: "TunaOS Media Writer.app" (Swift product Bootsahi) with
+  # The shipped app: "Escape Hatch.app" (Swift product Bootsahi) with
   # tunaos-media-helper, tunaos-media-engine and tunaos-media-write-medium in
   # Contents/MacOS, all universal, in TunaOS-Media-Writer-macOS.dmg. Same
   # pre-6.2 toolchain and macOS 13 floor as `build`, asserted on the release
@@ -297,7 +297,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
       HAS_NOTARY: ${{ secrets.AC_API_KEY != '' && secrets.AC_API_KEY_ID != '' && secrets.AC_API_ISSUER_ID != '' }}
-      APP: macos-app/Bootsahi/build/TunaOS Media Writer.app
+      APP: macos-app/Bootsahi/build/Escape Hatch.app
       DMG: macos-app/Bootsahi/build/TunaOS-Media-Writer-macOS.dmg
     steps:
       - uses: actions/checkout@v7.0.1
@@ -369,7 +369,7 @@ jobs:
             [[ "$minos" == "13.0" ]] || { echo "::error::Bootsahi $arch built with minos=$minos, expected 13.0"; exit 1; }
           done
           plutil -p "$APP/Contents/Info.plist"
-          [[ "$(plutil -extract CFBundleDisplayName raw "$APP/Contents/Info.plist")" == "TunaOS Media Writer" ]]
+          [[ "$(plutil -extract CFBundleDisplayName raw "$APP/Contents/Info.plist")" == "Escape Hatch" ]]
           [[ "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$APP/Contents/Info.plist")" == tunaos-media-writer ]]
           for resource in catalog.json supported-models.json LICENSE-APACHE-2.0 LICENSE-GPL-3.0; do
             [[ -s "$APP/Contents/Resources/$resource" ]] || { echo "::error::Contents/Resources/$resource missing"; exit 1; }
@@ -436,7 +436,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## TunaOS Media Writer — macOS"
+            echo "## Escape Hatch — macOS"
             echo
             echo "- Version: \`${VERSION:-?}\` (build ${BUILD_NUMBER:-?})"
             if [[ "${SIGNING_STATE:-adhoc}" == developer-id-notarized ]]; then

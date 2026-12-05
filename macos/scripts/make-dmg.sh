@@ -3,14 +3,14 @@
 #
 #   SIGN_IDENTITY=- scripts/make-dmg.sh [APP] [DMG]
 #
-# Defaults: macos-app/Bootsahi/build/TunaOS Media Writer.app and
+# Defaults: macos-app/Bootsahi/build/Escape Hatch.app and
 # macos-app/Bootsahi/build/TunaOS-Media-Writer-macOS.dmg. Ported from
 # tuna-os/iso-builder desktop/macos/scripts/make-dmg.sh (Apache-2.0).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 build="$here/macos-app/Bootsahi/build"
-app="${1:-$build/TunaOS Media Writer.app}"
+app="${1:-$build/Escape Hatch.app}"
 dmg="${2:-$build/TunaOS-Media-Writer-macOS.dmg}"
 identity="${SIGN_IDENTITY:--}"
 
@@ -22,7 +22,7 @@ ln -s /Applications "$staging/Applications"
 rm -f "$dmg"
 # hdiutil occasionally fails with "Resource busy" on CI runners; retry.
 for attempt in 1 2 3; do
-  if hdiutil create -volname "TunaOS Media Writer" -srcfolder "$staging" -ov -format UDZO "$dmg"; then
+  if hdiutil create -volname "Escape Hatch" -srcfolder "$staging" -ov -format UDZO "$dmg"; then
     break
   fi
   [[ $attempt == 3 ]] && exit 1

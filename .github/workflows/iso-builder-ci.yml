@@ -1415,7 +1415,7 @@ jobs:
           name: engine
           path: iso-builder/app/public/
 
-      # TunaOS Media Writer releases for the one-click download view, read from
+      # Escape Hatch releases for the one-click download view, read from
       # the release list now rather than committed (unreadable: no app route).
       - name: generate downloads.json
         timeout-minutes: 3
