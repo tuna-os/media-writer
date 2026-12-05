@@ -18,7 +18,7 @@ import (
 // Windows runs and leaves two EMPTY, UNFORMATTED partitions after it, on the
 // Windows disk, for the later move off root.disk (stage 3) to copy into:
 //
-//   - a /boot partition of exactly linuxRoomBootBytes (1 GiB), and
+//   - a /boot partition of exactly linuxRoomBootBytes (2 GiB), and
 //   - a root partition of exactly InstallConfig.DiskSizeGB GiB, the size of
 //     root.disk, so stage 3 can copy root.disk's root block for block.
 //
@@ -47,7 +47,13 @@ const (
 	linuxRoomHandoffName = "linux-room.json"
 	// linuxRoomPartitionType is the GPT "Linux filesystem data" type GUID.
 	linuxRoomPartitionType = "0fc63daf-8483-4772-8e79-3d69d8477de4"
-	linuxRoomBootBytes     = uint64(1) << 30
+	// linuxRoomBootBytes is 2 GiB because stage 3 copies the /boot of
+	// root.disk block for block, and the deployer makes that /boot 2 GiB:
+	// a 1 GiB room refused with "the source does not fit" (E2E run
+	// 47524509890, yellowfin). The room is made before root.disk exists, so
+	// the size cannot be measured here; stage 3 still refuses a /boot that
+	// does not fit before it writes anything.
+	linuxRoomBootBytes = uint64(2) << 30
 	// linuxRoomSlackBytes is shrunk from C: beyond the two partitions so their
 	// 1 MiB alignment always fits after the new end of C:.
 	linuxRoomSlackBytes = uint64(16) << 20

@@ -60,7 +60,7 @@ function Remove-Partition { param($InputObject,[switch]$Confirm,$ErrorAction)
 function Get-BitLockerVolume { param($MountPoint,$ErrorAction) if ($script:bitLocker) { [pscustomobject]@{ProtectionStatus='On'} } }
 function Suspend-BitLocker { param($MountPoint,$RebootCount) if ($RebootCount -ne 1) { throw 'Suspension must last one restart' }; $script:suspendCalls++ }
 
-function New-Room { New-WootcLinuxRoom -BootBytes 1GB -RootBytes 40GB -SlackBytes 16MB | ConvertFrom-Json }
+function New-Room { New-WootcLinuxRoom -BootBytes 2GB -RootBytes 40GB -SlackBytes 16MB | ConvertFrom-Json }
 
 # 1. Creation: shrink, two Linux partitions directly after C:, and a receipt
 #    of the observed identities.
@@ -70,13 +70,13 @@ $result = New-Room
 if ($result.rolledBack -or $null -eq $result.receipt) { throw "Valid creation did not return a receipt: $($result.error)" }
 $r = $result.receipt
 if ($script:newCalls -ne 2 -or $script:resizeCalls -ne 1 -or $script:suspendCalls -ne 1) { throw 'Creation did not shrink once and create two partitions' }
-if ($r.bootSizeBytes -ne 1GB -or $r.rootSizeBytes -ne 40GB -or $r.sourceCSizeBeforeBytes -ne 200GB) { throw 'Receipt sizes are not the observed sizes' }
+if ($r.bootSizeBytes -ne 2GB -or $r.rootSizeBytes -ne 40GB -or $r.sourceCSizeBeforeBytes -ne 200GB) { throw 'Receipt sizes are not the observed sizes' }
 if ($r.partitionType -ne '0fc63daf-8483-4772-8e79-3d69d8477de4' -or $r.sourceCPartitionGuid -ne '33333333-3333-3333-3333-333333333333' -or $r.diskGuid -ne '22222222-2222-2222-2222-222222222222') { throw 'Receipt identities are wrong' }
 if ($r.bootPartitionGuid -eq $r.rootPartitionGuid -or $r.bootPartitionGuid -notmatch '^[0-9a-f-]{36}$') { throw 'Receipt does not name two partitions in lowercase GUID form' }
 $boot = @($script:extra)[0]; $root = @($script:extra)[1]
-if ($boot.Offset -ne ($script:source.Offset + $script:source.Size) -or $root.Offset -ne ($boot.Offset + 1GB)) { throw 'Linux room is not directly after C:' }
+if ($boot.Offset -ne ($script:source.Offset + $script:source.Size) -or $root.Offset -ne ($boot.Offset + 2GB)) { throw 'Linux room is not directly after C:' }
 if (($boot.Offset % 1MB) -ne 0 -or ($script:source.Size % 1MB) -ne 0) { throw 'Linux room is not 1 MiB aligned' }
-if ([uint64]$script:source.Size -gt (200GB - 41GB)) { throw 'C: was not shrunk by the room' }
+if ([uint64]$script:source.Size -gt (200GB - 42GB)) { throw 'C: was not shrunk by the room' }
 Write-Output 'PASS creation shrinks C: once and leaves two aligned Linux partitions after it'
 $script:receipt = $r
 
@@ -177,7 +177,7 @@ $failed=$false
 try { New-Room | Out-Null } catch { $failed=$true }
 if (-not $failed) { throw 'A failed undo was reported as undone' }
 Write-Output 'PASS failed undo throws, so the pending record stays'
-foreach ($sizes in @(@(512MB, 40GB, 16MB), @(1GB, 19GB, 16MB), @(1GB, 40GB, 0))) {
+foreach ($sizes in @(@(512MB, 40GB, 16MB), @(1GB, 40GB, 16MB), @(2GB, 19GB, 16MB), @(2GB, 40GB, 0))) {
     Reset-Fixture
     $failed=$false
     try { New-WootcLinuxRoom -BootBytes $sizes[0] -RootBytes $sizes[1] -SlackBytes $sizes[2] | Out-Null } catch { $failed=$true }

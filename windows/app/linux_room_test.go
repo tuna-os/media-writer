@@ -435,3 +435,17 @@ func TestLinuxRoomPolicyFitsTheWindowsCommandLine(t *testing.T) {
 		t.Fatalf("policy scripts are %d bytes; the command line leaves too little room", total)
 	}
 }
+
+// Stage 3 copies the /boot of root.disk block for block, and that /boot is
+// 2 GiB: a 1 GiB room refused the copy (E2E run 47524509890). A receipt of
+// the old 1 GiB room does not validate, so stage 3 is never armed for it.
+func TestLinuxRoomBootHoldsTheRootDiskBoot(t *testing.T) {
+	if linuxRoomBootBytes < 2*testGiB {
+		t.Fatalf("the /boot room is %d bytes, smaller than the 2 GiB /boot of root.disk", linuxRoomBootBytes)
+	}
+	old := testLinuxRoomReceipt()
+	old.BootSizeBytes = testGiB
+	if err := old.validate(); err == nil {
+		t.Fatal("a 1 GiB /boot room validated")
+	}
+}
