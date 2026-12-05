@@ -114,11 +114,33 @@ def validate(directory, section):
     print('Validated native proof: ' + section)
 
 
+def summary_bridge(record):
+    """The bridge facts the first-boot summary must show.
+
+    The summary renders the record written at the first Linux boot. Folders
+    converted to native storage after that boot (wootc-convert-dir) lower the
+    live bound-folder count, and firstboot_record_check.py accepts only that
+    difference. Expect the first-boot bridge, and hold the live one to it: the
+    same users and BitLocker state, and no more bound folders than at first boot.
+    """
+    current = record['current']['bridge']
+    persisted = record.get('persisted')
+    if persisted is None:
+        return current
+    first = persisted['bridge']
+    if (first['matchedUsers'] != current['matchedUsers']
+            or first['bitlockerUnlocked'] != current['bitlockerUnlocked']
+            or not 0 <= current['boundFolders'] <= first['boundFolders']):
+        raise ValueError('Live Linux bridge differs from the first-boot record beyond conversions')
+    return first
+
+
 def validate_summary(directory, record_path):
     """Non-soak native acceptance: actual UIA against retained live Linux facts."""
     context = load(directory / 'context.json')
-    current = load(record_path)['current']
-    bridge = current['bridge']
+    record = load(record_path)
+    current = record['current']
+    bridge = summary_bridge(record)
     expected = {
         'InstalledBootSource': current['image'].get('sourceRef') or current['image']['ref'],
         'InstalledBootKernel': current['kernel'],
