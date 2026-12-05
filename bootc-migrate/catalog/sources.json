@@ -44,6 +44,12 @@
       "published": true
     },
     {
+      "name": "Ohio",
+      "image": "ghcr.io/tuna-os/ohio:stable",
+      "backend": "composefs",
+      "published": true
+    },
+    {
       "name": "Skipjack GNOME",
       "image": "ghcr.io/tuna-os/skipjack:gnome",
       "backend": "ostree",

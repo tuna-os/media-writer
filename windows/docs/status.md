@@ -8,7 +8,13 @@ in [milestones.md](milestones.md).
 
 ## Current release and acceptance boundary — 2026-11-02, release updated 2026-11-22
 
-The latest full release is
+Update, 2026-12-04: the current release is
+[TunaOS Media Writer 0.4.0](https://github.com/tuna-os/media-writer/releases/tag/media-writer-v0.4.0),
+published from this repository. Its Windows download is
+`TunaOS-Media-Writer-Windows-x64.msi`. The boundary below records the last
+wootc-repository release; it does not by itself prove the MSI.
+
+The latest full release in the wootc repository is
 [`v0.1.0-alpha.2`](https://github.com/tuna-os/wootc/releases/tag/v0.1.0-alpha.2),
 published on 2026-11-21. Its primary downloads are the native
 `*-Installer-Setup.exe` setups and `native-SHA256SUMS`. `wootc-legacy.exe`, the
@@ -162,7 +168,7 @@ This September component run used Wails as the default. The later native cutover
 ## Build/test matrix
 
 Red/green status per combination, from the KVM E2E rig (laptop runners) and
-the hosted-runner matrix (`.github/workflows/e2e-matrix.yml`). Legend:
+the hosted-runner matrix (`.github/workflows/windows-e2e-matrix.yml`). Legend:
 ✅ proven green · 🟡 in progress / partially proven · 🔴 known-red (tracked
 issue) · ⚪ not yet run.
 
@@ -305,6 +311,6 @@ tests/e2e/publish-visual.sh --from-host <host>   # or a local artifact dir
 git add pages && git commit -m 'docs: refresh E2E walkthrough' && git push origin main
 ```
 
-A GitHub-hosted workflow (`.github/workflows/pages.yml`) then deploys it to
+A GitHub-hosted workflow (`.github/workflows/windows-pages.yml`) then deploys it to
 Pages — no self-hosted runner required. The README hero is a committed
 relative path, so it renders inline on GitHub even before Pages redeploys.

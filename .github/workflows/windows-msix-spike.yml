@@ -1,0 +1,111 @@
+name: MSIX spike (Store package)
+
+# SPIKE, not a release path. This workflow proves that the published bundle
+# — the same directory setup.iss and the MSI package — also packs as an
+# MSIX under the Store identity reserved for "Escape Hatch", and uploads
+# the package as a build artifact for a person to install on a test
+# machine. It publishes nothing: no release, no winget, no Store upload.
+# A publish still needs the owner's explicit OK per request (AGENTS.md),
+# and the Store re-signs what it distributes, so the artifact here is
+# signed with a one-run development certificate (build-msix.ps1) and is
+# only good for a machine that trusts that certificate.
+#
+# The bundle is built for the tunaos brand: the reserved identity is the
+# TunaOS product's, whatever brand a fork later reserves for itself.
+# windows/docs/msix.md lists what this spike does not yet prove.
+
+on:
+  pull_request:
+    paths:
+      - 'windows/shell/Wootc.Shell/Package.appxmanifest'
+      - 'windows/shell/Wootc.Shell/Assets/**'
+      - 'windows/shell/Wootc.Shell/Wootc.Shell.csproj'
+      - 'windows/shell/packaging/msix/**'
+      - '.github/workflows/windows-msix-spike.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version, X.Y.Z (stamped as X.Y.Z.0)'
+        type: string
+        default: '0.0.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msix-spike-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  msix:
+    name: Build the MSIX spike package (tunaos)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          global-json-file: windows/shell/global.json
+      # NuGet packages only: restore still resolves every version from the
+      # project files, so a cache hit changes download time, not inputs.
+      - uses: actions/cache@v6.1.0 # zizmor: ignore[cache-poisoning] NuGet download cache only; restore resolves every version from the project files
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('windows/shell/global.json', 'windows/shell/Directory.Build.props', 'windows/shell/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning] keeps the Go module cache; disabling it would change the job
+        with:
+          go-version-file: windows/app/go.mod
+          cache-dependency-path: windows/app/go.sum
+      # The same publish the branded preview packages: shell first, then
+      # the engine beside it, then the media helper and its image engine.
+      # build-msix.ps1 consumes the result exactly as build-msi.ps1 does.
+      - name: Publish the tunaos shell
+        working-directory: windows/shell
+        run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeBuildId=${{ github.sha }} -p:NativeBrandId=tunaos --output ../out/msix-bundle
+      - name: Build the engine into the bundle
+        working-directory: windows/app
+        shell: pwsh
+        run: |
+          go build -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=tunaos" -o ../out/msix-bundle/wootc-engine.exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Engine build refused' }
+      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning] keeps the Go module cache; disabling it would change the job
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - name: Build the media helper and image engine into the bundle
+        shell: pwsh
+        run: |
+          $out = (Resolve-Path out/msix-bundle).Path
+          Push-Location ../helper
+          try {
+            $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+            go build -trimpath -ldflags=-s -o "$out/tunaos-media-helper.exe" ./cmd/tunaos-media-helper
+            if ($LASTEXITCODE -ne 0) { throw 'Media helper build refused' }
+            # build-engine cross-compiles inside tacklebox's own module, so it runs for the host.
+            Remove-Item env:GOOS, env:GOARCH
+            go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
+          } finally { Pop-Location }
+      - name: Write the native package manifest
+        shell: pwsh
+        run: ./shell/packaging/write-manifest.ps1 -PackageDirectory out/msix-bundle -BuildId '${{ github.sha }}' -BrandId tunaos
+      - name: Pack and development-sign the MSIX
+        shell: pwsh
+        env:
+          SPIKE_VERSION: ${{ inputs.version || '0.0.0' }}
+        run: ./shell/packaging/msix/build-msix.ps1 -BrandId tunaos -PackageDirectory out/msix-bundle -OutputDirectory out/msix -Version $env:SPIKE_VERSION -FileName EscapeHatch.msix
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: escapehatch-msix-spike
+          path: |
+            windows/out/msix/EscapeHatch.msix
+            windows/out/msix/EscapeHatch-dev.cer
+            windows/out/msix-bundle/native-package.json
+          if-no-files-found: error

@@ -251,6 +251,53 @@ hold_timed_updaters() {
         systemctl stop uupd.timer uupd.service fwupd-refresh.timer fwupd-refresh.service 2>/dev/null
         ls -l /etc/systemd/system/uupd.timer /etc/systemd/system/fwupd-refresh.timer' \
         2>&1 | sed 's/^/[updaters] /' || true
+    if [ "$IS_PACKAGE_INSTALL" = true ]; then
+        # Who owns the user's ~/.config before the migration: on the target
+        # it was root-owned and rootless podman refused it (47107334995).
+        ssh $SSH_OPTS root@localhost 'h=$(getent passwd realuser | cut -d: -f6); ls -lnd --time-style=full-iso "$h/.config" "$h/.config"/* 2>&1' \
+            | sed 's/^/[pre-migration home] /' || true
+        # A fresh cloud image runs unattended-upgrades and packagekit on
+        # first boot, and the engine refuses a busy package manager. Stop
+        # the timers, then wait for the running transaction to end.
+        ssh $SSH_OPTS root@localhost '
+            systemctl stop apt-daily.timer apt-daily-upgrade.timer dnf-makecache.timer 2>/dev/null
+            systemctl stop packagekit.service 2>/dev/null
+            for _ in $(seq 1 120); do
+                # unattended-upgrade-shutdown idles on every Ubuntu boot.
+                pgrep -x "apt-get|apt|dpkg|dnf|dnf5|rpm|packagekitd" >/dev/null \
+                    || pgrep -f "bin/unattended-upgrade( |$)" >/dev/null || exit 0
+                sleep 5
+            done
+            echo "package manager still busy after 600s:"; pgrep -a "unattended-upgr|apt|dpkg|dnf|rpm|packagekitd"' \
+            2>&1 | sed 's/^/[updaters] /' || true
+        # The target keeps no journal the harness can reach when its SSH
+        # fails. A user-added /etc drop-in moves over with /etc, so the
+        # target journal reaches the serial log.
+        ssh $SSH_OPTS root@localhost '
+            mkdir -p /etc/systemd/journald.conf.d
+            printf "[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=info\n" \
+                > /etc/systemd/journald.conf.d/90-e2e-console.conf
+            # The same route for a one-shot report on the first boot of the
+            # target: the unit is a user-added /etc file, so it moves over.
+            cat > /etc/systemd/system/e2e-target-report.service <<UNIT
+[Unit]
+Description=E2E report of the migrated target to the serial console
+After=systemd-remount-fs.service local-fs.target
+ConditionPathExists=/run/ostree-booted
+
+[Service]
+Type=oneshot
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+ExecStart=/bin/sh -c "echo E2E-REPORT-BEGIN; cat /proc/cmdline; echo --- fstab; cat /etc/fstab; echo --- findmnt; findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS / /etc /var /sysroot /boot /var/home; echo --- remount-fs; journalctl -b -o cat -u systemd-remount-fs --no-pager; echo --- failed; systemctl --failed --no-legend --no-pager; journalctl -b -p err -o short-monotonic --no-pager | tail -40; echo E2E-REPORT-END"
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+            mkdir -p /etc/systemd/system/multi-user.target.wants
+            ln -sf ../e2e-target-report.service /etc/systemd/system/multi-user.target.wants/e2e-target-report.service' || true
+    fi
 }
 
 # seed_ownership_fixture: plant a small tree in /var whose owner, group, and
@@ -320,12 +367,59 @@ wait_for_package_ssh() {
         attempt=$((attempt + 1))
     done
     echo "ERROR: $label timeout ($((SECONDS - start))s)" >&2
+    # root may be the broken part; realuser's key lives in the carried /home.
+    echo "--- target view as realuser ---" >&2
+    ssh $SSH_OPTS realuser@localhost '
+        cat /proc/cmdline; echo "--- fstab"; cat /etc/fstab
+        echo "--- mounts"; findmnt -no TARGET,SOURCE,FSTYPE,OPTIONS / /etc /var /sysroot /var/home /boot
+        echo "--- root home"; ls -ld /root /var/roothome /var/roothome/.ssh 2>&1; ls -Z /var/roothome 2>&1 | head
+        echo "--- failed"; systemctl --failed --no-legend --no-pager' >&2 || echo "realuser login failed too" >&2
     serial_failure_lines | tail -80 || true
     tail -100 qemu.log || true
     return 1
 }
 
+# The installed app drives the way back (E2E_APP_FLATPAK): install the
+# Flatpak in the migrated system and run tests/app-way-back-driver.py on a
+# GTK Broadway display, as root (pkexec then needs no agent). Prints the
+# driver's output; the caller reads its RESULT line.
+app_way_back() {
+    local action="$1" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; *) display=7 ;; esac
+    if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
+        ssh $SSH_OPTS root@localhost \
+            "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
+            | tail -5 | sed 's/^/  [app] /'
+    fi
+    ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
+    ssh $SSH_OPTS root@localhost 'set -u
+        export XDG_RUNTIME_DIR=/run/user/0
+        if [ -S /run/user/0/bus ]; then
+            export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
+            run() { "$@"; }
+        else
+            run() { dbus-run-session -- "$@"; }
+        fi
+        # A new display for each run: the display of an earlier run can
+        # still hold its number, and then GTK finds no display.
+        run sh -c "flatpak run --command=gtk4-broadwayd org.tunaos.MediaWriter :'"$display"' >/var/tmp/broadway-'"$display"'.log 2>&1 &
+            broadway=\$!
+            sleep 3
+            flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:'"$display"' \
+                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots
+            status=\$?
+            kill \$broadway 2>/dev/null
+            exit \$status"' \
+        2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
+}
+
 assert_package_install() {
+    # Every content check runs and reports; one failure no longer hides the
+    # next behind another 25-minute run. The booted-image check stays fatal.
+    PACKAGE_FAILS=()
+    soft_fail() { echo "FAIL: $*"; PACKAGE_FAILS+=("$*"); }
     step "=== package-install: target status and package fixtures ==="
     STATUS_OUT=$(ssh $SSH_OPTS root@localhost "bootc status")
     echo "$STATUS_OUT" | sed 's/^/  /'
@@ -345,119 +439,207 @@ assert_package_install() {
     # reboot. This guards against a successful no-op that merely leaves the
     # cloud image running.
     grep -Eiq 'package[[:space:]]*(->|install)|PackageInstall' /tmp/e2e-migrate.log || {
-        echo "FAIL: migration output did not identify the package-install route"; exit 1; }
+        soft_fail "migration output did not identify the package-install route"; }
     SOFTWARE_REPORT=$(ssh $SSH_OPTS root@localhost \
-        "for report in /var/lib/bootc-rebase/software-report.json /var/lib/bootc-rebase/software-report.md; do [ -f \"\$report\" ] && { printf '%s' \"\$report\"; break; }; done")
-    [ -n "$SOFTWARE_REPORT" ] || { echo "FAIL: software report was not written"; exit 1; }
+        "for report in /var/lib/bootc-rebase/software-report.json /var/lib/bootc-rebase/software-report.md; do [ -f \"\$report\" ] && { printf '%s' \"\$report\"; break; }; done; true")
+    [ -n "$SOFTWARE_REPORT" ] || { soft_fail "software report was not written"; }
     ssh $SSH_OPTS root@localhost "grep -qi 'cowsay' '$SOFTWARE_REPORT'" || {
-        echo "FAIL: software report does not list the package-only cowsay CLI"; exit 1; }
+        soft_fail "software report does not list the package-only cowsay CLI"; }
 
     HOME_MARKER=$(ssh $SSH_OPTS root@localhost \
-        "for p in /var/home/realuser/home-package-marker /home/realuser/home-package-marker; do [ -f \"\$p\" ] && { cat \"\$p\"; break; }; done")
+        "for p in /var/home/realuser/home-package-marker /home/realuser/home-package-marker; do [ -f \"\$p\" ] && { cat \"\$p\"; break; }; done; true")
     [ "$HOME_MARKER" = "package-home-data" ] || {
-        echo "FAIL: /home fixture was not carried to /var/home (got: $HOME_MARKER)"; exit 1; }
+        soft_fail "/home fixture was not carried to /var/home (got: $HOME_MARKER)"; }
     VAR_MARKER=$(ssh $SSH_OPTS root@localhost "cat /var/rebase-test/marker.txt 2>/dev/null || true")
-    [ "$VAR_MARKER" = "var-rebase-value" ] || { echo "FAIL: /var fixture was not carried"; exit 1; }
+    [ "$VAR_MARKER" = "var-rebase-value" ] || { soft_fail "/var fixture was not carried"; }
     REALUSER=$(ssh $SSH_OPTS root@localhost "getent passwd realuser || true")
-    [ -n "$REALUSER" ] || { echo "FAIL: realuser was not carried"; exit 1; }
+    [ -n "$REALUSER" ] || { soft_fail "realuser was not carried"; }
     PASS_STATE=$(ssh $SSH_OPTS root@localhost "passwd -S realuser | awk '{print \$2}'")
     case "$PASS_STATE" in
         P|PS) ;;
-        *) echo "FAIL: realuser password is not usable (passwd state: $PASS_STATE)"; exit 1 ;;
+        *) soft_fail "realuser password is not usable (passwd state: $PASS_STATE)" ;;
     esac
     USER_HOME=$(ssh $SSH_OPTS root@localhost "getent passwd realuser | cut -d: -f6")
     USER_UID=$(ssh $SSH_OPTS root@localhost "id -u realuser")
     ssh $SSH_OPTS root@localhost \
         "grep -qF \"$(cat ./test_key.pub)\" '$USER_HOME/.ssh/authorized_keys'" || {
-        echo "FAIL: realuser SSH key was not carried"; exit 1; }
+        soft_fail "realuser SSH key was not carried"; }
 
     ssh $SSH_OPTS root@localhost "test -f /etc/e2e-package/unpackaged.conf" || {
-        echo "FAIL: unpackaged /etc fixture was not carried"; exit 1; }
+        soft_fail "unpackaged /etc fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /etc/NetworkManager/system-connections/e2e-package.nmconnection" || {
-        echo "FAIL: NetworkManager connection fixture was not carried"; exit 1; }
+        soft_fail "NetworkManager connection fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /var/lib/flatpak/app/com.example.SystemApp/current/active/metadata" || {
-        echo "FAIL: system Flatpak fixture was not carried"; exit 1; }
+        soft_fail "system Flatpak fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata" || {
-        echo "FAIL: user Flatpak fixture was not carried"; exit 1; }
+        soft_fail "user Flatpak fixture was not carried"; }
     ssh $SSH_OPTS root@localhost \
-        "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
-        echo "FAIL: rootless Podman image fixture was not carried"; exit 1; }
+        "install -d -m700 -o realuser -g realuser /run/user/$USER_UID && cd '$USER_HOME' && runuser -u realuser -- env HOME='$USER_HOME' XDG_RUNTIME_DIR=/run/user/$USER_UID podman image exists docker.io/library/alpine:3.22" || {
+        ssh $SSH_OPTS root@localhost "id realuser; ls -lnd '$USER_HOME' '$USER_HOME/.config' '$USER_HOME/.local/share/containers' 2>&1; ls -Zd '$USER_HOME' 2>&1" | sed 's/^/  [podman-fixture] /' || true
+        soft_fail "rootless Podman image fixture was not carried"; }
 
     # The target vendor file wins, while the source edit remains auditable in
     # a sidecar. The exact vendor path differs between dnf and apt sources.
     TARGET_MANAGER_CONFIG=$(ssh $SSH_OPTS root@localhost \
         "if [ -f /etc/dnf/dnf.conf ]; then cat /etc/dnf/dnf.conf; elif [ -f /etc/apt/apt.conf.d/99-e2e-package ]; then cat /etc/apt/apt.conf.d/99-e2e-package; fi")
     if echo "$TARGET_MANAGER_CONFIG" | grep -q 'e2e-package-manager-edit'; then
-        echo "FAIL: target vendor package-manager config was overwritten by the source edit"
-        exit 1
+        soft_fail "target vendor package-manager config was overwritten by the source edit"
     fi
     PACKAGE_SIDECAR=$(ssh $SSH_OPTS root@localhost \
         "find /etc -type f \\( -name 'dnf.conf.rebase-old' -o -name 'dnf.conf.rebase-new' -o -name '99-e2e-package.rebase-old' -o -name '99-e2e-package.rebase-new' \\) -print -quit")
-    [ -n "$PACKAGE_SIDECAR" ] || { echo "FAIL: source package-manager edit has no /etc sidecar"; exit 1; }
+    [ -n "$PACKAGE_SIDECAR" ] || { soft_fail "source package-manager edit has no /etc sidecar"; }
     ssh $SSH_OPTS root@localhost "grep -q 'e2e-package-manager-edit' '$PACKAGE_SIDECAR'" || {
-        echo "FAIL: package-manager sidecar does not contain the source edit"; exit 1; }
+        soft_fail "package-manager sidecar does not contain the source edit"; }
     ssh $SSH_OPTS root@localhost "test -f /etc/nsswitch.conf" || {
-        echo "FAIL: target nsswitch.conf is missing"; exit 1; }
+        soft_fail "target nsswitch.conf is missing"; }
     ssh $SSH_OPTS root@localhost \
         "test -f /etc/pam.d/system-auth || test -f /etc/pam.d/common-auth" || {
-        echo "FAIL: target PAM configuration is missing"; exit 1; }
+        soft_fail "target PAM configuration is missing"; }
 
     assert_system_healthy "package-install target"
 
     step "=== package-install: L2 status, desktop prompt and commit reminder ==="
     if ! ssh $SSH_OPTS root@localhost "test -x /var/tmp/bootc-rebase"; then
-        scp $SCP_OPTS target/debug/bootc-rebase root@localhost:/var/tmp/bootc-rebase
+        # Over plain ssh: scp needs an sftp server, and fedora-bootc ships
+        # none (run 47144640328 ended in "scp: Connection closed").
+        ssh $SSH_OPTS root@localhost "cat > /var/tmp/bootc-rebase && chmod 0755 /var/tmp/bootc-rebase" \
+            < target/debug/bootc-rebase
     fi
     assert_l2_present "package-install" "/var/tmp/bootc-rebase" "package -> ostree via PackageInstall"
     STATUS_OUT=$(ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase status")
     echo "$STATUS_OUT" | grep -q "Migrated from:" || {
-        echo "FAIL: bootc-rebase status does not report 'Migrated from:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Migrated from:'"; }
     echo "$STATUS_OUT" | grep -q "Rollback entry:" || {
-        echo "FAIL: bootc-rebase status does not report 'Rollback entry:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Rollback entry:'"; }
     echo "$STATUS_OUT" | grep -q "Software report:" || {
-        echo "FAIL: bootc-rebase status does not report 'Software report:'"; exit 1; }
+        soft_fail "bootc-rebase status does not report 'Software report:'"; }
     echo "$STATUS_OUT" | grep -q "run \`bootc-rebase commit\` when ready" || {
-        echo "FAIL: bootc-rebase status does not contain commit reminder 'run \`bootc-rebase commit\` when ready'"; exit 1; }
+        soft_fail "bootc-rebase status does not contain commit reminder 'run \`bootc-rebase commit\` when ready'"; }
     echo "OK: package-host status and commit reminder verified."
 
     ssh $SSH_OPTS root@localhost "test -f /var/lib/bootc-rebase/carried-etc.txt" || {
-        echo "FAIL: carried /etc manifest (/var/lib/bootc-rebase/carried-etc.txt) is missing"; exit 1; }
+        soft_fail "carried /etc manifest (/var/lib/bootc-rebase/carried-etc.txt) is missing"; }
     PROMPT_PREVIEW=$(ssh $SSH_OPTS root@localhost "sh /etc/bootc-migrate/cleanup-prompt.sh 2>&1 || true")
     echo "$PROMPT_PREVIEW" | grep -qi "package-host migration follow-up pending" || {
-        echo "FAIL: headless cleanup prompt did not report package-host follow-up (got: $PROMPT_PREVIEW)"; exit 1; }
+        soft_fail "headless cleanup prompt did not report package-host follow-up (got: $PROMPT_PREVIEW)"; }
     echo "OK: headless cleanup prompt reminder verified."
+
+    if [ "${E2E_PACKAGE_COMMIT:-0}" = 1 ]; then
+        # "Switch now, replace": delete the previous system for good.
+        step "=== package-install: commit (remove the previous system) ==="
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            APP_OUT=$(app_way_back remove)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system"
+            mkdir -p app-shots
+            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+        else
+            ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
+                | sed 's/^/  [commit] /' \
+                || soft_fail "bootc-rebase commit --apply --yes failed"
+        fi
+        check_committed() {
+            local when="$1"
+            ssh $SSH_OPTS root@localhost "test ! -e /sysroot/usr && test ! -e /sysroot/etc" || {
+                soft_fail "$when: the old system's /usr or /etc is still under /sysroot"; }
+            ssh $SSH_OPTS root@localhost \
+                "! grep -ril 'previous system' /boot/loader/entries /boot/grub2/custom.cfg /boot/grub/custom.cfg 2>/dev/null | grep -q ." || {
+                soft_fail "$when: a Previous system boot entry is still present"; }
+            local marker
+            marker=$(ssh $SSH_OPTS root@localhost "cat /var/home/realuser/home-package-marker 2>/dev/null")
+            [ "$marker" = "package-home-data" ] || {
+                soft_fail "$when: the user home fixture is gone"; }
+        }
+        check_committed "after commit"
+        ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+        sleep 5
+        wait_for_package_ssh "committed target SSH" 240
+        FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
+            | jq -r '.status.booted.image.image.image // empty')
+        echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
+            soft_fail "the restart after commit did not boot the target image (got: $FINAL_IMG)"; }
+        check_committed "after the restart"
+        if [ "${#PACKAGE_FAILS[@]}" -gt 0 ]; then
+            echo "FAIL: ${#PACKAGE_FAILS[@]} package-install check(s) failed:"
+            printf '  - %s\n' "${PACKAGE_FAILS[@]}"
+            exit 1
+        fi
+        echo "OK: package source, target, fixtures, software report, and commit passed."
+        return 0
+    fi
 
     step "=== package-install: booting Previous system with fixtures ==="
     PREVIOUS_ENTRY=$(ssh $SSH_OPTS root@localhost \
         "grep -il 'previous system' /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /efi/loader/entries/*.conf 2>/dev/null | head -1")
-    [ -n "$PREVIOUS_ENTRY" ] || { echo "FAIL: no 'Previous system' boot entry was generated"; exit 1; }
+    [ -n "$PREVIOUS_ENTRY" ] || { soft_fail "no 'Previous system' boot entry was generated"; }
     PREVIOUS_ID=$(basename "$PREVIOUS_ENTRY" .conf)
-    ssh $SSH_OPTS root@localhost \
-        "if command -v bootctl >/dev/null 2>&1 && bootctl set-oneshot '$PREVIOUS_ID' 2>/dev/null; then :; elif command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi"
-    ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+    if [ "${E2E_PACKAGE_UNDO:-0}" = 1 ]; then
+        if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+            # The app's own "Go back" row and dialog. It restarts the
+            # system itself (undo --reboot), so no reboot follows here.
+            APP_OUT=$(app_way_back probe)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app on the switched system offers no way back"
+            mkdir -p app-shots
+            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            APP_OUT=$(app_way_back go-back)
+            echo "$APP_OUT"
+            echo "$APP_OUT" | grep -q "go-back started" || soft_fail "the app's Go back row did not start the way back"
+            APP_REBOOTED=1
+        else
+            # The app's way back: the same command its "Go back" button runs.
+            ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase undo" \
+                | sed 's/^/  [undo] /' \
+                || soft_fail "bootc-rebase undo failed"
+        fi
+    else
+        # GRUB targets: bootctl set-oneshot writes an EFI variable that only
+        # systemd-boot reads, and it succeeds on Bluefin and Yellowfin, which
+        # ship bootctl. GRUB then booted the target again (run 47047517597).
+        ssh $SSH_OPTS root@localhost \
+            "mount -o remount,rw /boot 2>/dev/null || true; if [ -d /boot/grub2 ] && command -v grub2-reboot >/dev/null 2>&1; then grub2-reboot '$PREVIOUS_ID'; elif [ -d /boot/grub ] && command -v grub-reboot >/dev/null 2>&1; then grub-reboot '$PREVIOUS_ID'; elif command -v bootctl >/dev/null 2>&1 && bootctl is-installed >/dev/null 2>&1; then bootctl set-oneshot '$PREVIOUS_ID'; else echo 'no bootloader one-shot selector' >&2; exit 1; fi" \
+            || soft_fail "could not arm a one-shot boot of Previous system ($PREVIOUS_ID)"
+    fi
+    # What GRUB will read: the env file and whether the config honours it.
+    ssh $SSH_OPTS root@localhost "findmnt -no OPTIONS /boot; ls -l /boot/grub2/grubenv 2>&1; grub2-editenv list 2>&1; grep -n 'next_entry\|load_env' /boot/grub2/grub.cfg /boot/efi/EFI/*/grub.cfg 2>/dev/null | head -8" \
+        | sed 's/^/  [previous-system] /' || true
+    [ "${APP_REBOOTED:-0}" = 1 ] || ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
     wait_for_package_ssh "Previous system SSH" 240
     SOURCE_ID=$(ssh $SSH_OPTS root@localhost ". /etc/os-release && echo \"\$ID\"")
     case "$E2E_PACKAGE_BASE" in
         ubuntu-cloud) [ "$SOURCE_ID" = ubuntu ] || {
-            echo "FAIL: Previous system ID is '$SOURCE_ID', expected ubuntu"; exit 1; } ;;
+            soft_fail "Previous system ID is '$SOURCE_ID', expected ubuntu"; } ;;
         *) [ "$SOURCE_ID" = fedora ] || {
-            echo "FAIL: Previous system ID is '$SOURCE_ID', expected fedora"; exit 1; } ;;
+            soft_fail "Previous system ID is '$SOURCE_ID', expected fedora"; } ;;
     esac
     OLD_HOME_MARKER=$(ssh $SSH_OPTS root@localhost \
         "cat /var/home/realuser/home-package-marker /home/realuser/home-package-marker 2>/dev/null | head -1")
     [ "$OLD_HOME_MARKER" = "package-home-data" ] || {
-        echo "FAIL: Previous system did not retain the user home fixture"; exit 1; }
+        soft_fail "Previous system did not retain the user home fixture"; }
     ssh $SSH_OPTS root@localhost "systemctl reboot" || true
     sleep 5
-    wait_for_package_ssh "target return SSH" 240
-    FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
-        | jq -r '.status.booted.image.image.image // empty')
-    echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
-        echo "FAIL: return boot did not select target image (got: $FINAL_IMG)"; exit 1; }
+    if [ "${E2E_PACKAGE_UNDO:-0}" = 1 ]; then
+        # undo is permanent: one more reboot must stay on the old system.
+        wait_for_package_ssh "Previous system again SSH" 240
+        AGAIN_ID=$(ssh $SSH_OPTS root@localhost ". /etc/os-release && echo \"\$ID\"")
+        [ "$AGAIN_ID" = "$SOURCE_ID" ] || {
+            soft_fail "after undo, the second reboot booted '$AGAIN_ID', expected '$SOURCE_ID'"; }
+    else
+        wait_for_package_ssh "target return SSH" 240
+        FINAL_IMG=$(ssh $SSH_OPTS root@localhost "bootc status --json" \
+            | jq -r '.status.booted.image.image.image // empty')
+        echo "$FINAL_IMG" | grep -qF "$TARGET_REPO_TAG" || {
+            soft_fail "return boot did not select target image (got: $FINAL_IMG)"; }
+    fi
+    if [ "${#PACKAGE_FAILS[@]}" -gt 0 ]; then
+        echo "FAIL: ${#PACKAGE_FAILS[@]} package-install check(s) failed:"
+        printf '  - %s\n' "${PACKAGE_FAILS[@]}"
+        exit 1
+    fi
     echo "OK: package source, target, fixtures, software report, and Previous system round-trip passed."
 }
 
@@ -1355,7 +1537,9 @@ if [ "$IS_PACKAGE_INSTALL" = true ]; then
     step "=== Waiting for package base cloud-init ==="
     CLOUD_INIT_DONE=false
     for _ in $(seq 1 120); do
-        CLOUD_INIT_STATUS=$(ssh $SSH_OPTS root@localhost "cloud-init status 2>/dev/null || true")
+        # cloud-init restarts sshd, so one ssh can fail with 255; under set -e
+        # that would end the run instead of retrying.
+        CLOUD_INIT_STATUS=$(ssh $SSH_OPTS root@localhost "cloud-init status 2>/dev/null || true") || CLOUD_INIT_STATUS=""
         if echo "$CLOUD_INIT_STATUS" | grep -q 'status: done'; then
             CLOUD_INIT_DONE=true
             break
@@ -3307,11 +3491,14 @@ mkdir -p /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin
 printf '#!/bin/sh\necho jq stub\n' > /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin/jq
 chmod 755 /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/bin/jq
 echo '{"name":"jq","version":"1.7.1"}' > /var/home/linuxbrew/.linuxbrew/Cellar/jq/1.7.1/INSTALL_RECEIPT.json
-mkdir -p /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active
-echo "flatpak-user-stub-org.gnome.Calculator" > /var/home/realuser/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata
+# The user's real home: /var/home/realuser on an ostree system,
+# /home/realuser on a package host (which maps it to /var/home).
+realuser_home=$(getent passwd realuser | cut -d: -f6)
+mkdir -p "$realuser_home/.local/share/flatpak/app/org.gnome.Calculator/current/active"
+echo "flatpak-user-stub-org.gnome.Calculator" > "$realuser_home/.local/share/flatpak/app/org.gnome.Calculator/current/active/metadata"
 mkdir -p /var/lib/flatpak/app/com.example.SystemApp/current/active
 echo "flatpak-system-stub-com.example.SystemApp" > /var/lib/flatpak/app/com.example.SystemApp/current/active/metadata
-chown -R realuser:realuser /var/home/realuser 2>/dev/null || true
+chown -R realuser:realuser "$realuser_home" 2>/dev/null || true
 
 # Basic /var state-preservation fixtures. These MUST be created live on the
 # running system (not pre-staged to the disk before first boot): bootc/ostree
@@ -3347,6 +3534,10 @@ if [ -n "${E2E_PACKAGE_BASE:-}" ]; then
     # unpackaged file and the NetworkManager profile are ordinary /etc state.
     mkdir -p /etc/e2e-package /etc/NetworkManager/system-connections
     echo "unpackaged-package-config" > /etc/e2e-package/unpackaged.conf
+    # assert_package_install reads this top-level /var tree; only the
+    # ostree modes seeded it before.
+    mkdir -p /var/rebase-test
+    echo "var-rebase-value" > /var/rebase-test/marker.txt
     cat > /etc/NetworkManager/system-connections/e2e-package.nmconnection <<'NMEOF'
 [connection]
 id=e2e-package
@@ -3383,10 +3574,12 @@ NMEOF
     mkdir -p "/run/user/$user_uid"
     chown realuser:realuser "/run/user/$user_uid"
     chmod 700 "/run/user/$user_uid"
-    runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
-        podman pull --quiet docker.io/library/alpine:3.22
-    runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
-        podman image exists docker.io/library/alpine:3.22
+    # runuser keeps the caller's /root as the working directory, and rootless
+    # podman cannot enter it ("Error: setting up the process").
+    (cd "$user_home" && runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
+        podman pull --quiet docker.io/library/alpine:3.22)
+    (cd "$user_home" && runuser -u realuser -- env HOME="$user_home" XDG_RUNTIME_DIR="/run/user/$user_uid" \
+        podman image exists docker.io/library/alpine:3.22)
 fi
 
 ETCFIX
@@ -3458,6 +3651,10 @@ print(f"OK: drift manifest has {len(decisions)} decision(s), "
 DRIFTCHECK
 fi
 
+# Boot diagnostics come from the explicit `--debug-boot` flag (or
+# BOOTC_MIGRATE_DEBUG_BOOT=1 where a flag cannot be passed: the TUI driver).
+# The tool never reads the generic CI variable: a user who copied `CI=true`
+# from here lost the boot splash and the LUKS prompt (himachal, 2026-12-04).
 # Run the migration in the background so we can interleave a heartbeat. Pipe the
 # binary's output through a prefixer so its `=== Phase N ===` lines show up as
 # `[migrate]` in the CI log, distinct from script-level `[e2e …]` markers.
@@ -3466,14 +3663,14 @@ fi
 # toggled on — the exact configuration of the CLI invocation), so the
 # `[migrate]` stream carries the driver's screen-by-screen progress.
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
-    MIGRATE_CMD="CI=true /var/tmp/bootc-rebase --source-backend package --target-backend ostree --target-image '$VM_TARGET_IMAGE' --force"
+    MIGRATE_CMD="/var/tmp/bootc-rebase --debug-boot --source-backend package --target-backend ostree --target-image '$VM_TARGET_IMAGE' --force"
     if [ "$E2E_PACKAGE_CROSS_FAMILY" = "1" ]; then
         MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
     fi
 elif [ "$E2E_MODE" = "tui-migrate" ]; then
-    MIGRATE_CMD="CI=true python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
+    MIGRATE_CMD="BOOTC_MIGRATE_DEBUG_BOOT=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
 else
-    MIGRATE_CMD="CI=true /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --force --skip-import"
+    MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
 # #256: the gate must REFUSE a cross-family target without an explicit
@@ -3743,6 +3940,28 @@ touch "$V/$CANARY_REL/file" "$V/$CANARY_REL/sub/nested"
 echo "sabotaged $V/$CANARY_REL: $(stat -c '%U:%G %Y' "$V/$CANARY_REL/file")"
 REPAIR_SABOTAGE
 
+# Before the reboot (himachal, 2026-12-04): `status` names the staged
+# route, the new system has its own copy of the binary for `rollback`, and
+# the boot entry has the diagnostics that --debug-boot asked for.
+step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
+ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+set -e
+STATUS=$(/var/tmp/bootc-migrate status)
+echo "$STATUS" | sed 's/^/[status] /'
+echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+for V in /sysroot/state/os/default/var /var; do
+    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+done
+"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
+if [ -n "$ENTRY" ]; then
+    grep -E '^options' "$ENTRY"
+    grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
+else
+    echo "NOTE: composefs BLS entry not readable from here; boot diagnostics not checked"
+fi
+STAGED_CHECK
+
 step "=== Verifying migration artifacts before reboot ==="
 ssh $SSH_OPTS root@localhost bash <<'DIAG'
 set +e
@@ -3892,6 +4111,13 @@ for f in file sub/nested sub; do
 done
 test ! -e /etc/bootc-migrate/repair-firstboot || { echo "FAIL: repair marker still armed after first boot"; exit 1; }
 test ! -e /etc/bootc-migrate/bootc-migrate-repair || { echo "FAIL: staged repair binary not removed"; exit 1; }
+test ! -e "$STATE/repair-attempts" || { echo "FAIL: repair attempt count left after a finished pass"; exit 1; }
+if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
+    test ! -e "$STATE/identity-manifest.tsv" || { echo "FAIL: identity manifest kept after a clean repair"; exit 1; }
+fi
+journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
+    echo "FAIL: the repair showed no progress"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 

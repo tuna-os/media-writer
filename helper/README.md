@@ -1,6 +1,6 @@
 # tunaos-media-helper
 
-The backend every TunaOS Media Writer app spawns for the "Write a USB
+The backend every Escape Hatch app spawns for the "Write a USB
 installer" mode: it lists the catalog and safe drives, stages the prepared
 installer image (`medium`, tacklebox `write-medium`), and writes it to a USB
 stick with a read-back check. It also still builds a live ISO locally with
@@ -44,7 +44,7 @@ module at the pinned version, so its dependencies are exactly tacklebox's
 `purebuild` declares `punchReader` only for Linux and does not compile for
 macOS or Windows; `build-engine` adds
 [`punch_other.go.txt`](cmd/build-engine/punch_other.go.txt) (a plain
-reader for `--rootfs-tar`, a flag the Media Writer never passes) to the copy.
+reader for `--rootfs-tar`, a flag Escape Hatch never passes) to the copy.
 No tacklebox file is modified. Upstreaming that file to tacklebox removes the
 shim.
 
@@ -56,7 +56,7 @@ shim.
   pins move together and this override goes away. That merge also wires this
   binary into the release jobs.
 
-`media-writer-helper.yml` uploads both binaries for darwin/arm64,
+`helper.yml` uploads both binaries for darwin/arm64,
 darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
 `tunaos-media-helper-<os>-<arch>`.
 
@@ -156,8 +156,9 @@ the live-overlay check above now handles that before the download.
 
 ## Releasing
 
-Push a tag `media-writer-vX.Y.Z`. `media-writer-release.yml` calls
-`media-writer-{macos,windows,linux}.yml`, checks that exactly the asset names
+Push a tag `media-writer-vX.Y.Z`. `release.yml` calls
+`macos-bootsahi-app-build.yml`, `windows-boot-assets.yml`,
+`windows-winui-preview.yml` and `linux.yml`, checks that exactly the asset names
 above exist, writes `SHA256SUMS` and creates the release. Dispatch it with
 `dry_run: true` (the default) to do everything but publish; the assets then
 come back as one artifact. Signing and notarization run inside each platform

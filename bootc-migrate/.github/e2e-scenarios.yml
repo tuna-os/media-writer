@@ -416,6 +416,20 @@
   filesystem: btrfs+crypt
   disk_size: 60G
   allow_failure: true
+- name: "utah -> ohio (ostree -> composefs, btrfs on LUKS)"
+  # The owner's laptop: Utah on OSTree, ESP + ext4 /boot + btrfs on a
+  # passphrase-unlocked LUKS2 root (fisherman's desktop default), moving
+  # to Ohio (Dakota with Tuna Desktop instead of GNOME Shell). The full
+  # conversion (CoreMigration) to another OS, as bluefin -> dakota, from
+  # the `utah -> utah` cell's layout. Ohio logs in through GDM with the
+  # Tuna greeter. Non-gating, like the other Utah cells. The target is
+  # :stable, the tag the Migrate offer uses.
+  base: ghcr.io/projectbluefin/utah:testing
+  target: ghcr.io/tuna-os/ohio:stable
+  expect_dm: gdm
+  filesystem: btrfs+crypt
+  disk_size: 60G
+  allow_failure: true
 - name: "tunaOS marlin gnome -> utah (cross-family composefs, ImageSwap)"
   # A TunaOS Marlin user's move to Utah. Marlin is Arch-based
   # (systemd-boot, composefs) and Utah is Fedora Hummingbird, so the swap

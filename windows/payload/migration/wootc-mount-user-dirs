@@ -463,6 +463,28 @@ bind_profile() {
     add_host_bookmark "$home"
 }
 
+# mkdir_in_home <home> <dir> — create <dir> below <home>, and every missing
+# directory between them, owned by the home's owner. This unit runs as root,
+# so a plain `mkdir -p "$home/.config/gtk-3.0"` on a home with no ~/.config
+# yet left ~/.config root-owned. Every per-user import after it (apps, Office,
+# fonts, SSH, picture, browsers, apply-look, dconf) then could not write there
+# (#73). Bluefin's /etc/skel ships a ~/.config, so only images without one
+# showed it. A directory that already exists is left as it is.
+mkdir_in_home() {
+    local home="$1" dir="$2" path part
+    local -a parts
+    [[ "$dir" == "$home"/* ]] || return 1
+    path="$home"
+    IFS=/ read -ra parts <<< "${dir#"$home"/}"
+    for part in "${parts[@]}"; do
+        [[ -n "$part" ]] || continue
+        path="$path/$part"
+        [[ -e "$path" || -L "$path" ]] && continue
+        mkdir -- "$path" 2>/dev/null || return 1
+        chown -h --reference="$home" -- "$path" 2>/dev/null || true
+    done
+}
+
 # A file-manager bookmark for everything OUTSIDE the six bridged folders
 # (C:\Program Files, a games library, a second data directory). The bridged
 # folders make the common files invisible magic; anything else was reachable
@@ -476,7 +498,7 @@ add_host_bookmark() {
     local home="$1" uri="file:///run/wootc/host Windows drive (read-only)" gen bm
     for gen in gtk-3.0 gtk-4.0; do
         bm="$home/.config/$gen/bookmarks"
-        mkdir -p "${bm%/*}" 2>/dev/null || true
+        mkdir_in_home "$home" "${bm%/*}" || true
         if ! grep -qsF "$uri" "$bm" 2>/dev/null; then
             echo "$uri" >> "$bm" 2>/dev/null || true
         fi
@@ -497,7 +519,7 @@ add_host_bookmark_kde() {
     local home="$1"
     local xbel="$home/.local/share/user-places.xbel"
     grep -qsF 'href="file:///run/wootc/host"' "$xbel" 2>/dev/null && return 0
-    mkdir -p "${xbel%/*}" 2>/dev/null || true
+    mkdir_in_home "$home" "${xbel%/*}" || true
     # No <bookmark:icon> element: the prefix is only bound when the target
     # file's root declares the freedesktop namespace, and an unbound prefix
     # makes the WHOLE places file unparseable — losing every place the user
@@ -540,6 +562,11 @@ find_bitlocker_profiles
 
 shopt -s nullglob
 real_profiles=()
+# Linux account -> Windows profile directory name, as resolved by the folder
+# bridge below (installer map, exact name, or sole-profile fallback). The app,
+# Office and browser bridges reuse it so every bridge agrees on whose data is whose.
+declare -A bridged_profile=()
+PROFILE_MAP="${WOOTC_PROFILE_MAP:-/etc/wootc/profile-map.tsv}"
 _profile_roots=()
 [[ -d $HOST/Users ]] && _profile_roots+=("$HOST")
 [[ -n "$BITLOCKER_PROFILES" ]] && _profile_roots+=("$BITLOCKER_PROFILES")
@@ -558,9 +585,9 @@ for _root in "${_profile_roots[@]}"; do
     # their directory at all). Consult the map first; the exact directory-name
     # match stays as the fallback for deployments made before the map existed.
     account="$name"
-    if [[ -r /etc/wootc/profile-map.tsv ]]; then
+    if [[ -r "$PROFILE_MAP" ]]; then
         mapped=$(awk -F'\t' -v k="$name" '$1 == k { print $2; exit }' \
-            /etc/wootc/profile-map.tsv 2>/dev/null)
+            "$PROFILE_MAP" 2>/dev/null)
         if [[ -n "$mapped" ]]; then
             account="$mapped"
             [[ "$account" != "$name" ]] && log "profile map: $name -> $account"
@@ -572,6 +599,7 @@ for _root in "${_profile_roots[@]}"; do
     uid=$(id -u "$account" 2>/dev/null) || continue
     [[ "$uid" -ge 1000 ]] || continue
     matched=$((matched + 1))
+    bridged_profile["$account"]="$name"
 
     home=$(getent passwd "$account" | cut -d: -f6)
     if [[ ! -d "$home" ]]; then
@@ -597,6 +625,7 @@ if [[ "$matched" -eq 0 && "${#real_profiles[@]}" -eq 1 ]]; then
         if [[ -d "$fallback_home" ]]; then
             log "no name match, but exactly one Windows profile ($(basename "$fallback_profile")) and one Linux user ($fallback_user) — bridging them (#73)"
             matched=1
+            bridged_profile["$fallback_user"]="$(basename "$fallback_profile")"
             bind_profile "$fallback_profile" "$fallback_user" "$fallback_home"
         else
             log "ERROR: sole user $fallback_user has no home directory ($fallback_home) — cannot bridge"
@@ -656,6 +685,10 @@ if command -v wootc-detect-apps >/dev/null; then
     # the same profile mapping as the folder bridge.
     profile_for_linux() {
         local linuxuser="$1" home mapped candidate
+        if [[ -n "${bridged_profile[$linuxuser]:-}" ]]; then
+            printf '%s\n' "${bridged_profile[$linuxuser]}"
+            return 0
+        fi
         home=$(getent passwd "$linuxuser" | cut -d: -f6)
         mapped=""
         if command -v jq >/dev/null && [[ -f "$home/.config/wootc/profile-map.json" ]]; then
@@ -675,7 +708,7 @@ if command -v wootc-detect-apps >/dev/null; then
     }
 
     shopt -s nullglob
-    for userhome in /home/*/; do
+    for userhome in "${WOOTC_HOME_ROOT:-/home}"/*/; do
         uname=$(basename "$userhome")
         uid=$(id -u "$uname" 2>/dev/null) || continue
         [[ "$uid" -ge 1000 ]] || continue

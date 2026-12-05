@@ -71,6 +71,20 @@ on:
         description: 'The brand to package (app/branding/<brand>).'
         type: string
         required: true
+      release_tag:
+        description: >-
+          A media-writer release tag (media-writer-vX.Y.Z). With
+          boot_assets_artifact, the engine is stamped for that release: its
+          tag, the public key of its boot-SHA256SUMS and the shim's
+          authorities (#40). Empty = an unstamped engine.
+        type: string
+        required: false
+        default: ''
+      boot_assets_artifact:
+        description: 'Artifact of windows-boot-assets.yml from the same run'
+        type: string
+        required: false
+        default: ''
     secrets:
       WINDOWS_CERT_PFX:
         description: 'base64 Authenticode code-signing certificate and key (.pfx)'
@@ -160,11 +174,19 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # release.yml: the key and shim come from this run's boot assets; the
+      # release does not exist yet.
+      - if: ${{ inputs.boot_assets_artifact != '' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ inputs.boot_assets_artifact }}
+          path: ${{ runner.temp }}/wootc-release-key
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
+          BOOT_ASSETS: ${{ inputs.boot_assets_artifact }}
         run: |
           set -euo pipefail
           tag="${EVENT_TAG:-$INPUT_TAG}"
@@ -186,10 +208,12 @@ jobs:
             echo "::error::Dispatch this workflow at release tag $tag"; exit 1;
           }
           mkdir -p "$RUNNER_TEMP/wootc-release-key"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-            --pattern artifact-public-key.hex --dir "$RUNNER_TEMP/wootc-release-key"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-            --pattern shimx64.efi --dir "$RUNNER_TEMP/wootc-release-key"
+          if [ -z "$BOOT_ASSETS" ]; then
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern artifact-public-key.hex --dir "$RUNNER_TEMP/wootc-release-key"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern shimx64.efi --dir "$RUNNER_TEMP/wootc-release-key"
+          fi
           python3 shell/packaging/release-metadata.py \
             --directory "$RUNNER_TEMP/wootc-release-key" --tag "$tag" \
             --source-commit "$GITHUB_SHA" --release-commit "$release_commit" \

@@ -229,6 +229,31 @@ stock build logged 18 reports. Utah plans to ship that rebuild from its kernel
 cache image. Do not convert a btrfs Utah host until the target's kernel
 carries the fix.
 
+## Utah OSTree → Ohio composefs
+
+Utah on OSTree to Ohio (`ghcr.io/tuna-os/ohio:stable`, Dakota with Tuna
+Desktop instead of GNOME Shell) by CoreMigration, on the `utah -> utah`
+layout: btrfs on a passphrase-unlocked LUKS2 root. One cell covers it, and
+it runs the CLI. The matrix allows one `tui-migrate` cell, the gating one, so
+the TUI wizard route has a dispatched run only. In that run, the driver types
+the image into the custom field of the wizard.
+
+Status: **UNPROVEN**, because the cell has no `main` run. These dispatched
+runs on branches passed:
+
+- CLI, against `ohio:testing` `sha256:a74aa199` on the branch of #32:
+  [47033854451](https://github.com/tuna-os/media-writer/actions/runs/47033854451).
+- CLI, against `ohio:stable` `sha256:93729f20`:
+  [47198028704](https://github.com/tuna-os/media-writer/actions/runs/47198028704).
+- TUI wizard, against `ohio:stable` `sha256:93729f20`:
+  [47198078431](https://github.com/tuna-os/media-writer/actions/runs/47198078431).
+
+In each run, the migrated system booted to `graphical.target` with
+`gdm.service` active and no failed units. The Phase 3 integrity check reads
+the new store on the kernel of Utah. After the reboot, the kernel of Ohio
+reads it. Both kernels carry the btrfs fs-verity fix that "Utah OSTree → Utah
+composefs" describes (tuna-os/ohio#5).
+
 ## Maintenance
 
 - This file follows `main` E2E runs, not PR runs. After a green `main` run,

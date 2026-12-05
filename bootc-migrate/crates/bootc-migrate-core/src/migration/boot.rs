@@ -295,7 +295,10 @@ pub fn phase5_setup_bootloader(
         pretty_name: String::new(),
     });
 
-    let options_str = get_kernel_options(verity.as_hex())?;
+    let options_str = get_kernel_options(
+        verity.as_hex(),
+        kernel_options::target_ships_plymouth(&mount_path),
+    )?;
 
     // Write to staged entries first, then atomically rename.
     let mut entries: Vec<bootloader::BlsEntry> = Vec::new();

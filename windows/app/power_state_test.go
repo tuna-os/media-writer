@@ -102,3 +102,24 @@ func TestEffectiveHibernate(t *testing.T) {
 		}
 	}
 }
+
+func TestPriorHibernateToRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		effective          string
+		s4Known, s4Support bool
+		want               string
+	}{
+		{"on and the firmware can hibernate", "1", true, true, "1"},
+		{"on but the firmware has no S4", "1", true, false, "0"},
+		{"on and S4 could not be observed", "1", false, false, "1"},
+		{"off stays off", "0", true, true, "0"},
+		{"off without S4 stays off", "0", true, false, "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := priorHibernateToRecord(tc.effective, tc.s4Known, tc.s4Support); got != tc.want {
+				t.Errorf("priorHibernateToRecord(%q, %v, %v) = %q, want %q", tc.effective, tc.s4Known, tc.s4Support, got, tc.want)
+			}
+		})
+	}
+}

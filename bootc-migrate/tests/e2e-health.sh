@@ -167,6 +167,7 @@ for unit in $failed_units; do
         echo "  failed unit on the allowlist: $unit"
     else
         unexpected=1
+        unexpected_units="${unexpected_units:-} $unit"
         bad "unit failed: $unit"
         systemctl status --no-pager --lines 15 "$unit" 2>&1 | sed 's/^/    /'
         describe_failed_unit "$unit"
@@ -183,7 +184,8 @@ if [ -f "$carried_manifest" ]; then
     carried_count=$(wc -l < "$carried_manifest" | tr -d ' ')
     echo "  carried /etc files tracked: $carried_count"
     etc_failures=0
-    for unit in $failed_units; do
+    # Units on the allowlist failed for an accepted reason already.
+    for unit in ${unexpected_units:-}; do
         unit_def=$(systemctl cat "$unit" 2>/dev/null || true)
         unit_dropins=$(systemctl show -p DropInPaths --value "$unit" 2>/dev/null || true)
         while IFS= read -r carried_path; do
@@ -267,6 +269,12 @@ for f in /usr/lib/sysusers.d/*.conf; do
                 # (`u sync 5:0` uses root's group). Otherwise it is.
                 case "$id" in
                     *:*) primary="${id#*:}"
+                         # sysusers leaves an existing user alone, so its
+                         # real primary group is what must resolve (Bonito
+                         # declares usbmuxd 113:113 but ships it as 979).
+                         if getent passwd "$name" >/dev/null; then
+                             primary=$(getent passwd "$name" | cut -d: -f4)
+                         fi
                          getent group "$primary" >/dev/null || missing="$missing group:$primary" ;;
                     *) getent group "$name" >/dev/null || missing="$missing group:$name" ;;
                 esac ;;
@@ -405,6 +413,32 @@ if [ -s /var/lib/bootc-migrate/verify-warnings ]; then
 fi
 if [ -f "$verify_res" ]; then
     r=$(cat "$verify_res")
+    report=/var/lib/bootc-migrate/verify-report.json
+    if [ "$r" != OK ] && [ -n "${E2E_ALLOWED_MISLABELED:-}" ] && [ -f "$report" ]; then
+        # The probe's selinux-label findings name one path each; drop the
+        # ones E2E_ALLOWED_MISLABELED accepts, as the mislabel check does.
+        remaining=0
+        allowed_count=0
+        while IFS= read -r line; do
+            path=$(printf '%s\n' "$line" | sed -n 's/.*"detail": *"\([^ "]*\) has mislabeled SELinux context".*/\1/p')
+            permitted=0
+            if [ -n "$path" ]; then
+                set -f
+                for pattern in $E2E_ALLOWED_MISLABELED; do
+                    # shellcheck disable=SC2254 # patterns are globs on purpose
+                    case "$path" in $pattern) permitted=1 ;; esac
+                done
+                set +f
+            fi
+            if [ "$permitted" = 1 ]; then
+                allowed_count=$((allowed_count + 1))
+            else
+                remaining=$((remaining + 1))
+            fi
+        done < <(grep -o '{"class": *"[^}]*}' "$report")
+        echo "  $allowed_count verify finding(s) match E2E_ALLOWED_MISLABELED (not counted)"
+        [ "$remaining" = 0 ] && r=OK
+    fi
     if [ "$r" = OK ]; then
         ok "first-boot verify probe reported no findings"
     else

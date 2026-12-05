@@ -15,17 +15,22 @@ from tunaos_media_writer.host import Host
 from tunaos_media_writer.migrate import (
     RUN_STAGE_COUNT,
     Failure,
+    HostKind,
     InvalidTransition,
     MigrateFlow,
     MigrateStep,
     Offer,
     Status,
     Unavailable,
+    WayBack,
     booted_image,
     classify_failure,
     entry_status,
     load_offers,
+    package_source,
+    parse_package_readiness,
     parse_scan,
+    parse_way_back,
     plan_implemented,
     run_stage,
 )
@@ -36,6 +41,7 @@ import fake_host
 REPO = os.path.dirname(os.path.dirname(HERE))
 ROOT_CATALOG = os.path.join(REPO, "catalog", "catalog.json")
 CHECKOUT_COPY = os.path.join(os.path.dirname(HERE), "tunaos_media_writer", "data", "catalog.json")
+BOOTC_MIGRATE_SOURCES = os.path.join(REPO, "bootc-migrate", "catalog", "sources.json")
 BLUEFIN = "ghcr.io/projectbluefin/bluefin:stable"
 DAKOTA = "ghcr.io/projectbluefin/dakota:stable"
 
@@ -47,6 +53,22 @@ def test_embedded_catalog_is_the_repository_catalog(copy):
     reads must be byte-for-byte the shared catalog."""
     with open(ROOT_CATALOG, "rb") as root, open(copy, "rb") as embedded:
         assert embedded.read() == root.read(), f"{copy} differs from catalog/catalog.json; copy it again"
+
+
+def test_catalog_backends_agree_with_bootc_migrate_sources():
+    """bootc-migrate/catalog/sources.json is the second hand-edited list of
+    the same images, and its `backend` picks the route the bootc-migrate TUI
+    takes. Here `backend` decides what a package host is offered. The two
+    files must not disagree about an image both of them list."""
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        ours = {e["platforms"]["linux"]["imageRef"]: e["backend"]
+                for e in json.load(fh)["entries"] if "linux" in e["platforms"]}
+    with open(BOOTC_MIGRATE_SOURCES, encoding="utf-8") as fh:
+        theirs = {i["image"]: i["backend"] for i in json.load(fh)["images"]}
+    shared = sorted(set(ours) & set(theirs))
+    assert shared, "the two catalogs no longer share an image; is this test still needed?"
+    disagree = {ref: (ours[ref], theirs[ref]) for ref in shared if ours[ref] != theirs[ref]}
+    assert not disagree, f"backend differs (catalog/catalog.json, bootc-migrate/catalog/sources.json): {disagree}"
 
 
 def test_offers_are_the_entries_with_a_linux_block():
@@ -194,7 +216,7 @@ def host(tmp_path, monkeypatch):
     info = fake_host.install(str(tmp_path / "host"))
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
-    for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT"):
+    for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
     host = Host(flatpak_info=info)
     host.calls = lambda: [json.loads(line)["argv"] for line in (tmp_path / "host.log").read_text().splitlines()]
@@ -372,3 +394,192 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
     assert flow.failure_text[1] == strings.MIGRATE_PERMISSION
+
+
+# -- a package host: the direct switch ("Switch now, keep") -------------
+def test_package_source_reads_the_json_after_the_source_line():
+    out = 'Source: package-managed host (dpkg database), not a bootc deployment\n{"from": "package", "to": "ostree"}'
+    assert package_source(out)
+    assert not package_source('{"from": "ostree", "to": "composefs"}')
+    assert not package_source("Error: not a bootc deployment")
+
+
+def test_parse_package_readiness():
+    ready = parse_package_readiness(
+        "=== Package host readiness ===\n  [ok] Boot mode: UEFI\n  [WARNING] SELinux: disabled\n"
+        "Package host decision: ready, with warnings\n")
+    assert ready.compatible is True and ready.reasons == ("SELinux: disabled",)
+    refused = parse_package_readiness(
+        "  [WARNING] SELinux: disabled\n  [REFUSED] Root filesystem: LVM root\n"
+        "Package host decision: refused (see the REFUSED lines above)\n")
+    assert refused.compatible is False and refused.reasons == ("Root filesystem: LVM root",)
+    assert parse_package_readiness("Error: could not read the image").compatible is None
+
+
+def test_run_stage_follows_the_package_route():
+    assert run_stage("=== Step 1/8 · Scan target image ===") == 0
+    assert run_stage("=== Step 2/8 · Pull: ghcr.io/x/y:z ===") == 1
+    assert run_stage("=== Step 6/8 · /var: carrying the live tree into the stateroot ===") == 2
+    assert run_stage("=== Step 8/8 · Bootloader: selecting the target entry ===") == 3
+
+
+@pytest.fixture
+def package_host(host, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_BOOTC", "missing")
+    monkeypatch.setenv("FAKE_HOST_SOURCE", "package")
+    return host
+
+
+def test_package_host_is_offered_ostree_images_only(package_host, run_until):
+    flow, ctl = probed(package_host, run_until)
+    assert flow.step is MigrateStep.CHOOSE, ctl.details
+    assert flow.host_kind is HostKind.PACKAGE and flow.booted == ""
+    offers = flow.visible_offers
+    assert offers and all(offer.backend == "ostree" for offer in offers)
+    assert DAKOTA not in [offer.image_ref for offer in offers]  # composefs
+    # The route check is unprivileged.
+    assert any(call[-1] == "--plan-json" for call in package_host.calls())
+    assert not any(call[:1] == ["pkexec"] and "--plan-json" in call for call in package_host.calls())
+    assert flow.summary == strings.MIGRATE_SUMMARY_PACKAGE
+
+
+def test_package_host_review_uses_the_readiness_report(package_host, run_until):
+    flow, ctl = reviewed(package_host, run_until, image=BLUEFIN)
+    assert flow.scan.compatible is True and flow.plan.ok, ctl.details
+    assert flow.can_continue
+    assert any("--dry-run" in call and "--accept-cross-base" in call for call in package_host.calls())
+    assert not any(call[:2] == ["bootc-rebase", "scan"] for call in package_host.calls())
+
+
+def test_refused_package_host_cannot_continue(package_host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_READY", "refused")
+    flow, _ctl = reviewed(package_host, run_until, image=BLUEFIN)
+    assert flow.scan.compatible is False and not flow.can_continue
+    assert flow.scan.reasons == ("Root filesystem: LVM root is not supported",)
+
+
+def test_package_host_switches_directly_and_keeps_the_previous_system(package_host, run_until, tmp_path):
+    flow, ctl = reviewed(package_host, run_until, image=BLUEFIN)
+    flow.proceed()
+    ctl.start("migrate")
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.DONE, ctl.details
+    binary = str(tmp_path / "host" / "app" / "libexec" / "bootc-rebase")
+    assert ["flatpak-spawn", "--host", "pkexec", binary, "rebase", "--target-image", BLUEFIN,
+            "--accept-cross-base"] in package_host.calls()
+    assert flow.run_stage == RUN_STAGE_COUNT - 1
+    assert flow.way_back == strings.MIGRATE_WAY_BACK_PACKAGE
+
+
+# -- the way back after a package host switched --------------------------
+def test_parse_way_back():
+    assert parse_way_back("Migration status\n  Route: no migration has been staged here\n") is None
+    status = "  Migrated from: Fedora Linux 43 (Cloud Edition)\n  Rollback entry: Previous system\n"
+    assert parse_way_back(status) == WayBack("Fedora Linux 43 (Cloud Edition)")
+    assert parse_way_back("  Rollback entry: Previous system\n") == WayBack("")
+
+
+def test_no_way_back_without_a_rollback_entry(host, run_until):
+    flow, ctl = probed(host, run_until)
+    assert flow.step is MigrateStep.CHOOSE and flow.way_back_to is None
+    assert flow.go_back_title == ""
+    binary = ctl.host.rebase_binary()
+    # Asked without a password prompt.
+    assert ["flatpak-spawn", "--host", binary, "status"] in host.calls()
+
+
+@pytest.mark.parametrize("mode, title", [
+    ("named", strings.MIGRATE_GO_BACK.format(name="Ubuntu 24.04 LTS")),
+    ("unnamed", strings.MIGRATE_GO_BACK_UNNAMED),
+])
+def test_switched_system_offers_the_way_back(host, run_until, monkeypatch, mode, title):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", mode)
+    flow, _ctl = probed(host, run_until)
+    assert flow.step is MigrateStep.CHOOSE and flow.way_back_to is not None
+    assert flow.go_back_title == title
+    assert flow.visible_offers  # the other systems are still offered
+
+
+def test_going_back_undoes_and_restarts(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    ctl.go_back()
+    assert flow.busy
+    binary = ctl.host.rebase_binary()
+    run_until(lambda: ["bootc-rebase", "undo", "--reboot"] in host.calls())
+    assert ["flatpak-spawn", "--host", "pkexec", binary, "undo", "--reboot"] in host.calls()
+    assert flow.step is MigrateStep.CHOOSE
+
+
+@pytest.mark.parametrize("env, notice", [
+    ({"FAKE_HOST_UNDO": "fail"}, strings.MIGRATE_GO_BACK_FAILED),
+    ({"FAKE_HOST_PKEXEC": "dismiss"}, strings.MIGRATE_GO_BACK_PERMISSION),
+])
+def test_failed_go_back_says_what_to_do(host, run_until, monkeypatch, env, notice):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert notice in notices and not flow.busy
+
+
+def test_package_host_has_no_way_back_to_offer():
+    flow = MigrateFlow()
+    flow.probed(None, [], package_host=True, way_back=WayBack("Ubuntu"))
+    assert flow.way_back_to is None
+    with pytest.raises(InvalidTransition):
+        flow.go_back_started()
+
+
+@pytest.mark.parametrize("mode, title", [
+    ("named", strings.MIGRATE_REMOVE_PREVIOUS.format(name="Ubuntu 24.04 LTS")),
+    ("unnamed", strings.MIGRATE_REMOVE_PREVIOUS_UNNAMED),
+])
+def test_switched_system_offers_to_remove_the_previous_one(host, run_until, monkeypatch, mode, title):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", mode)
+    flow, _ctl = probed(host, run_until)
+    assert flow.remove_title == title
+
+
+def test_removing_the_previous_system_commits_and_drops_the_way_back(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.remove_previous()
+    assert flow.busy
+    run_until(lambda: not flow.removing)
+    binary = ctl.host.rebase_binary()
+    assert ["flatpak-spawn", "--host", "pkexec", binary, "commit", "--apply", "--yes"] in host.calls()
+    assert strings.MIGRATE_REMOVE_DONE in notices
+    assert flow.way_back_to is None and flow.go_back_title == "" and not flow.busy
+    with pytest.raises(InvalidTransition):
+        flow.go_back_started()
+
+
+@pytest.mark.parametrize("env, notice", [
+    ({"FAKE_HOST_COMMIT": "fail"}, strings.MIGRATE_REMOVE_FAILED),
+    ({"FAKE_HOST_PKEXEC": "dismiss"}, strings.MIGRATE_REMOVE_PERMISSION),
+])
+def test_failed_remove_keeps_the_way_back(host, run_until, monkeypatch, env, notice):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "named")
+    flow, ctl = probed(host, run_until)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    notices = []
+    flow.connect(lambda f: notices.append(f.take_notice()))
+    ctl.remove_previous()
+    run_until(lambda: not flow.removing)
+    assert notice in notices and flow.way_back_to is not None
+
+
+def test_go_back_and_remove_exclude_each_other():
+    flow = MigrateFlow()
+    flow.probed("ghcr.io/x:1", [], way_back=WayBack("Ubuntu"))
+    flow.go_back_started()
+    with pytest.raises(InvalidTransition):
+        flow.remove_started()

@@ -11,9 +11,17 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        missing (no bootc on the host)
     FAKE_HOST_BOOTED   the booted image (default ghcr.io/projectbluefin/bluefin:stable)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
+    FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
+                       unknown (default) | package (a Fedora/Ubuntu/Arch host)
+    FAKE_HOST_READY    the package host readiness: ready (default) | refused
     FAKE_HOST_SCAN     yes (default) | no | fail
     FAKE_HOST_REBASE   ok (default) | fail
     FAKE_HOST_REBOOT   exit status of systemctl reboot (default 0)
+    FAKE_HOST_WAY_BACK what `bootc-rebase status` reports: none (default),
+                       named (a package host switched: Ubuntu 24.04 LTS),
+                       unnamed (a rollback entry, no source name)
+    FAKE_HOST_UNDO     ok (default) | fail
+    FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_DELAY    seconds between output lines (default 0)
     FAKE_HOST_LOG      every invocation's argv is appended here as JSON
 """
@@ -100,6 +108,26 @@ def bootc(args):
 def bootc_rebase(args):
     _say(sys.stderr, "Warning: could not open log file /var/log/bootc-rebase.log: Permission denied (os error 13)"
          if not _root() else "[boot-txn] none")
+    if args == ["status"]:
+        return _status()
+    if args == ["undo", "--reboot"]:
+        if not _root():
+            _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+            return 1
+        if os.environ.get("FAKE_HOST_UNDO") == "fail":
+            _say(sys.stderr, "Error: package rollback entry is missing below /boot")
+            return 1
+        _say(sys.stdout, "Package-host rollback entry is now the default; the bootc deployment was not removed.")
+        return 0
+    if args == ["commit", "--apply", "--yes"]:
+        if not _root():
+            _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+            return 1
+        if os.environ.get("FAKE_HOST_COMMIT") == "fail":
+            _say(sys.stderr, "Error: commit refused: /sysroot is not mounted")
+            return 1
+        _say(sys.stdout, "Commit complete: 4 old-system path(s) deleted, 3.1 GiB reclaimed.")
+        return 0
     if args[:1] == ["scan"] and len(args) == 2:
         mode = os.environ.get("FAKE_HOST_SCAN", "yes")
         if mode == "fail":
@@ -116,6 +144,17 @@ def bootc_rebase(args):
         _say(sys.stdout, "")
         _say(sys.stdout, "=== Hardware ===")
         return 0
+    package = os.environ.get("FAKE_HOST_SOURCE", "unknown") == "package"
+    if args[:2] == ["rebase", "--target-image"] and len(args) >= 3 and args[3:] == ["--plan-json"]:
+        if not package:
+            _say(sys.stderr, "Error: Not booted into a bootc deployment, and no rpm, dpkg or pacman database was found.")
+            return 1
+        _say(sys.stdout, "Source: package-managed host (rpm database), not a bootc deployment")
+        _say(sys.stdout, json.dumps({"from": "package", "to": "ostree", "strategy": "PackageInstall",
+                                     "implemented": True, "phases": [], "bootloader": "Grub"}, indent=2))
+        return 0
+    if package and args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
+        return _package_rebase(args[2], args[3:])
     if args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
         if args[3:] == ["--plan"]:
             _say(sys.stdout, "Route: ostree -> composefs via CoreMigration (implemented)")
@@ -142,6 +181,55 @@ def bootc_rebase(args):
         _say(sys.stdout, "Migration staged. Reboot to finish.")
         return 0
     return 2
+
+
+def _status():
+    mode = os.environ.get("FAKE_HOST_WAY_BACK", "none")
+    _say(sys.stdout, "Migration status")
+    if mode == "none":
+        _say(sys.stdout, "  Route: no migration has been staged here")
+        return 0
+    _say(sys.stdout, "  Route: package -> ostree via PackageInstall")
+    if mode == "named":
+        _say(sys.stdout, "  Migrated from: Ubuntu 24.04 LTS")
+    _say(sys.stdout, "  Rollback entry: Previous system (Ubuntu 24.04 LTS)")
+    _say(sys.stdout, "  Commit: available — run `bootc-rebase commit` when ready")
+    return 0
+
+
+def _package_rebase(image, rest):
+    """The package -> ostree route: --plan, the --dry-run readiness report,
+    and the real run with its `=== Step N/8 · … ===` banners."""
+    if rest == ["--plan"]:
+        _say(sys.stdout, "Source: package-managed host (rpm database), not a bootc deployment")
+        _say(sys.stdout, "Route: package -> ostree via PackageInstall (implemented)")
+        return 0
+    if rest == ["--dry-run", "--accept-cross-base"]:
+        _say(sys.stdout, "=== Package host readiness ===")
+        _say(sys.stdout, "  [ok] Boot mode: UEFI")
+        if os.environ.get("FAKE_HOST_READY", "ready") == "refused":
+            _say(sys.stdout, "  [REFUSED] Root filesystem: LVM root is not supported")
+            _say(sys.stdout, "Package host decision: refused (see the REFUSED lines above)")
+            _say(sys.stdout, "Dry run: nothing was changed.")
+            return 0
+        _say(sys.stdout, "  [WARNING] SELinux: disabled")
+        _say(sys.stdout, "Package host decision: ready, with warnings")
+        return 0
+    if rest != ["--accept-cross-base"]:
+        return 2
+    if not _root():
+        _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+        return 1
+    _say(sys.stdout, "Route: package -> ostree via PackageInstall (implemented)")
+    for n, title in enumerate(("Scan target image", f"Pull: {image}", "Boot snapshot: /boot",
+                               "Deploy: bootc install to-existing-root (ostree)"), start=1):
+        _say(sys.stdout, f"=== Step {n}/8 · {title} ===")
+    if os.environ.get("FAKE_HOST_REBASE") == "fail":
+        _say(sys.stderr, "Error: No space left on device (os error 28)")
+        return 1
+    _say(sys.stdout, "=== Step 8/8 · Bootloader: selecting the target entry ===")
+    _say(sys.stdout, "Previous system entry staged.")
+    return 0
 
 
 def systemctl(args):

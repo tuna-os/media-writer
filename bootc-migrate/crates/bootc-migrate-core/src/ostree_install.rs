@@ -1604,11 +1604,14 @@ impl InstallConfig<'_> {
             "{}",
             step(2, TOTAL_STEPS, &format!("Pull: {}", self.target_image))
         );
+        // On a package host the pull lands in the host's own
+        // /var/lib/containers, which the data stage carries. A store with no
+        // image before the pull holds only this tool's download afterwards,
+        // not the person's data; the later steps still run the image from it.
+        let carry_root_containers =
+            self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
-        run_checked(
-            Command::new("podman").args(["pull", "--policy", "always", self.target_image]),
-            "podman pull",
-        )?;
+        pull_target(self.target_image)?;
 
         // ---- Source boot snapshot ----
         let snapshot_kind = if self.source == InstallSource::Package {
@@ -1852,10 +1855,18 @@ impl InstallConfig<'_> {
             "{}",
             step(5, TOTAL_STEPS, "/etc: 3-way merge into the new deployment")
         );
+        let package_db = match self.source {
+            InstallSource::Package => match crate::source_host::detect_host_kind(Path::new("/")) {
+                crate::source_host::HostKind::Package(db) => Some(db),
+                _ => None,
+            },
+            _ => None,
+        };
         let (etc_merge, cross, carried_etc) = merge_etc_into(
             &deploy_root,
             booted_image.as_deref(),
             self.accept_cross_base,
+            package_db,
         )?;
         println!("[etc] {etc_merge}");
         let carried_etc_content = carried_etc
@@ -1899,7 +1910,11 @@ impl InstallConfig<'_> {
             )
         );
         let (var_copied, package_data_report) = if self.source == InstallSource::Package {
-            carry_package_data(self.source.stateroot_var(), &deploy_root)?
+            carry_package_data(
+                self.source.stateroot_var(),
+                &deploy_root,
+                carry_root_containers,
+            )?
         } else {
             (copy_var_into_stateroot(self.source.stateroot_var())?, None)
         };
@@ -1948,6 +1963,11 @@ impl InstallConfig<'_> {
             &deploy_root.join("etc"),
             var_copied.then(|| Path::new(self.source.stateroot_var())),
             false,
+            if self.source == InstallSource::Package {
+                Path::new("/")
+            } else {
+                Path::new("/var")
+            },
         )?;
 
         // ---- SELinux labels ----
@@ -1966,12 +1986,18 @@ impl InstallConfig<'_> {
                 "SELinux: labelling the merged /etc, the carried /var and /boot"
             )
         );
+        // A package host's /home becomes the target's /var/home without a
+        // copy, so step 6 never touches its labels. Ubuntu's are absent and
+        // Fedora's predate the target policy (run 47040151991: /var/home
+        // stayed default_t, and rootless podman could not write there).
+        let package_home = package_home_job(self.source, Path::new("/home"));
         match relabel_with_target_policy(
             self.target_image,
             &deploy_root,
             self.source.physical_root(),
             self.source.stateroot_var(),
             var_copied,
+            package_home.as_deref(),
         ) {
             Ok(Some(n)) => println!("[selinux] labelled {n} tree(s) with the target's policy"),
             Ok(None) => println!("[selinux] target does not enable SELinux; nothing to label"),
@@ -2558,6 +2584,7 @@ fn relabel_with_target_policy(
     physical_root: &str,
     stateroot_var: &str,
     var_copied: bool,
+    package_home: Option<&Path>,
 ) -> Result<Option<usize>> {
     if !deployment_enables_selinux(deploy_root) {
         return Ok(None);
@@ -2576,6 +2603,19 @@ fn relabel_with_target_policy(
     if var_copied {
         jobs.push((stateroot.as_path(), var));
     }
+    // The live /home, labelled as /home under the physical root: the
+    // target's policy gives /var/home the same contexts (file_contexts.subs).
+    let physical = Path::new(physical_root);
+    if let Some(home) = package_home {
+        jobs.push((physical, home));
+    }
+    // setfiles checks each context against the policy the running kernel
+    // loaded unless -c names a binary policy. A host whose policy is older
+    // than the target's (Fedora 44 Cloud ships 43.3, Bonito 44.12) or from
+    // another family (EL10 types on Fedora) then rejected the whole
+    // file_contexts and labelled nothing (#25). Check against the target's
+    // own policy instead.
+    let policy_file = target_binary_policy(deploy_root, &policy_type);
     let with_policy = |mut argv: Vec<String>| {
         if let Some(fc) = argv
             .iter_mut()
@@ -2583,22 +2623,58 @@ fn relabel_with_target_policy(
         {
             *fc = format!("/etc/selinux/{policy_type}/contexts/files/file_contexts");
         }
+        if let Some(policy) = &policy_file
+            && let Some(at) = argv.iter().position(|a| a == "setfiles")
+        {
+            argv.splice(at + 1..at + 1, ["-c".to_string(), policy.clone()]);
+        }
         println!("[selinux] {}", argv.join(" "));
         argv
     };
     let mut done = 0;
+    let mut incomplete = false;
     for argv in relabel_command_for_root(target_image, physical_root, &jobs) {
         let argv = with_policy(argv);
-        run_checked(
-            Command::new(&argv[0]).args(&argv[1..]),
-            "setfiles in the target image",
-        )?;
-        done += 1;
+        match run_setfiles(&argv)? {
+            SetfilesOutcome::Labelled => done += 1,
+            SetfilesOutcome::SomeFilesRefused => incomplete = true,
+        }
+    }
+    if incomplete {
+        // The kernel stores no context whose type its loaded policy lacks,
+        // so those files keep the host's label. The target loads its own
+        // policy on first boot: relabel there, before sysinit, as the
+        // cross-family route does.
+        // Phase 4 may already have staged this unit with deferred /var
+        // remap steps; add the relabel to it rather than replacing it.
+        let etc = deploy_root.join("etc");
+        cross_family::ensure_firstboot_relabel(&etc)
+            .context("failed to stage the first-boot relabel")?;
+        // Label the unit and its marker with what this host can store.
+        let argv = with_policy(
+            relabel_command_for_root(target_image, physical_root, &[(deploy_root, etc.as_path())])
+                .pop()
+                .expect("one job gives one command"),
+        );
+        let _ = run_setfiles(&argv)?;
+        println!(
+            "[selinux] this host's policy lacks some of the target's types; those files keep \
+             their current label until {} relabels /etc and /var on first boot",
+            cross_family::FIRSTBOOT_UNIT
+        );
     }
     // Best-effort: bootc labelled what it needs to boot, and an error here
     // must not undo a migration whose /etc and /var are labelled.
     let boot = Path::new(physical_root).join("boot");
-    if boot_shares_the_root_filesystem(Path::new(physical_root), &boot) {
+    // A separate /boot keeps its own labels, except on a host that never ran
+    // SELinux: Ubuntu's /boot partition has none, and bootupd was denied
+    // /boot/bootupd-state.json as unlabeled_t (run 47102188781).
+    let host_without_selinux = !Path::new("/sys/fs/selinux/enforce").exists();
+    if boot.is_dir()
+        && should_relabel_boot(host_without_selinux, || {
+            boot_shares_the_root_filesystem(Path::new(physical_root), &boot)
+        })
+    {
         let mounts = fs::read_to_string("/proc/self/mountinfo")
             .map(|m| mounts_below(&m, &boot))
             .unwrap_or_default();
@@ -2608,11 +2684,11 @@ fn relabel_with_target_policy(
             &boot,
             &mounts,
         ));
-        match run_checked(
-            Command::new(&argv[0]).args(&argv[1..]),
-            "setfiles on /boot in the target image",
-        ) {
-            Ok(()) => done += 1,
+        match run_setfiles(&argv) {
+            Ok(SetfilesOutcome::Labelled) => done += 1,
+            Ok(SetfilesOutcome::SomeFilesRefused) => eprintln!(
+                "Warning: some files in /boot kept their label; the target boots, but may deny access to them."
+            ),
             Err(e) => eprintln!(
                 "Warning: labelling /boot failed ({e:#}); the target boots, but may deny access to unlabeled files there."
             ),
@@ -2621,12 +2697,208 @@ fn relabel_with_target_policy(
     Ok(Some(done))
 }
 
+/// A package host's live `/home`, when there is one to label. Only the
+/// package route moves a home into `/var/home` without a copy.
+fn package_home_job(source: InstallSource, home: &Path) -> Option<PathBuf> {
+    (source == InstallSource::Package && home.is_dir()).then(|| home.to_path_buf())
+}
+
+/// Whether `/boot` is labelled after a migration: always when it shares the
+/// root filesystem (step 6 labelled it with the rest), and on a host that
+/// never ran SELinux even when it is its own partition, since nothing there
+/// ever labelled it.
+fn should_relabel_boot(host_without_selinux: bool, shares_root: impl FnOnce() -> bool) -> bool {
+    host_without_selinux || shares_root()
+}
+
+/// The target's binary policy (`policy.NN`, the highest version) as the
+/// relabel container sees it: the deployment ships the image's
+/// `/etc/selinux` under `usr/etc`, or under `etc` once merged.
+fn target_binary_policy(deploy_root: &Path, policy_type: &str) -> Option<String> {
+    ["usr/etc", "etc"].iter().find_map(|base| {
+        let dir = deploy_root
+            .join(base)
+            .join("selinux")
+            .join(policy_type)
+            .join("policy");
+        let newest = fs::read_dir(&dir)
+            .ok()?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter_map(|n| {
+                let v: u32 = n.strip_prefix("policy.")?.parse().ok()?;
+                Some((v, n))
+            })
+            .max()?;
+        Some(format!("/etc/selinux/{policy_type}/policy/{}", newest.1))
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SetfilesOutcome {
+    Labelled,
+    /// setfiles ran and labelled what it could, but the kernel refused
+    /// some contexts (a type the host's loaded policy does not define).
+    SomeFilesRefused,
+}
+
+/// Run a `podman run ... setfiles` argv and classify how it ended.
+fn run_setfiles(argv: &[String]) -> Result<SetfilesOutcome> {
+    let out = Command::new(&argv[0])
+        .args(&argv[1..])
+        .output()
+        .with_context(|| "failed to execute setfiles in the target image")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    eprint!("{stderr}");
+    classify_setfiles_exit(out.status.code(), &stderr)
+}
+
+/// A refusal is only what the kernel says when asked to store a context its
+/// loaded policy lacks. podman reports its own failures as exit 125-127, and
+/// setfiles exits non-zero for other reasons too (missing file_contexts or
+/// policy file, bad arguments, a vanished path). Those must stay errors, so
+/// a non-zero exit is a refusal only when stderr names at least one refused
+/// context and every line it printed is such a refusal.
+fn classify_setfiles_exit(code: Option<i32>, stderr: &str) -> Result<SetfilesOutcome> {
+    match code {
+        Some(0) => Ok(SetfilesOutcome::Labelled),
+        Some(c @ 125..=127) => {
+            bail!("setfiles in the target image could not run (podman exit {c})")
+        }
+        None => bail!("setfiles in the target image was killed by a signal"),
+        Some(c) => {
+            let mut lines = stderr.lines().map(str::trim).filter(|l| !l.is_empty());
+            let first = lines.next();
+            let refusal = |l: &str| {
+                l.contains("Could not set context for") && l.ends_with("Invalid argument")
+                    || l.contains("invalid context")
+            };
+            if first.is_some_and(refusal) && lines.all(refusal) {
+                Ok(SetfilesOutcome::SomeFilesRefused)
+            } else {
+                bail!(
+                    "setfiles in the target image failed (exit {c}): {}",
+                    stderr.trim()
+                )
+            }
+        }
+    }
+}
+
 fn which(tool: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| {
         std::env::split_paths(&p)
             .map(|d| d.join(tool))
             .find(|c| c.is_file())
     })
+}
+
+/// `podman pull` the target. A registry that refuses the ranged blob reads
+/// of a zstd:chunked partial pull (ghcr.io answers `501 Unsupported client
+/// range`) fails the whole pull, so one retry turns partial pulls off.
+fn pull_target(target_image: &str) -> Result<()> {
+    let pull = |conf: Option<&Path>| {
+        let mut cmd = Command::new("podman");
+        // `podman pull` always contacts the registry; podman 4 (Ubuntu)
+        // has no `--policy` flag.
+        cmd.args(["pull", target_image]);
+        if let Some(conf) = conf {
+            cmd.env("CONTAINERS_STORAGE_CONF", conf);
+        }
+        run_checked(&mut cmd, "podman pull")
+    };
+    let Err(first) = pull(None) else {
+        return Ok(());
+    };
+    let current = [
+        "/etc/containers/storage.conf",
+        "/usr/share/containers/storage.conf",
+    ]
+    .iter()
+    .find_map(|path| fs::read_to_string(path).ok());
+    let Some(conf) = current
+        .as_deref()
+        .and_then(storage_conf_without_partial_pulls)
+    else {
+        return Err(first);
+    };
+    let path = Path::new("/run/bootc-rebase/storage-no-partial-pulls.conf");
+    fs::create_dir_all(path.parent().expect("absolute path"))?;
+    fs::write(path, conf)?;
+    eprintln!("[pull] {first:#}; retrying once without partial (zstd:chunked) pulls");
+    pull(Some(path))
+}
+
+/// The containers-storage.conf text with `enable_partial_images = "false"`,
+/// for the table form and for the inline `pull_options = {…}` form. None
+/// when an inline table spans lines, where an edit could break the TOML; the
+/// first pull error then stands.
+pub fn storage_conf_without_partial_pulls(text: &str) -> Option<String> {
+    let set = r#"enable_partial_images = "false""#;
+    let is_key = |line: &str| line.trim_start().starts_with("enable_partial_images");
+    let is_inline = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("pull_options") && line.contains('{')
+    };
+    if let Some(inline) = text.lines().find(|line| is_inline(line)) {
+        if !inline.contains('}') {
+            return None;
+        }
+        let open = inline.find('{')?;
+        let close = inline.rfind('}')?;
+        let kept: Vec<&str> = inline[open + 1..close]
+            .split(',')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty() && !pair.starts_with("enable_partial_images"))
+            .collect();
+        let pairs = std::iter::once(set)
+            .chain(kept)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rewritten = format!("{}{{{pairs}}}{}", &inline[..open], &inline[close + 1..]);
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_inline(line) {
+                    rewritten.clone()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
+    if text.lines().any(is_key) {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if is_key(line) {
+                    set.to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        return Some(lines.join("\n") + "\n");
+    }
+    if text
+        .lines()
+        .any(|line| line.trim() == "[storage.options.pull_options]")
+    {
+        let mut out = String::new();
+        for line in text.lines() {
+            out.push_str(line);
+            out.push('\n');
+            if line.trim() == "[storage.options.pull_options]" {
+                out.push_str(set);
+                out.push('\n');
+            }
+        }
+        return Some(out);
+    }
+    if text.contains("pull_options") {
+        return None;
+    }
+    Some(format!("{text}\n[storage.options.pull_options]\n{set}\n"))
 }
 
 fn run_checked(cmd: &mut Command, what: &str) -> Result<()> {
@@ -3022,6 +3294,7 @@ fn merge_etc_into(
     deploy_root: &Path,
     booted_image: Option<&str>,
     accept_cross_base: bool,
+    package_db: Option<crate::source_host::PackageDb>,
 ) -> Result<(
     String,
     Option<cross_family::CrossFamilyEtcOutcome>,
@@ -3079,22 +3352,52 @@ fn merge_etc_into(
     // merge writes the whole result. The directory itself stays: ostree
     // marks the deployment root immutable, so unlinking `etc` from it is
     // EPERM (the fourth E2E run); only its contents are ours.
-    clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
-    let carried_paths = mergetc::merge_etc_files_with_policy(
-        old_default,
-        current,
-        &new_default,
-        &out,
-        &MergePolicy {
-            overrides: manifest.as_ref(),
-            identity: if plan.is_some() {
-                IdentityMergePolicy::TargetFirst
-            } else {
-                IdentityMergePolicy::SourceFirst
+    let carried_paths = if let Some(db) = package_db {
+        // A package host has no factory /etc to diff against, so the generic
+        // merge kept every live path: the old os-release, issue and package
+        // defaults then overrode the target's (Fedora's os-release on Bonito,
+        // the pkla polkit rule on Bluefin; matrix runs 47040140634 to
+        // 47040158795). The package database tells user edits from vendor
+        // defaults instead.
+        let inventory = crate::package_etc::gather_live(db);
+        let (package_plan, identity) =
+            crate::package_etc::merge_etc(current, &new_default, &out, &inventory)
+                .context("package-host /etc merge into the new deployment failed")?;
+        print!(
+            "{}",
+            crate::package_etc::render_plan(&package_plan, &inventory)
+        );
+        if !identity.remap.steps.is_empty() {
+            println!(
+                "[etc] {} UID/GID collision(s) remapped for the target's accounts",
+                identity.remap.steps.len()
+            );
+        }
+        use crate::package_etc::PackagePathClass as Class;
+        package_plan
+            .classes
+            .iter()
+            .filter(|(_, class)| !matches!(class, Class::VendorDefault))
+            .map(|(path, _)| path.clone())
+            .collect()
+    } else {
+        clear_dir_contents(&out).with_context(|| format!("clearing {}", out.display()))?;
+        mergetc::merge_etc_files_with_policy(
+            old_default,
+            current,
+            &new_default,
+            &out,
+            &MergePolicy {
+                overrides: manifest.as_ref(),
+                identity: if plan.is_some() {
+                    IdentityMergePolicy::TargetFirst
+                } else {
+                    IdentityMergePolicy::SourceFirst
+                },
             },
-        },
-    )
-    .context("3-way /etc merge into the new deployment failed")?;
+        )
+        .context("3-way /etc merge into the new deployment failed")?
+    };
 
     let supplemented = supplement_identity_from_usr_lib(deploy_root, &out)?;
     if supplemented > 0 {
@@ -3117,7 +3420,9 @@ fn merge_etc_into(
             .as_ref()
             .map(|s| s.via)
             .unwrap_or("none — live /etc kept"),
-        if plan.is_some() {
+        if package_db.is_some() {
+            "package host: vendor defaults from the target, user edits kept"
+        } else if plan.is_some() {
             "cross-family"
         } else {
             "same-lineage"
@@ -3178,6 +3483,15 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
     Ok(supplemented)
 }
 
+/// Whether root's podman store holds any image. Unknown counts as yes, so
+/// a failed query never drops the person's containers.
+fn root_store_has_images() -> bool {
+    match Command::new("podman").args(["images", "--quiet"]).output() {
+        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
+        _ => true,
+    }
+}
+
 /// Package-host data stage (#376): expose `/home` at `/var/home` without
 /// copying it, and carry only the allowlisted `/var/lib` trees, `/opt` and
 /// `/usr/local` instead of the whole live `/var` (which holds package-manager
@@ -3186,16 +3500,29 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
 fn carry_package_data(
     stateroot_var: &str,
     deploy_root: &Path,
+    carry_root_containers: bool,
 ) -> Result<(bool, Option<crate::package_data::PackageDataReport>)> {
     use crate::package_data::{detect_home_layout, stage};
-    let separate_var = crate::migration::var_layout::detect_separate_var()?;
-    if let Some(var) = separate_var {
+    // A dedicated /var stays with the old system ("Previous system"): the
+    // deployed fstab drops its line (package_etc::rewrite_fstab, below), and the
+    // allowlisted trees are carried from the live mount like any other.
+    if let Some(var) = crate::migration::var_layout::detect_separate_var()? {
         println!(
-            "[var] /var is a dedicated filesystem (UUID={}); the merged /etc/fstab mounts it, \
-             nothing to copy",
+            "[var] /var is a dedicated filesystem (UUID={}); it stays with the previous \
+             system, and its allowlisted data moves into the new stateroot",
             var.uuid
         );
-        return Ok((false, None));
+    }
+    // The generic /etc merge carried the package host's fstab verbatim. Its
+    // `/` line (subvol=root) made systemd-remount-fs fail, and its `/var`
+    // line mounted the old system's /var over the new one (run 47015315269).
+    let deployed_fstab = deploy_root.join("etc/fstab");
+    if let Ok(contents) = fs::read_to_string(&deployed_fstab) {
+        fs::write(
+            &deployed_fstab,
+            crate::package_etc::rewrite_fstab(&contents),
+        )
+        .with_context(|| format!("rewriting {}", deployed_fstab.display()))?;
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     let fstab = fs::read_to_string("/etc/fstab").unwrap_or_default();
@@ -3209,6 +3536,7 @@ fn carry_package_data(
         deploy_root,
         &home,
         ships_docker,
+        carry_root_containers,
     )
     .context("carrying package-host data into the OSTree stateroot")?;
     // The mountpoint for the no-copy /home must exist in the stateroot /var.
@@ -3353,6 +3681,38 @@ mod tests {
     }
 
     #[test]
+    fn storage_conf_turns_off_partial_pulls_in_each_layout() {
+        let table = "[storage]\ndriver = \"overlay\"\n[storage.options.pull_options]\n# enable_partial_images = \"false\"\n";
+        let out = storage_conf_without_partial_pulls(table).unwrap();
+        assert!(
+            out.contains("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let set = "[storage.options.pull_options]\nenable_partial_images = \"true\"\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(set).unwrap(),
+            "[storage.options.pull_options]\nenable_partial_images = \"false\"\n"
+        );
+        let bare = "[storage]\ndriver = \"overlay\"\n";
+        assert!(
+            storage_conf_without_partial_pulls(bare)
+                .unwrap()
+                .ends_with("[storage.options.pull_options]\nenable_partial_images = \"false\"\n")
+        );
+        let inline = "[storage.options]\npull_options = {enable_partial_images = \"true\", use_hard_links = \"false\", ostree_repos=\"\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(inline).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\", ostree_repos=\"\"}\n"
+        );
+        let without = "[storage.options]\npull_options = {use_hard_links = \"false\"}\n";
+        assert_eq!(
+            storage_conf_without_partial_pulls(without).unwrap(),
+            "[storage.options]\npull_options = {enable_partial_images = \"false\", use_hard_links = \"false\"}\n"
+        );
+        let spans = "[storage.options]\npull_options = {\n  use_hard_links = \"false\"\n}\n";
+        assert_eq!(storage_conf_without_partial_pulls(spans), None);
+    }
+
+    #[test]
     fn seed_var_command_never_overwrites_carried_data() {
         let argv = seed_var_command("quay.io/fedora/fedora-bootc:44");
         assert_eq!(argv[0], "podman");
@@ -3488,6 +3848,68 @@ mod tests {
         assert!(joined.contains("-v /dev:/dev -v /sys:/sys quay.io/fedora/fedora-bootc:44 efibootmgr --create --disk /dev/vda --part 2 --loader"));
         assert_eq!(argv[argv.len() - 1], "Linux Boot Manager");
         assert_eq!(argv[argv.len() - 3], "\\EFI\\systemd\\systemd-bootx64.efi");
+    }
+
+    #[test]
+    fn setfiles_checks_contexts_against_the_target_policy_file() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(target_binary_policy(root.path(), "targeted"), None);
+        let dir = root.path().join("usr/etc/selinux/targeted/policy");
+        fs::create_dir_all(&dir).unwrap();
+        for f in ["policy.9", "policy.35", "policy.tmp"] {
+            fs::write(dir.join(f), b"").unwrap();
+        }
+        assert_eq!(
+            target_binary_policy(root.path(), "targeted").as_deref(),
+            Some("/etc/selinux/targeted/policy/policy.35")
+        );
+    }
+
+    #[test]
+    fn a_refused_context_degrades_but_other_setfiles_failures_do_not() {
+        let refused = "setfiles: Could not set context for /etc/x:  Invalid argument\n";
+        assert_eq!(
+            classify_setfiles_exit(Some(0), "").unwrap(),
+            SetfilesOutcome::Labelled
+        );
+        for c in [1, 255] {
+            assert_eq!(
+                classify_setfiles_exit(Some(c), refused).unwrap(),
+                SetfilesOutcome::SomeFilesRefused
+            );
+        }
+        // podman's own failures, a signal, and setfiles failures that are
+        // not a refused context all stay errors.
+        for c in [125, 126, 127] {
+            assert!(classify_setfiles_exit(Some(c), refused).is_err());
+        }
+        assert!(classify_setfiles_exit(None, "").is_err());
+        assert!(classify_setfiles_exit(Some(1), "").is_err());
+        assert!(
+            classify_setfiles_exit(Some(255), "setfiles: Could not open file_contexts\n").is_err()
+        );
+        // A refusal mixed with an unrelated failure is still a failure.
+        let mixed = format!("{refused}setfiles: No such file or directory\n");
+        assert!(classify_setfiles_exit(Some(1), &mixed).is_err());
+    }
+
+    #[test]
+    fn boot_is_relabelled_on_a_host_without_selinux_even_when_separate() {
+        assert!(should_relabel_boot(true, || false));
+        assert!(should_relabel_boot(false, || true));
+        assert!(!should_relabel_boot(false, || false));
+    }
+
+    #[test]
+    fn only_the_package_route_relabels_the_live_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("absent");
+        assert_eq!(
+            package_home_job(InstallSource::Package, dir.path()),
+            Some(dir.path().to_path_buf())
+        );
+        assert_eq!(package_home_job(InstallSource::Package, &missing), None);
+        assert_eq!(package_home_job(InstallSource::Composefs, dir.path()), None);
     }
 
     #[test]

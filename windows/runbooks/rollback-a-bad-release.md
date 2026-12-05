@@ -46,15 +46,15 @@ A prerelease cannot be the latest full release.
 Mark the bad release as a prerelease:
 
 ```sh
-gh release edit <bad-tag> --repo tuna-os/wootc --prerelease
+gh release edit <bad-tag> --repo tuna-os/media-writer --prerelease
 ```
 
 Observe the result and explicitly select the full release that passed its tests:
 
 ```sh
-gh api repos/tuna-os/wootc/releases/latest --jq '.tag_name, .prerelease'
-gh release edit <last-good-tag> --repo tuna-os/wootc --latest
-gh api repos/tuna-os/wootc/releases/latest --jq '.tag_name, .prerelease'
+gh api repos/tuna-os/media-writer/releases/latest --jq '.tag_name, .prerelease'
+gh release edit <last-good-tag> --repo tuna-os/media-writer --latest
+gh api repos/tuna-os/media-writer/releases/latest --jq '.tag_name, .prerelease'
 ```
 
 If no full release passed its tests, `latest` cannot provide a good fallback.
@@ -64,8 +64,8 @@ See [GitHub's release API](https://docs.github.com/en/rest/releases/releases) an
 
 ## Step 2 — stop the pipeline re-publishing the same commit
 
-`e2e-gui.yml` runs at `cron: '0 7 * * *'`.
-A successful scheduled GUI run triggers the auto channel in `release.yml`.
+`windows-e2e-gui.yml` runs at `cron: '0 7 * * *'`.
+A successful scheduled GUI run triggers the auto channel in `windows-release.yml`.
 It publishes `auto-vYYYYMMDD-<sha>` from the tested SHA as a prerelease.
 These releases do not take `latest`, but users can find them on the Releases page.
 
@@ -73,8 +73,8 @@ Revert the faulty code on `main`, then test that tree.
 If that cannot happen at once, disable the GUI workflow while the correction proceeds:
 
 ```sh
-gh workflow disable e2e-gui.yml --repo tuna-os/wootc
-gh api repos/tuna-os/wootc/actions/workflows/e2e-gui.yml --jq .state
+gh workflow disable windows-e2e-gui.yml --repo tuna-os/media-writer
+gh api repos/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml --jq .state
 ```
 
 Inspect active runs and release jobs that have not finished. A disabled schedule does not cancel a release job already in progress.
@@ -82,8 +82,8 @@ Record any cancellation against its exact run ID; preserve its evidence.
 Track and verify the return to service after the correction:
 
 ```sh
-gh workflow enable e2e-gui.yml --repo tuna-os/wootc
-gh api repos/tuna-os/wootc/actions/workflows/e2e-gui.yml --jq .state
+gh workflow enable windows-e2e-gui.yml --repo tuna-os/media-writer
+gh api repos/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml --jq .state
 ```
 
 ## Step 3 — only if the build is dangerous: withdraw the assets
@@ -93,9 +93,9 @@ For a dangerous build, withdraw the remote inputs that an uncached installer nee
 
 ```sh
 # withdraw one asset
-gh release delete-asset <bad-tag> <asset> --repo tuna-os/wootc --yes
+gh release delete-asset <bad-tag> <asset> --repo tuna-os/media-writer --yes
 # withdraw everything, keeping the git tag
-gh release delete <bad-tag> --repo tuna-os/wootc --yes
+gh release delete <bad-tag> --repo tuna-os/media-writer --yes
 ```
 
 Keep the Git tag and source history.
@@ -118,7 +118,7 @@ Copies of the old files in a valid cache do not follow even an authorized replac
 
 ## Step 4 — winget
 
-`winget-publish.yml` submits manifests; it has no withdrawal action.
+`windows-winget-publish.yml` submits manifests; it has no withdrawal action.
 Inspect the exact published version in `microsoft/winget-pkgs` and its `InstallerUrl`.
 Check the existing submission run for an actual PR and its merge status.
 Without `WINGET_TOKEN`, the workflow only renders manifests and exits successfully.

@@ -234,4 +234,4 @@ Minor and major updates get a PR for human review. When you review Renovate PRs:
 ## License
 
 By your contribution, you agree to dual-license your work under the
-[MIT](https://github.com/tuna-os/bootc-migrate/blob/main/LICENSE-MIT) and [Apache-2.0](https://github.com/tuna-os/bootc-migrate/blob/main/LICENSE-APACHE) licenses.
+[MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE) licenses.

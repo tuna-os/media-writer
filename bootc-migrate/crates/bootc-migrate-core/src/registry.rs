@@ -482,6 +482,9 @@ const PROBE_PATHS: &[&str] = &[
     "usr/bin/apk",
     // Package databases used by the package-host software report (#377).
     "usr/lib/sysimage/rpm",
+    // fedora-bootc 43: usr/lib/sysimage/rpm -> ../../share/rpm, so the
+    // database itself is here and the link alone resolves to nothing.
+    "usr/share/rpm",
     "var/lib/rpm",
     "var/lib/dpkg/status",
     "var/lib/dpkg/info",
@@ -504,6 +507,7 @@ fn kernel_inventory_paths(names: &[String]) -> Vec<String> {
         "modules.builtin",
         "modules.alias",
         "modules.builtin.alias",
+        "modules.builtin.modinfo",
         "devicetree",
     ];
     names
@@ -558,7 +562,13 @@ fn read_target_kernel(
     let has_devicetree = has_devicetree_file || !dtbs.is_empty();
     Some(crate::hardware::TargetKernel {
         modules: crate::hardware::parse_module_list(&read("modules.dep")),
-        builtin: crate::hardware::parse_module_list(&read("modules.builtin")),
+        builtin: {
+            let mut b = crate::hardware::parse_module_list(&read("modules.builtin"));
+            b.extend(crate::hardware::parse_builtin_modinfo(
+                &fs::read(dir.join("modules.builtin.modinfo")).unwrap_or_default(),
+            ));
+            b
+        },
         aliases,
         firmware,
         dtbs,
@@ -1460,6 +1470,7 @@ garbage
             "usr/lib/modules/6.17.1/modules.alias",
             "usr/lib/modules/6.17.1/modules.builtin.alias",
             "usr/lib/modules/6.17.1/modules.builtin",
+            "usr/lib/modules/6.17.1/modules.builtin.modinfo",
             "usr/lib/modules/6.17.1/devicetree",
             "usr/lib/modules/6.17.1/kernel/fs/xfs/xfs.ko.xz",
             // An arm64 kernel ships ~1500 of these, nested per vendor, and
@@ -1480,6 +1491,7 @@ garbage
                 "usr/lib/modules/6.17.1/modules.alias",
                 "usr/lib/modules/6.17.1/modules.builtin.alias",
                 "usr/lib/modules/6.17.1/modules.builtin",
+                "usr/lib/modules/6.17.1/modules.builtin.modinfo",
                 "usr/lib/modules/6.17.1/devicetree",
             ]
         );
@@ -1533,6 +1545,17 @@ garbage
             k.modules
         );
         assert!(k.builtin.contains("hid_generic"));
+        assert!(
+            !k.builtin.contains("acpi"),
+            "no modules.builtin.modinfo yet"
+        );
+        fs::write(
+            new.join("modules.builtin.modinfo"),
+            b"acpi.parm=ec_event_clearing:x\0",
+        )
+        .unwrap();
+        let k = read_target_kernel(root.path(), fw.clone(), &Default::default()).unwrap();
+        assert!(k.builtin.contains("acpi") && k.builtin.contains("hid_generic"));
         assert_eq!(k.aliases.len(), 2);
         assert_eq!(k.firmware, fw);
     }

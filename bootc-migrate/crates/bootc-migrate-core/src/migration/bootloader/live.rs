@@ -809,15 +809,15 @@ pub fn run_undo(state_path: &Path) -> Result<()> {
     )?;
     restore_optional(Path::new(RESYNC_HOOK_PATH), state.hook_before.as_deref())?;
     // The hook's binary copy goes with the hook, unless the hook restored
-    // above still runs it.
+    // above still runs it. The directory also holds the migration's rollback
+    // copy (`migration::rollback::ROLLBACK_BIN_DIR`), so only the hook's own
+    // file goes, and the directory only when nothing else is left in it.
     if !state
         .hook_before
         .as_deref()
         .is_some_and(|h| h.contains(HOOK_BINARY_DIR))
-        && let Err(e) = fs::remove_dir_all(HOOK_BINARY_DIR)
-        && e.kind() != std::io::ErrorKind::NotFound
     {
-        return Err(e).with_context(|| format!("removing {HOOK_BINARY_DIR}"));
+        remove_hook_binary(Path::new(HOOK_BINARY_DIR))?;
     }
     fs::remove_file(state_path).with_context(|| format!("removing {}", state_path.display()))?;
 
@@ -898,6 +898,32 @@ fn persist_hook_binary(dir: &Path) -> Result<std::path::PathBuf> {
     Ok(dest)
 }
 
+/// Remove the running binary's copy from `dir`, then `dir` if it is empty.
+fn remove_hook_binary(dir: &Path) -> Result<()> {
+    let exe = std::env::current_exe().context("locating the running binary")?;
+    if let Some(name) = exe.file_name() {
+        match fs::remove_file(dir.join(name)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("removing {}", dir.join(name).display()));
+            }
+        }
+    }
+    match fs::remove_dir(dir) {
+        Ok(()) => Ok(()),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e).with_context(|| format!("removing {}", dir.display())),
+    }
+}
+
 /// Install the executable kernel-install drop-in, with its own copy of the
 /// running binary under [`HOOK_BINARY_DIR`].
 pub fn install_resync_hook(entry_token: &str, title: &str) -> Result<()> {
@@ -921,6 +947,25 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn undo_removes_only_the_hook_binary() {
+        let dir = tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let own = bin.join(exe.file_name().unwrap());
+        fs::write(&own, "").unwrap();
+        fs::write(bin.join("rollback-copy"), "").unwrap();
+        remove_hook_binary(&bin).unwrap();
+        assert!(!own.exists());
+        assert!(bin.join("rollback-copy").exists(), "another copy is kept");
+        fs::remove_file(bin.join("rollback-copy")).unwrap();
+        fs::write(&own, "").unwrap();
+        remove_hook_binary(&bin).unwrap();
+        assert!(!bin.exists(), "an empty directory goes");
+        remove_hook_binary(&bin).unwrap();
+    }
 
     #[test]
     fn recorded_esp_is_used_only_while_it_is_mounted() {

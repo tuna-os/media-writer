@@ -2,8 +2,8 @@
 
 Bootsahi is the Apple Silicon (Asahi Linux) installer path for TunaOS-family
 bootc images — and anyone else's (Dakota, Bluefin, Bazzite). It is a
-macOS-driven install flow for M1/M2 Macs. The repository is
-`tuna-os/bootsahi`.
+macOS-driven install flow for M1/M2 Macs. This tree is the `macos/`
+directory of [`tuna-os/media-writer`](https://github.com/tuna-os/media-writer).
 
 <p align="center">
   <img src="docs/screenshots/walkthrough.gif"
@@ -40,6 +40,12 @@ by hand. CI does not generate it from harness results
 ([#70](https://github.com/tuna-os/bootc-installer-asahi/issues/70)). The
 harness sweep itself ([#41](https://github.com/tuna-os/bootc-installer-asahi/issues/41))
 produced the two verified entries above, and a maintainer closed it.
+
+The shipped app is **Escape Hatch**. After the welcome screen, the
+user picks one of two modes. **Install TunaOS on this Mac** is the Bootsahi
+flow that this page describes. **Write a USB installer** writes a qualified
+installer image to a stick through the shared helper. See
+[`macos-app/Bootsahi/README.md`](macos-app/Bootsahi/README.md) for both modes.
 
 <!-- hive-contribute-plea: donated-compute appeal, keep in sync across repos -->
 ## Contribute compute — no code needed

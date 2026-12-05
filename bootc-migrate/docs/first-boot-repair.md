@@ -13,6 +13,8 @@ The `CoreMigration` route (OSTree to composefs) and the `OstreeInstall` route
 - An identity manifest at `/var/lib/bootc-migrate/identity-manifest.tsv`.
   It records the owner, group, mode and modification time of each entry
   under the live `/var/home`. The migration writes it before the reboot.
+  On the `CoreMigration` route, the `/var` copy records the manifest in
+  the same pass. Thus the migration reads the tree one time only.
 - A copy of the bootc-migrate binary at `/etc/bootc-migrate/bootc-migrate-repair`.
   The target image does not include bootc-migrate.
 - The unit `bootc-migrate-repair-firstboot.service` and the marker
@@ -28,9 +30,30 @@ The unit runs after these units, if the migration staged them:
 - `bootc-migrate-cross-family-firstboot.service`
 - `bootc-migrate-verify-firstboot.service` (the verify probe)
 
-It runs before `systemd-user-sessions.service` and `display-manager.service`.
-It runs one time. Its last step removes the marker and the staged binary,
-also when a repair fails.
+It runs before `systemd-user-sessions.service` and `display-manager.service`,
+so the login screen comes after it. It stays before the login on purpose:
+
+- A desktop session that starts on a home that it cannot write to fails.
+  The `ownership` class is the fix for that.
+- After a login, the user changes files. The manifest has the times from
+  before the migration, so a repair after the login would set them back.
+
+The `ownership` class checks the manifest on several threads (8 by
+default; set `BOOTC_MIGRATE_REPAIR_JOBS` from 1 to 32 to change it).
+While it runs, the unit shows its progress on the boot splash
+(`plymouth display-message`) and on the console. An example is
+"File check after the system migration: 45% done. Do not turn off the
+computer." The journal also gets these lines.
+
+The unit has no time limit. A time limit would leave a part of the homes
+without a check.
+
+When the repair ends, it removes the marker and the staged binary, also when
+a class fails. If a reboot or a power loss stops it before the end, the
+marker stays and the repair starts again on the next boot. It counts each
+start in `/var/lib/bootc-migrate/repair-attempts`. After 3 starts that did not
+end, the next start gives up: the log shows `DISABLED`, and the unit does not
+start again.
 
 ## Classes that the repair fixes
 
@@ -63,6 +86,14 @@ The repair writes these files to `/var/lib/bootc-migrate/`:
 | `repair-result` | One line: `CLEAN`, `DISABLED <reason>`, or `REPAIRED <n> FAILED <n> REPORTED <n>` |
 | `repair-verify-before.json` | The verify report before the repair |
 | `repair-verify-after.json` | The verify report after the repair |
+| `repair-attempts` | The number of starts that did not end. The repair removes it when it ends. |
+
+The repair removes the identity manifest when the `ownership` class ends
+with `clean` or `repaired`. The manifest is the input of the repair only, and
+it can be larger than 1 GB. When the class fails, the manifest stays, so that
+you can compare the log with it. A `--dry-run` does not remove it. To remove
+it yourself after you examined a failure, run
+`sudo rm /var/lib/bootc-migrate/identity-manifest.tsv`.
 
 These files exist only when the verify probe is in the deployment.
 The repair runs the probe again after it applies the fixes. The log also lists

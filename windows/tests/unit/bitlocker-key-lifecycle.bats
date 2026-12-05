@@ -446,3 +446,32 @@ STUB
     [ "$(grep -c '^encrypt ' "$T/creds.log")" -eq 1 ]
     [[ "$output" == *"retried on the next boot"* ]]
 }
+
+# ── convert: source of a bridged folder whose Windows name differs (#73) ─────
+
+@test "convert finds the Windows source of a bind mount from findmnt's device[path] form" {
+    load_fn "$CONVERT" bridged_source_dir
+    export BITLK_MNT="$T/bitlk" WOOTC_HOST="$T/host"
+    mkdir -p "$WOOTC_HOST/Users/Docker/Music"
+    cat > "$STUBDIR/findmnt" <<'STUB'
+#!/bin/sh
+echo '/dev/sda3[/Users/Docker/Music]'
+STUB
+    chmod +x "$STUBDIR/findmnt"
+    PATH="$STUBDIR:$PATH" run bridged_source_dir /home/wootc/Music
+    [ "$status" -eq 0 ]
+    [ "$output" = "$WOOTC_HOST/Users/Docker/Music" ]
+}
+
+@test "convert finds a bridged source on the unlocked BitLocker volume" {
+    load_fn "$CONVERT" bridged_source_dir
+    export BITLK_MNT="$T/bitlk" WOOTC_HOST="$T/host"
+    mkdir -p "$WOOTC_HOST" "$BITLK_MNT/Users/Docker/Music"
+    cat > "$STUBDIR/findmnt" <<'STUB'
+#!/bin/sh
+echo '/dev/mapper/wootc-bitlk-1[/Users/Docker/Music]'
+STUB
+    chmod +x "$STUBDIR/findmnt"
+    PATH="$STUBDIR:$PATH" run bridged_source_dir /home/wootc/Music
+    [ "$output" = "$BITLK_MNT/Users/Docker/Music" ]
+}

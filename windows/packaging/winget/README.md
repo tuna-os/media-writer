@@ -6,7 +6,7 @@ manifests of the generic native setup installer, published as
 WinUI shell and its protected Go engine; it does not put a portable
 `wootc.exe` on PATH.
 
-`.github/workflows/winget-publish.yml` renders them for every **full** release.
+`.github/workflows/windows-winget-publish.yml` renders them for every **full** release.
 It skips pre-releases. It fills `{{VERSION}}` and `{{TAG}}` from the release
 tag, then waits for the native package workflow. Next, it uses the release's
 `wootc-Installer-Setup.exe` asset and computes `{{SHA256}}` from the published
@@ -33,7 +33,7 @@ The sign-off is recorded per brand in `app/branding/<brand>/blessing.json` —
 `winget.identifier`, `winget.namespaceOwner`, and `winget.identifierAgreed`.
 Nothing branded is submitted anywhere until that last flag is true, and
 `tests/unit/brand-blessings.bats` asserts no branded identifier appears in
-`winget-publish.yml` at all.
+`windows-winget-publish.yml` at all.
 
 `brand/*.yaml.in` are the templates for those packages, and
 `render-brand.sh` fills them from the brand's own `brand.json` and

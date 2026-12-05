@@ -39,7 +39,7 @@ below; the runner skips a lane when its executable is missing.
 | [just](https://just.systems/man/en/packages.html) | Follow the package instructions for your platform, or use `cargo install --locked just` with Rust installed. The repository does not pin a just version. | Recipe launcher; optional when invoking `bash tests/run.sh fast` directly |
 | [Bats](https://bats-core.readthedocs.io/en/stable/installation.html) | Debian/Ubuntu: `sudo apt-get install bats`; Fedora: `sudo dnf install bats`; macOS: `brew install bats-core`. No Bats minimum is pinned. | `bats tests/unit/*.bats` |
 | [Python 3](https://www.python.org/downloads/) | Debian/Ubuntu: `sudo apt-get install python3`; Fedora: `sudo dnf install python3`; macOS: `brew install python`. Use Python **3.11 or later** for the package consumer controls, as required by `ci.yml`; there is no single repository-wide Python pin. | Each `tests/unit/test_*.py`, directly, without pytest |
-| [Go](https://go.dev/doc/install) | Use the official installer/archive or your platform package manager. `app/go.mod` declares **1.26.0**; the fast CI job selects **1.27**. Use that CI toolchain to match CI, and honor each submodule's own `go.mod`. | `go test ./...` in `app`, `fisherman/tui`, and `fisherman/fisherman` |
+| [Go](https://go.dev/doc/install) | Use the official installer/archive or your platform package manager. `app/go.mod` declares **1.26.11**; the fast CI job selects **1.27**. Use that CI toolchain to match CI, and honor each submodule's own `go.mod`. | `go test ./...` in `app`, `fisherman/tui`, and `fisherman/fisherman` |
 | [PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell) | Follow the Linux, macOS, or Windows instructions and make **`pwsh`** available in Bash's `PATH`. Windows PowerShell's `powershell.exe` is not the runner's executable. No PowerShell version is pinned for this tier. | `tests/lint-ps1.ps1` and each `tests/unit/test-*.ps1` |
 
 The fixtures also use standard Unix tools such as `rsync`, `jq`, QEMU's
@@ -122,17 +122,17 @@ CI runners are shared by all tuna-os repositories, so a PR runs only the
 jobs that its change can affect:
 
 - Lint and the fast tier run on every PR.
-- The other jobs in `ci.yml` run only when the PR changes
+- The other jobs in `windows-ci.yml` run only when the PR changes
   their inputs. `.github/scripts/ci-scope.sh` holds the path map. A change to
   that script, to that workflow, or to `.github/actions/` runs all jobs.
-- `winui-preview.yml` packages one brand per PR. The brand changes with the
+- `windows-winui-preview.yml` packages one brand per PR. The brand changes with the
   run number. The PR also packages each brand whose `app/branding/<brand>/`
   it changes. Set the `WINUI_PREVIEW_BRANDS_PER_PR` repository variable to
   package more brands.
 
 A push to `main` uses the same path map on the pushed commits, so each
 commit that changes a job's inputs still gets its own run of that job (#363).
-A manual dispatch and a nightly schedule run all jobs. `winui-preview.yml`
+A manual dispatch and a nightly schedule run all jobs. `windows-winui-preview.yml`
 also packages all brands each night.
 
 Other workflows can also fail a pull request:
@@ -146,11 +146,11 @@ Other workflows can also fail a pull request:
   count in `windows/` is not the number in `windows/.ste-budget`. That budget
   only goes down: do not raise it to make a PR pass.
 - Some control workflows run only when a PR changes the files that they
-  check. For example, `native-rpc-capabilities.yml` runs for a change to
-  `app/serve.go`, and `offline-image-bundle.yml` runs for a change to
+  check. For example, `windows-native-rpc-capabilities.yml` runs for a change to
+  `app/serve.go`, and `windows-offline-image-bundle.yml` runs for a change to
   `payload/bundle/`. The `on.pull_request.paths` list in each workflow names
   its inputs. A change to the workflow file also runs it. To see each
-  workflow that a pull request can start, run
+  workflow that a pull request can start, run this from the repository root:
   `grep -l pull_request .github/workflows/*.yml`.
 
 ## Before opening a PR

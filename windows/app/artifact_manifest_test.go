@@ -95,6 +95,54 @@ func TestDownloadedManifestAuthentication(t *testing.T) {
 	}
 }
 
+// A media-writer release lists its app downloads in an unsigned
+// SHA256SUMS; the boot files are in the signed boot-SHA256SUMS. A
+// windows-release.yml release has only the signed SHA256SUMS.
+func TestDownloadedManifestPrefersTheBootManifest(t *testing.T) {
+	pub, key, _ := ed25519.GenerateKey(nil)
+	boot := []byte(strings.Repeat("b", 64) + "  deployer-vmlinuz\n")
+	apps := []byte(strings.Repeat("c", 64) + "  app-download-x64.msi\n")
+	hasBoot := true
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/boot-SHA256SUMS") && hasBoot:
+			_, _ = w.Write(boot)
+		case strings.HasSuffix(r.URL.Path, "/boot-SHA256SUMS.sig") && hasBoot:
+			_, _ = w.Write(artifactauth.Sign(key, boot))
+		case strings.HasSuffix(r.URL.Path, "/SHA256SUMS"):
+			_, _ = w.Write(apps)
+		case strings.HasSuffix(r.URL.Path, "/SHA256SUMS.sig") && !hasBoot:
+			_, _ = w.Write(artifactauth.Sign(key, apps))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	oldClient, oldBase, oldTag, oldKey := artifactClient, releasesBaseURL, releaseTag, artifactPublicKey
+	t.Cleanup(func() {
+		artifactClient, releasesBaseURL, releaseTag, artifactPublicKey = oldClient, oldBase, oldTag, oldKey
+	})
+	artifactClient = server.Client()
+	releasesBaseURL = server.URL + "/"
+	releaseTag = "media-writer-v0.4.0"
+	artifactPublicKey = hex.EncodeToString(pub)
+	sums, err := fetchArtifactChecksums(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sums["deployer-vmlinuz"]; !ok {
+		t.Fatalf("read the wrong manifest: %v", sums)
+	}
+	hasBoot = false
+	sums, err = fetchArtifactChecksums(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sums["app-download-x64.msi"]; !ok {
+		t.Fatalf("no fallback to the signed SHA256SUMS: %v", sums)
+	}
+}
+
 func TestInvalidLocalManifestDoesNotFallBackToNetwork(t *testing.T) {
 	calls := 0
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +214,9 @@ func TestReleaseWithdrawalDoesNotRevokeCachedSignedManifest(t *testing.T) {
 	if _, err := fetchArtifactChecksums(context.Background(), directory); err == nil {
 		t.Fatal("fresh fetch accepted withdrawn release")
 	}
-	if calls != 1 {
-		t.Fatalf("fresh manifest fetch made %d requests; want one refused request", calls)
+	// One refused request for each manifest name: boot-SHA256SUMS, then
+	// the SHA256SUMS fallback.
+	if calls != 2 {
+		t.Fatalf("fresh manifest fetch made %d requests; want one refused request per manifest name", calls)
 	}
 }

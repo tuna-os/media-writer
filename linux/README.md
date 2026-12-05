@@ -1,4 +1,4 @@
-# TunaOS Media Writer — Linux
+# Escape Hatch — Linux
 
 GTK4 + libadwaita app (Python 3 + PyGObject), shipped as a Flatpak bundle
 `TunaOS-Media-Writer-Linux-<arch>.flatpak` with app id `org.tunaos.MediaWriter`.
@@ -105,16 +105,23 @@ host's polkit agent asks for the administrator password.
 1. **Probe**: `bootc status --json`. bootc needs root on a booted bootc
    system, so a failure is retried as `pkexec bootc status --json`; a host
    without bootc fails both without a prompt, and a package host whose bootc
-   answers unprivileged with no `status.booted` gets no prompt either. A
-   non-zero exit or no `status.booted` shows "This computer runs a system
-   that cannot switch to TunaOS directly. Make a USB installer instead."
-   with a button to the write mode. A dismissed password prompt shows "Try
-   again" instead.
+   answers unprivileged with no `status.booted` gets no prompt either.
+   Without a booted deployment, the app asks the engine about the host:
+   `bootc-rebase rebase --target-image IMAGE --plan-json`, unprivileged and
+   offline. `"from": "package"` marks a package host (Fedora, Ubuntu,
+   Arch). It switches directly and keeps its old system as "Previous
+   system" ([`docs/migrators.md`](../docs/migrators.md), "Switch now,
+   keep"). Any other host shows "This computer runs a system that cannot
+   switch to TunaOS directly. Make a USB installer instead." with a button
+   to the write mode. A dismissed password prompt shows "Try again"
+   instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block, minus the one whose `imageRef` is the booted image.
    The best-proven entries come first: green on Windows, then verified on
    macOS, then the rest. The rest are in a separate "Experimental" group at
-   the end, and each one has an "Experimental" tag.
+   the end, and each one has an "Experimental" tag. A package host sees the
+   entries with `"backend": "ostree"` only: the engine has no direct route
+   from a package host to composefs.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan IMAGE` and
    `bootc-rebase rebase --target-image IMAGE --plan`. The page shows the
    verdict as a plain sentence. When the move can go ahead, a "What will
@@ -124,12 +131,19 @@ host's polkit agent asks for the administrator password.
    The scan reasons and the plan text are under "Technical details". The
    verdict is read from the scan's table: `scan --json` (bootc-migrate
    9803b28) does not carry it. Continue is disabled unless the verdict is
-   YES and the plan's `Route:` is implemented.
+   YES and the plan's `Route:` is implemented. On a package host, the dry
+   run `rebase --target-image IMAGE --dry-run --accept-cross-base` takes
+   the place of the scan. Its `Package host decision:` line gives the
+   verdict, and its REFUSED or WARNING lines give the reasons. The "What
+   will happen" list then adds that programs from the package manager do
+   not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE`, stdin
-   `/dev/null`. A progress bar shows four stages (check, download, install,
-   boot menu), which the app reads from the tool's output markers
-   (`Pulling`, `[phaseN]`, `[deploy]`, `Bootloader:`). stdout and stderr
+   `/dev/null`. A package host adds `--accept-cross-base`. No package moves
+   over on that route, so Ubuntu to Fedora loses nothing more. A progress
+   bar shows four stages (check, download, install, boot menu), which the
+   app reads from the tool's output markers (`Pulling`, `[phaseN]`,
+   `[deploy]`, `Bootloader:`, and `=== Step N/8` on a package host). stdout and stderr
    stream into a log under "Show details". Exit 0 offers "Restart now" and
    "Restart later" (`systemctl reboot` on the host, unprivileged through
    logind). The page also says that the current system stays in the boot
@@ -138,6 +152,22 @@ host's polkit agent asks for the administrator password.
    again"), network, and a dismissed password prompt. "Try again" checks
    the same system again. The last stderr line is under "Technical
    details". When the user quits during the move, the app asks first.
+6. **Go back**: after a package host switched, the app on the new system
+   offers the old system again. The probe runs `bootc-rebase status`,
+   unprivileged, on a booted bootc system. A `Rollback entry:` line means
+   that a "Previous system" entry exists, and `Migrated from:` gives its
+   name. The choose page then shows "Go back to NAME" above the offers.
+   The user confirms in a dialog, and the app runs `pkexec bootc-rebase
+   undo --reboot`. That command makes "Previous system" the default boot
+   entry and puts back the old firmware boot order. Then it restarts the
+   computer. The files in `/home` stay, because both systems use the same
+   `/home`. If the command fails, a message tells the user to pick "Previous
+   system" in the boot menu.
+   Under it, "Remove NAME" deletes the old system permanently. After a
+   confirmation dialog, the app runs `pkexec bootc-rebase commit --apply
+   --yes`. That command deletes the old system's own folders and its
+   "Previous system" boot entry. It keeps `/home` and every folder that the
+   new system still uses. Then the two rows go away.
 
 `bootc-rebase` is bundled as `/app/libexec/bootc-rebase` and run as
 `<app-path>/libexec/bootc-rebase`, `app-path` being the `[Instance]` key of

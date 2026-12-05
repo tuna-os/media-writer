@@ -111,12 +111,18 @@ write_files:
       [Service]
       ExecStart=-/usr/sbin/sshd -i
       StandardInput=socket
+      # Ubuntu's sshd needs /run/sshd, which only its own ssh units create.
+      RuntimeDirectory=sshd
+      RuntimeDirectoryPreserve=yes
 packages:
   - openssh-server
   - podman
   - $NETWORK_MANAGER_PACKAGE
 runcmd:
   - [bash, -c, 'systemctl disable --now sshd.service || systemctl disable --now ssh.service || true']
+  # Ubuntu's ssh.socket also listens on port 22; whichever unit wins the
+  # race at boot decides which sshd answers (run 47152888596).
+  - [bash, -c, 'systemctl disable --now ssh.socket 2>/dev/null || true']
   - [bash, -c, 'systemctl enable --now e2e-sshd.socket']
 EOF
 

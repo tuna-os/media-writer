@@ -3,9 +3,9 @@
 <p align="center"><strong>Goal: try Linux inside Windows, keep your work, and choose native boot later.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tuna-os/wootc/releases/latest"><img src="https://img.shields.io/github/v/release/tuna-os/wootc?label=release&color=2eb9df" alt="Latest release"></a>
-  <a href="https://github.com/tuna-os/wootc/actions/workflows/e2e-gui.yml"><img src="https://github.com/tuna-os/wootc/actions/workflows/e2e-gui.yml/badge.svg" alt="Nightly E2E"></a>
-  <a href="https://github.com/tuna-os/wootc/actions/workflows/ci.yml"><img src="https://github.com/tuna-os/wootc/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/tuna-os/media-writer/releases/latest"><img src="https://img.shields.io/github/v/release/tuna-os/media-writer?label=release&color=2eb9df" alt="Latest release"></a>
+  <a href="https://github.com/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml"><img src="https://github.com/tuna-os/media-writer/actions/workflows/windows-e2e-gui.yml/badge.svg" alt="Nightly E2E"></a>
+  <a href="https://github.com/tuna-os/media-writer/actions/workflows/windows-ci.yml"><img src="https://github.com/tuna-os/media-writer/actions/workflows/windows-ci.yml/badge.svg" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-GPL--2.0%20%2B%20MIT-blue" alt="License"></a>
 </p>
 
@@ -22,10 +22,15 @@
 ---
 
 wootc installs a real Linux desktop from a [bootc](https://github.com/containers/bootc)
-image into `root.disk`, a file beside your Windows files. The latest full release,
-`v0.1.0-alpha.2`, installs the native WinUI shell. Before the publish, this
-build installed from its GUI in a Windows 11 VM. Hardware, offline and soak acceptance remain open.
+image into `root.disk`, a file beside your Windows files. The native WinUI
+shell first shipped in `v0.1.0-alpha.2`. Before that publish, the build
+installed from its GUI in a Windows 11 VM. Hardware, offline and soak acceptance remain open.
 [Verification status](docs/status.md) distinguishes these builds and their limits.
+
+The first screen has two modes. **Move this PC** installs Linux beside
+Windows; this page covers that mode. **Write a USB installer** writes the
+qualified installer image to a USB stick through the shared helper; see
+[Write a USB installer](docs/winui-shell.md#write-a-usb-installer).
 
 The setup form asks for **a password**. The app suggests your username and
 computer name from your PC. It sizes the disk from available space. Encryption defaults to **No encryption**.
@@ -43,10 +48,11 @@ has the newest set from `main`.
 
 ## Get it
 
-**[⬇ Download TunaOS-Installer.exe](https://github.com/tuna-os/wootc/releases/latest/download/TunaOS-Installer.exe)**
-(70 MB) from the latest release, `v0.1.0-alpha.2`. It is the native setup for
-the WinUI shell and its engine. The engine downloads the boot files during
-the install, so this one file is enough. The native shell does not need WebView2.
+**[⬇ Download TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi)**
+from the latest [release](https://github.com/tuna-os/media-writer/releases/latest) of Escape Hatch (the name was TunaOS Media Writer until December 2026).
+The MSI installs the WinUI shell and its engine. The engine downloads the
+boot files during the install, so this one file is enough. The native shell
+does not need WebView2.
 
 Before you start:
 
@@ -59,7 +65,7 @@ Before you start:
 
 Steps:
 
-1. Open `TunaOS-Installer.exe`. It is not code-signed yet. If Windows shows
+1. Open `TunaOS-Media-Writer-Windows-x64.msi`. It is not code-signed yet. If Windows shows
    "Windows protected your PC", select **More info**, then **Run anyway**.
 2. Select **Yes** when Windows asks to allow changes. The installer needs
    administrator rights.
@@ -71,12 +77,12 @@ uninstaller can leave files or a start-up entry behind; see the
 [First steps](docs/getting-started.md) shows each Windows prompt. For a
 hardware trial, read the [manual test guide](docs/manual-testing.md) first.
 
-The same release has `wootc-Installer-Setup.exe` and the branded
-`Bazzite-Installer-Setup.exe`, `Bluefin-Installer-Setup.exe` and
-`Aurora-Installer-Setup.exe` on the
-[release page](https://github.com/tuna-os/wootc/releases/latest). Each setup is
+The last release in the old wootc repository, `v0.1.0-alpha.2`, has
+`wootc-Installer-Setup.exe` and the branded `Bazzite-Installer-Setup.exe`,
+`Bluefin-Installer-Setup.exe` and `Aurora-Installer-Setup.exe` on its
+[release page](https://github.com/tuna-os/wootc/releases). Each setup is
 also there under its earlier name, for example `Bluefin-Installer.exe`.
-The Wails build (`wootc-legacy.exe`, shipped once in `v0.1.0-alpha.2`) is removed from source (#346).
+The Wails build (`wootc-legacy.exe`, shipped once in `v0.1.0-alpha.2`) is removed from source ([#346](https://github.com/tuna-os/wootc/issues/346)).
 A branded build is not evidence of upstream endorsement; see
 [the approval record](docs/upstream-blessings.md). There is no winget package
 yet ([#221](https://github.com/tuna-os/wootc/issues/221)).
@@ -183,7 +189,7 @@ just check                             # shellcheck the harness
 
 See **[the contribution guide](CONTRIBUTING.md)**.
 Start with a red or unproven matrix cell or an incomplete milestone task
-on the [task boards](https://github.com/tuna-os/wootc/issues/210).
+on the [issue tracker](https://github.com/tuna-os/media-writer/issues).
 
 ## License
 
