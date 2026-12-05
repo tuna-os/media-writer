@@ -88,6 +88,19 @@ class TransactionTests(unittest.TestCase):
         for n in FILES:self.assertEqual((archive/n).read_bytes(),('old-'+n).encode())
         self.assertFalse((self.state/'pending.json').exists())
 
+    def test_rollback_archive_keeps_the_shape_windows_cleanup_proves(self):
+        # Windows uninstall (app/esp_cleanup.go signedChainArchiveClaims)
+        # removes an unclaimed archive only when it has exactly this shape.
+        with self.transaction() as tx:
+            self.assertTrue(tx.refresh(self.source,self.receipt,None,None,fixture_verify))
+        archives=list((self.esp/'EFI/wootc/archive').iterdir())
+        self.assertEqual(len(archives),1)
+        archive=archives[0]
+        self.assertEqual(sorted(p.name for p in archive.iterdir()),sorted(FILES+('hashes.json',)))
+        record=json.loads((archive/'hashes.json').read_text())
+        self.assertEqual(record,{n:t.digest(archive/n) for n in FILES})
+        self.assertEqual(archive.name,hashlib.sha256(json.dumps(record,sort_keys=True).encode()).hexdigest())
+
     def test_every_publication_failpoint_restores_entire_trio(self):
         for boundary in ['before-','after-']:
             for name in ('grubx64.efi','mmx64.efi','shimx64.efi'):
