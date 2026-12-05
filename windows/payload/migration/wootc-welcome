@@ -33,7 +33,7 @@ fi
 # No dashboard on this image: at least say hello and name the tools.
 if command -v notify-send >/dev/null 2>&1; then
     notify-send "Welcome to TunaOS" \
-        "Your Windows files are already in your home folders. Open 'Bring Over From Windows' any time to bring more — and Windows itself is one reboot away." \
+        "Your Windows files are already in your home folders. Open “Bring Over From Windows” to bring more. Windows is one restart away." \
         2>/dev/null || true
 fi
 exit 0

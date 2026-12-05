@@ -101,6 +101,7 @@ class Application(Adw.Application):
         quit_action.connect("activate", lambda *_: self.quit())
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Control>q"])
+        self.set_accels_for_action("window.close", ["<Control>w"])
 
     def do_activate(self) -> None:
         if self.window is not None:

@@ -22,7 +22,7 @@ from .migrate_controller import MigrateController
 from .modes import Mode, Modes
 
 _CSS = b"""
-.desktop-card { padding: 14px 16px; min-height: 64px; }
+.desktop-card { padding: 12px 18px; min-height: 64px; }
 flowboxchild { padding: 0; border-radius: 12px; }
 flowboxchild:selected { background: none; }
 flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_color; }
@@ -127,7 +127,13 @@ def _menu_button(*items: tuple[str, str]) -> Gtk.MenuButton:
     for label, action in items:
         menu.append(label, action)
     menu.append(strings.ABOUT, "app.about")
-    return Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True)
+    return Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
+                          tooltip_text=strings.MAIN_MENU)
+
+
+def _loading(title: str = "") -> Adw.StatusPage:
+    """A loading state: an AdwSpinner in place of the status icon."""
+    return Adw.StatusPage(title=title, paintable=Adw.SpinnerPaintable())
 
 
 def _expander(title: str, child: Gtk.Widget) -> Gtk.Expander:
@@ -143,7 +149,9 @@ def _start_button(modes: Modes) -> Gtk.Button:
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, flow: Flow, controller: Controller, modes: Modes,
                  migrate_flow: MigrateFlow, migrate_controller: MigrateController) -> None:
-        super().__init__(application=app, title=strings.APP_NAME, default_width=640, default_height=720)
+        # 360 x 294: the smallest size the GNOME HIG asks an app to fit.
+        super().__init__(application=app, title=strings.APP_NAME, default_width=640, default_height=720,
+                         width_request=360, height_request=294)
         self.flow = flow
         self.controller = controller
         self.modes = modes
@@ -194,7 +202,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- page construction -------------------------------------------
     def _build_start(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=36, margin_bottom=24,
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
         box.append(_label(strings.START_TITLE, "title-1"))
         group = Adw.PreferencesGroup()
@@ -219,9 +227,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _build_choose(self) -> Adw.NavigationPage:
         self.choose_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
 
-        spinner = Gtk.Spinner(spinning=True, width_request=32, height_request=32, halign=Gtk.Align.CENTER)
-        loading = Adw.StatusPage(title=strings.CATALOG_LOADING, child=spinner)
-        self.choose_stack.add_named(loading, "loading")
+        self.choose_stack.add_named(_loading(strings.CATALOG_LOADING), "loading")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
@@ -262,7 +268,7 @@ class MainWindow(Adw.ApplicationWindow):
         )
         self.no_drives_row = Adw.ActionRow(title=strings.NO_DRIVES_TITLE, subtitle=strings.NO_DRIVES_SUBTITLE)
         self.no_drives_row.add_prefix(Gtk.Image(icon_name="media-removable-symbolic"))
-        self.no_drives_row.add_suffix(Gtk.Spinner(spinning=True, valign=Gtk.Align.CENTER))
+        self.no_drives_row.add_suffix(Adw.Spinner(valign=Gtk.Align.CENTER))
         self.drives_group.add(self.no_drives_row)
         box.append(self.drives_group)
 
@@ -288,16 +294,21 @@ class MainWindow(Adw.ApplicationWindow):
         self.percent_label = _label("", "numeric", "dim-label")
         self.detail_label = _label("", "numeric")
         self.hint_label = _label("", "caption", "dim-label")
-        self.parts_box = Gtk.Box(spacing=18, halign=Gtk.Align.CENTER, margin_top=18)
+        # Wraps to a second line when the window is narrow or a translation is long.
+        self.parts_box = Adw.WrapBox(child_spacing=18, line_spacing=6,
+                                     halign=Gtk.Align.CENTER, margin_top=18)
         self.part_marks: dict[Part, Gtk.Stack] = {}
         self.part_items: dict[Part, Gtk.Box] = {}
         self.part_labels: dict[Part, Gtk.Label] = {}
         for part, text in _PART_LABELS.items():
             mark = Gtk.Stack()
             mark.add_css_class("stage-mark")
-            mark.add_named(_label("✓", "success", wrap=False), "done")
-            mark.add_named(_label("●", "accent", wrap=False), "now")
-            mark.add_named(_label("○", "dim-label", wrap=False), "todo")
+            # The marks are decoration: the label's accessible description
+            # carries the state for a screen reader.
+            for glyph, css, name in (("✓", "success", "done"), ("●", "accent", "now"), ("○", "dim-label", "todo")):
+                glyph_label = Gtk.Label(label=glyph, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+                glyph_label.add_css_class(css)
+                mark.add_named(glyph_label, name)
             label = _label(text, wrap=False)
             item = Gtk.Box(spacing=6)
             item.append(mark)
@@ -411,7 +422,7 @@ class MainWindow(Adw.ApplicationWindow):
             desktops = catalog.desktops_for(self.platform)
             self._desktop_ids = [d.id for d in desktops]
             for desktop in desktops:
-                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
                 card.add_css_class("card")
                 card.add_css_class("desktop-card")
                 card.append(_label(desktop.label, "heading", xalign=0))
@@ -493,7 +504,12 @@ class MainWindow(Adw.ApplicationWindow):
                 self.part_labels[part].add_css_class("heading")
             else:
                 self.part_labels[part].remove_css_class("heading")
-            item.set_tooltip_text(strings.PART_DONE if state == "done" else strings.PART_NOW if state == "now" else None)
+            state_text = strings.PART_DONE if state == "done" else strings.PART_NOW if state == "now" else None
+            item.set_tooltip_text(state_text)
+            if state_text:
+                self.part_labels[part].update_property([Gtk.AccessibleProperty.DESCRIPTION], [state_text])
+            else:
+                self.part_labels[part].reset_property(Gtk.AccessibleProperty.DESCRIPTION)
         self.cancel_button.set_sensitive(flow.stage is not Stage.CANCELLING)
 
     def _progress_detail(self) -> str:
@@ -739,8 +755,7 @@ class MigratePages:
     # -- page construction -------------------------------------------
     def _build_start(self) -> Adw.NavigationPage:
         self.start_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        spinner = Gtk.Spinner(spinning=True, width_request=32, height_request=32, halign=Gtk.Align.CENTER)
-        self.start_stack.add_named(Adw.StatusPage(title=strings.MIGRATE_PROBING, child=spinner), "probing")
+        self.start_stack.add_named(_loading(strings.MIGRATE_PROBING), "probing")
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
         self.write_instead_button = _pill(strings.MODE_WRITE, "suggested-action")
@@ -779,15 +794,14 @@ class MigratePages:
         box.append(self.experimental_group)
         self.start_stack.add_named(_scrolled(box), "choose")
 
-        page, header = _page("m-start", strings.MODE_MIGRATE, self.start_stack, can_pop=False)
+        page, header = _page("m-start", strings.MIGRATE_PAGE_TITLE, self.start_stack, can_pop=False)
         header.pack_start(_start_button(self.window.modes))
         header.pack_end(_menu_button())
         return page
 
     def _build_review(self) -> Adw.NavigationPage:
         self.review_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        spinner = Gtk.Spinner(spinning=True, width_request=32, height_request=32, halign=Gtk.Align.CENTER)
-        self.checking_status = Adw.StatusPage(child=spinner)
+        self.checking_status = _loading()
         self.review_stack.add_named(self.checking_status, "checking")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
@@ -822,7 +836,7 @@ class MigratePages:
         self.review_continue.set_margin_bottom(12)
         self.review_continue.connect("clicked", lambda *_: self.flow.proceed())
         self.review_title = Adw.WindowTitle()
-        page, header = _page("m-review", strings.MODE_MIGRATE, self.review_stack)
+        page, header = _page("m-review", strings.MIGRATE_PAGE_TITLE, self.review_stack)
         header.set_title_widget(self.review_title)
         self.review_page = page
         view: Adw.ToolbarView = page.get_child()
@@ -853,23 +867,23 @@ class MigratePages:
         box.append(self.running_label)
         self.running_bar = Gtk.ProgressBar(margin_top=18)
         box.append(self.running_bar)
-        stage_row = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
-        stage_row.append(Gtk.Spinner(spinning=True))
+        stage_row = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        stage_row.append(Adw.Spinner())
         self.running_stage = _label("", "numeric")
         stage_row.append(self.running_stage)
         box.append(stage_row)
         box.append(_label(strings.MIGRATE_RUNNING_HINT, "caption", "dim-label"))
         self.log_buffer = Gtk.TextBuffer()
         self.log_view = Gtk.TextView(buffer=self.log_buffer, editable=False, monospace=True,
-                                     wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=8, bottom_margin=8,
-                                     left_margin=8, right_margin=8)
+                                     wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=12, bottom_margin=12,
+                                     left_margin=12, right_margin=12)
         self._log_end = self.log_buffer.create_mark("end", self.log_buffer.get_end_iter(), False)
         scroller = Gtk.ScrolledWindow(child=self.log_view, vexpand=True, height_request=200, margin_top=6)
         scroller.add_css_class("card")
         self.log_expander = _expander(strings.SHOW_DETAILS, scroller)
         self.log_expander.set_margin_top(18)
         box.append(self.log_expander)
-        page, _header = _page("m-running", strings.MODE_MIGRATE, Adw.Clamp(maximum_size=600, child=box),
+        page, _header = _page("m-running", strings.MIGRATE_PAGE_TITLE, Adw.Clamp(maximum_size=600, child=box),
                               can_pop=False)
         return page
 
@@ -884,7 +898,7 @@ class MigratePages:
         self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", title=strings.MIGRATE_DONE_TITLE,
                                           child=buttons)
         self.done_status.add_css_class("done-page")
-        page, _header = _page("m-done", strings.MODE_MIGRATE, self.done_status, can_pop=False)
+        page, _header = _page("m-done", strings.MIGRATE_PAGE_TITLE, self.done_status, can_pop=False)
         return page
 
     def _build_failed(self) -> Adw.NavigationPage:
@@ -904,7 +918,7 @@ class MigratePages:
         self.failed_technical.set_margin_top(12)
         box.append(self.failed_technical)
         self.failed_status = Adw.StatusPage(icon_name="dialog-error-symbolic", child=box)
-        page, _header = _page("m-failed", strings.MODE_MIGRATE, self.failed_status, can_pop=False)
+        page, _header = _page("m-failed", strings.MIGRATE_PAGE_TITLE, self.failed_status, can_pop=False)
         return page
 
     # -- rendering ---------------------------------------------------

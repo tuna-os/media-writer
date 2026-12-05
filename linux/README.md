@@ -4,10 +4,10 @@ GTK4 + libadwaita app (Python 3 + PyGObject), shipped as a Flatpak bundle
 `TunaOS-Media-Writer-Linux-<arch>.flatpak` with app id `org.tunaos.MediaWriter`.
 Its start page offers two modes:
 
-- **Write a USB installer**: a front end for `tunaos-media-helper`
+- **Write a USB Installer**: a front end for `tunaos-media-helper`
   ([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)), which the Flatpak bundles
   together with its sibling engine `tunaos-media-engine`.
-- **Move this computer to TunaOS**: re-bases a running bootc system onto a
+- **Move This Computer to TunaOS**: re-bases a running bootc system onto a
   TunaOS image with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
 
@@ -27,7 +27,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
 | `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` parsing |
-| `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show details" |
+| `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
 | `tunaos_media_writer/udisks.py` | udisks2 over GDBus: hotplug, unmount/lock, `Block.OpenDevice` |
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
@@ -89,10 +89,10 @@ the stage: `download` is Download; `unpack`, `overlay`, `erofs`, `esp` and
 
 A `storage` error with `requiredBytes` and `availableBytes` gives the two
 amounts in GB. An `image-mismatch` error shows the helper's sentence and
-"Try again later, or choose a different system". Then "Choose a different
-system" is the main button.
+"Try again later, or choose a different system". Then "Choose a Different
+System" is the main button.
 
-A built ISO is kept for the session so "Try again" after a failed write does
+A built ISO is kept for the session so "Try Again" after a failed write does
 not rebuild; it is deleted on quit or when a different system is built.
 
 ## How moving this computer works
@@ -113,7 +113,7 @@ host's polkit agent asks for the administrator password.
    system" ([`docs/migrators.md`](../docs/migrators.md), "Switch now,
    keep"). Any other host shows "This computer runs a system that cannot
    switch to TunaOS directly. Make a USB installer instead." with a button
-   to the write mode. A dismissed password prompt shows "Try again"
+   to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
    `linux` platform block, minus the one whose `imageRef` is the booted image.
@@ -124,18 +124,18 @@ host's polkit agent asks for the administrator password.
    from a package host to composefs.
 3. **Check**, unprivileged and side by side: `bootc-rebase scan IMAGE` and
    `bootc-rebase rebase --target-image IMAGE --plan`. The page shows the
-   verdict as a plain sentence. When the move can go ahead, a "What will
-   happen" list follows. It tells the user that files, settings and Flathub
+   verdict as a plain sentence. When the move can go ahead, a "What Will
+   Happen" list follows. It tells the user that files, settings and Flathub
    apps stay. It also tells that a restart finishes the move, and that the
    current system stays in the boot menu.
-   The scan reasons and the plan text are under "Technical details". The
+   The scan reasons and the plan text are under "Technical Details". The
    verdict is read from the scan's table: `scan --json` (bootc-migrate
    9803b28) does not carry it. Continue is disabled unless the verdict is
    YES and the plan's `Route:` is implemented. On a package host, the dry
    run `rebase --target-image IMAGE --dry-run --accept-cross-base` takes
    the place of the scan. Its `Package host decision:` line gives the
    verdict, and its REFUSED or WARNING lines give the reasons. The "What
-   will happen" list then adds that programs from the package manager do
+   Will Happen" list then adds that programs from the package manager do
    not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
 5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE`, stdin
@@ -144,14 +144,14 @@ host's polkit agent asks for the administrator password.
    bar shows four stages (check, download, install, boot menu), which the
    app reads from the tool's output markers (`Pulling`, `[phaseN]`,
    `[deploy]`, `Bootloader:`, and `=== Step N/8` on a package host). stdout and stderr
-   stream into a log under "Show details". Exit 0 offers "Restart now" and
-   "Restart later" (`systemctl reboot` on the host, unprivileged through
+   stream into a log under "Show Details". Exit 0 offers "Restart Now" and
+   "Restart Later" (`systemctl reboot` on the host, unprivileged through
    logind). The page also says that the current system stays in the boot
    menu as the previous entry. Any other exit shows a plain reason and the
    next step. The app knows these reasons: no space ("Free up space and try
-   again"), network, and a dismissed password prompt. "Try again" checks
+   again"), network, and a dismissed password prompt. "Try Again" checks
    the same system again. The last stderr line is under "Technical
-   details". When the user quits during the move, the app asks first.
+   Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,
    unprivileged, on a booted bootc system. A `Rollback entry:` line means
