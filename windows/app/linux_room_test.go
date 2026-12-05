@@ -296,7 +296,7 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	var roomChecks int
 	refused := errors.New("room refused")
 	policy := installPolicy{
-		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
+		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true, ReplaceWindowsOffered: true},
 		systemInfo:    func() SystemInfo { return SystemInfo{} },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
@@ -312,6 +312,31 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	policy.checkRoom = nil
 	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil {
 		t.Fatal("replace-Windows plan accepted without a room check")
+	}
+}
+
+// "Replace Windows" is offered on no channel until the stages that use the
+// room exist (#35); only the E2E drive mode offers it, to keep it tested.
+func TestReplaceWindowsIsOfferedOnlyInDriveMode(t *testing.T) {
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		if supportPolicyFor(channel, Branding{}, false).ReplaceWindowsOffered {
+			t.Fatalf("%s offers Replace Windows to people", channel)
+		}
+		if !supportPolicyFor(channel, Branding{}, true).ReplaceWindowsOffered {
+			t.Fatalf("%s drive mode does not offer Replace Windows to the E2E", channel)
+		}
+	}
+	var roomChecks int
+	policy := installPolicy{
+		support:       supportPolicyFor("stable", Branding{}, false),
+		systemInfo:    func() SystemInfo { return SystemInfo{} },
+		checkPlatform: func(InstallConfig) error { return nil },
+		checkSpace:    func(context.Context, InstallConfig) error { return nil },
+		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
+		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+	}
+	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil || roomChecks != 0 {
+		t.Fatalf("a plan the policy does not offer was accepted: err=%v room checks=%d", err, roomChecks)
 	}
 }
 

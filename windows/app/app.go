@@ -279,11 +279,12 @@ func (a *App) shutdown(ctx context.Context) {
 // reads it to gate the UI to green-only scenarios (docs/RELEASING.md); the
 // backend enforces the same rules in StartInstall (defense in depth).
 type SupportPolicy struct {
-	Channel            string `json:"channel"`            // alpha | beta | stable
-	ExperimentalImages bool   `json:"experimentalImages"` // offer non-green images?
-	BitLockerSupported bool   `json:"bitlockerSupported"` // is the FDE path green yet? (#34)
-	CustomImageAllowed bool   `json:"customImageAllowed"` // arbitrary OCI ref?
-	Reason             string `json:"reason"`             // one-liner for the UI
+	Channel               string `json:"channel"`               // alpha | beta | stable
+	ExperimentalImages    bool   `json:"experimentalImages"`    // offer non-green images?
+	BitLockerSupported    bool   `json:"bitlockerSupported"`    // is the FDE path green yet? (#34)
+	CustomImageAllowed    bool   `json:"customImageAllowed"`    // arbitrary OCI ref?
+	ReplaceWindowsOffered bool   `json:"replaceWindowsOffered"` // offer "Replace Windows" (#35)?
+	Reason                string `json:"reason"`                // one-liner for the UI
 }
 
 // supportChannel resolves the active release channel. Default is the

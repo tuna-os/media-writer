@@ -339,6 +339,12 @@ public class SupportPolicy
     public bool CustomImageAllowed { get; set; }
 
     /// <summary>
+    /// offer "Replace Windows" (#35)?
+    /// </summary>
+    [JsonPropertyName("replaceWindowsOffered")]
+    public bool ReplaceWindowsOffered { get; set; }
+
+    /// <summary>
     /// one-liner for the UI
     /// </summary>
     [JsonPropertyName("reason")]

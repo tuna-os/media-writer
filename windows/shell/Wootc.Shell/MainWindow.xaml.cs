@@ -342,6 +342,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxEncryption.SelectedItem = LinuxEncryption.Items.OfType<Microsoft.UI.Xaml.Controls.ComboBoxItem>().Single(item => (string)item.Tag == observed.Encryption);
             LinuxWindowsLook.IsChecked = observed.WindowsLook;
             LinuxReplaceWindows.IsChecked = false;
+            // The engine offers "Replace Windows" only where its policy allows
+            // it (install_policy.go); it refuses the plan otherwise.
+            var replaceOffered = snapshot.Policy.ReplaceWindowsOffered ? Visibility.Visible : Visibility.Collapsed;
+            LinuxReplaceWindows.Visibility = replaceOffered;
+            LinuxReplaceWindowsDetail.Visibility = replaceOffered;
             RenderApps(observed);
             ConfigurationObservation.Text = $"Catalogue: {snapshot.CatalogueSource}; channel: {snapshot.Policy.Channel}; storage: {snapshot.StorageStatus}; installation authorization: unavailable";
             ConfigurationObservation.Visibility = Visibility.Visible;
