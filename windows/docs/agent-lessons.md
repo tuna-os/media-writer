@@ -929,11 +929,12 @@ Main nightly run 47529793442 (`bitlocker: on`) died in the deployer:
 "Could not find /wootc/disks/root.disk on any partition" with
 `/dev/sda3=BitLocker(skipped)`. Setup had put root.disk on C:.
 
-The ORAS pull of the pristine Windows snapshot failed (`PROTOCOL_ERROR`), so
-the run installed Windows from scratch. Device Encryption finished during that
-install. Setup then read C: as `FullyEncrypted` with protection `Off`. That is
-a clear-key volume: encrypted, with the key stored in the clear until a
-Microsoft account backs it up. Setup and the app both read only
+The ORAS pull of the base image failed (`PROTOCOL_ERROR`), so the run
+installed Windows from scratch. Device Encryption finished during that
+install. Setup then read C: as `FullyEncrypted` with protection `Off`.
+
+That is a clear-key volume: encrypted, with the key stored in the clear until
+a Microsoft account backs it up. Setup and the app both read only
 `ProtectionStatus`, so they called C: "off". Every earlier BitLocker nightly
 (46271521259 through 47277388285) restored a snapshot taken mid-encryption.
 Setup saw `encrypting` there and carved E:, so the gap never showed.
@@ -941,5 +942,5 @@ Setup saw `encrypting` there and carved E:, so the gap never showed.
 - **The conversion status decides.** Anything other than `FullyDecrypted` is
   ciphertext to Linux. `classifyBitLockerVolume` holds the rule for the app;
   `setup-wootc.ps1` mirrors it.
-- **A cache hit can hide a product path.** The snapshot pinned one Windows
-  state. A cache miss exercised the state real new laptops ship in.
+- **A cache hit can hide a product path.** The snapshot kept C: in one state.
+  A cache miss exercised the state real new laptops ship in.
