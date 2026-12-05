@@ -1,6 +1,6 @@
 # `tunaos-media-helper` protocol (version 1)
 
-The TunaOS Media Writer GUIs (macOS SwiftUI, Windows WinUI 3, Linux GTK4) never
+The Escape Hatch GUIs (macOS SwiftUI, Windows WinUI 3, Linux GTK4) never
 build or write anything themselves. They spawn `tunaos-media-helper`, a Go CLI
 in [`helper/`](./) that wraps the tacklebox engine (the same engine the
 browser WASM build and `purebuild` use), and read its events.
@@ -143,7 +143,7 @@ Error kinds with extra fields:
 
 ## Opening the app on a target
 
-The website opens a Media Writer on the image the visitor picked. That is a
+The website opens Escape Hatch on the image the visitor picked. That is a
 GUI contract, not a helper subcommand; all three apps implement it the same
 way.
 

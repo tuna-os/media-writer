@@ -48,7 +48,7 @@ postmarketOS and Alpine:
 > holds bootc-migrate in `bootc-migrate/`. Its tags for this tool are
 > `bootc-migrate-v<version>` (for example
 > `releases/download/bootc-migrate-v0.7.0/<asset>`). Its `releases/latest`
-> is the Media Writer, not this tool, so the commands below look up the newest
+> is Escape Hatch, not this tool, so the commands below look up the newest
 > `bootc-migrate-v*` tag. `gh release list -R tuna-os/media-writer | grep
 > bootc-migrate-v` lists them all. `tuna-os/bootc-migrate` keeps the releases
 > up to v0.6.0 under plain `v*` tags, for example

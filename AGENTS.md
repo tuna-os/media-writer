@@ -1,6 +1,6 @@
 # AGENTS.md: agent guide for tuna-os/media-writer
 
-TunaOS Media Writer is one repository for every way onto TunaOS: an app for each
+Escape Hatch is one repository for every way onto TunaOS: an app for each
 operating system, the browser ISO builder and the migration engine.
 [`README.md`](README.md) lists the directories and the status.
 
