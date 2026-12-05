@@ -199,14 +199,27 @@ if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
 # is exactly what the installer GUI offers. On a plaintext C: this is a no-op.
 $storageRoot = "C:"
 $blState = "off"
+$blDetail = "no BitLocker volume"
+# The conversion status decides, not the protection status (the app's
+# classifyBitLockerVolume uses the same rule). Windows 11 Device Encryption
+# leaves C: FullyEncrypted with protection Off until a Microsoft account backs
+# up the key. Linux still sees ciphertext there. Reading only ProtectionStatus
+# called that C: "off" and put root.disk on it (main nightly run 47529793442:
+# a fresh Windows install finished encrypting before setup ran, and the
+# deployer reported "/dev/sda3=BitLocker(skipped)").
 try {
     $bl = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
     if ($bl) {
-        if ($bl.VolumeStatus -eq 'EncryptionInProgress') { $blState = 'encrypting' }
-        elseif ($bl.ProtectionStatus -eq 'On') { $blState = 'on' }
+        $blDetail = "status=$($bl.VolumeStatus) protection=$($bl.ProtectionStatus) pct=$($bl.EncryptionPercentage)"
+        switch ([string]$bl.VolumeStatus) {
+            'FullyDecrypted' { if ($bl.ProtectionStatus -eq 'On') { $blState = 'on' } }
+            { $_ -in @('EncryptionInProgress', 'EncryptionPaused') } { $blState = 'encrypting' }
+            { $_ -in @('DecryptionInProgress', 'DecryptionPaused') } { $blState = 'decrypting' }
+            default { $blState = 'on' }
+        }
     }
 } catch { $blState = "off" }
-Write-Host "[wootc] C: BitLocker state: $blState"
+Write-Host "[wootc] C: BitLocker state: $blState ($blDetail)"
 
 if ($blState -ne 'off') {
     Write-Host "[wootc] C: is protected — creating an unencrypted volume for Linux (no decrypt)"

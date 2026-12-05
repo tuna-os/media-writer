@@ -33,20 +33,23 @@ func listDataPartitions() []DataPartition {
 	out, err := runPowerShellOutput(
 		`Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and $_.DriveLetter -ne 'C' } | ` +
 			`ForEach-Object { $b = (Get-BitLockerVolume -MountPoint ($_.DriveLetter + ':') -ErrorAction SilentlyContinue); ` +
-			`'{0}|{1}|{2}|{3}' -f $_.DriveLetter, $_.FileSystemLabel, [math]::Round($_.SizeRemaining/1GB,1), ` +
-			`($(if ($b -and $b.ProtectionStatus -eq 'On') {'1'} else {'0'})) }`)
+			`'{0}|{1}|{2}|{3}|{4}' -f $_.DriveLetter, $_.FileSystemLabel, [math]::Round($_.SizeRemaining/1GB,1), ` +
+			`$(if ($b) { $b.VolumeStatus } else { '' }), $(if ($b) { $b.ProtectionStatus } else { '' }) }`)
 	if err != nil {
 		return nil
 	}
 	var parts []DataPartition
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Split(strings.TrimSpace(line), "|")
-		if len(f) != 4 || f[0] == "" {
+		if len(f) != 5 || f[0] == "" {
 			continue
 		}
 		free, _ := strconv.ParseFloat(f[2], 64)
+		// A clear-key volume (FullyEncrypted, protection Off) is still
+		// ciphertext to Linux, so it is no home for root.disk.
 		parts = append(parts, DataPartition{
-			Letter: f[0], Label: f[1], FreeGB: free, Encrypted: f[3] == "1",
+			Letter: f[0], Label: f[1], FreeGB: free,
+			Encrypted: classifyBitLockerVolume(f[3], f[4]) != "off",
 		})
 	}
 	return parts
