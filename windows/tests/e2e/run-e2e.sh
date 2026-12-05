@@ -2502,7 +2502,8 @@ if (Test-Path $wootcDir) {
     $left = @(Get-ChildItem -LiteralPath $wootcDir -Recurse -Force)
     Write-Output ("WOOTCLEFTCOUNT=" + $left.Count)
     foreach ($item in ($left | Select-Object -First 50)) {
-        $rel = $item.FullName.Substring($wootcDir.Length).TrimStart("\").Replace("\", "/")
+        $backslash = [char]92
+        $rel = $item.FullName.Substring($wootcDir.Length).TrimStart($backslash).Replace([string]$backslash, "/")
         if ($item.PSIsContainer) { Write-Output ("WOOTCLEFT=" + $rel + "/") } else { Write-Output ("WOOTCLEFT=" + $rel + " (" + $item.Length + " bytes)") }
     }
 }
