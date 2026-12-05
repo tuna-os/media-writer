@@ -437,6 +437,12 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		}
 	}
 	if removeRoom {
+		// Once Linux runs from the room (stage 3), its partitions are the
+		// person's system: refuse before anything changes, unless they chose
+		// to remove Linux too.
+		if err := checkLinuxRoomGiveBack(roomReceipt, []string{drive, "C"}, opts.RemoveLinux); err != nil {
+			return err
+		}
 		// Verified and recorded before any file, boot entry or partition goes.
 		var err error
 		if roomDone, err = prepareLinuxRoomRemoval(roomReceipt); err != nil {
