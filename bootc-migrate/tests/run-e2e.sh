@@ -4133,17 +4133,24 @@ REPAIR_SABOTAGE
 # route, the new system has its own copy of the binary for `rollback`, and
 # the boot entry has the diagnostics that --debug-boot asked for.
 step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
-ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+# The copy is of the binary that ran the move: bootc-rebase in gui-migrate,
+# where the app runs it. The app passes no --debug-boot, so its boot entry
+# has no diagnostics to check.
+ssh $SSH_OPTS root@localhost "E2E_MODE='$E2E_MODE' bash -s" <<'STAGED_CHECK'
 set -e
 STATUS=$(/var/tmp/bootc-migrate status)
 echo "$STATUS" | sed 's/^/[status] /'
 echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+BIN=bootc-migrate
+[ "$E2E_MODE" = gui-migrate ] && BIN=bootc-rebase
 for V in /sysroot/state/os/default/var /var; do
-    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+    [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+"$V/lib/bootc-migrate/bin/$BIN" --version || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
-if [ -n "$ENTRY" ]; then
+if [ "$E2E_MODE" = gui-migrate ]; then
+    echo "NOTE: the app passes no --debug-boot; boot diagnostics not checked"
+elif [ -n "$ENTRY" ]; then
     grep -E '^options' "$ENTRY"
     grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
 else
@@ -4313,7 +4320,8 @@ if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
 fi
 journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
     echo "FAIL: the repair showed no progress"; exit 1; }
-test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || test -x /var/lib/bootc-migrate/bin/bootc-rebase \
+    || { echo "FAIL: no rollback copy (bootc-migrate or bootc-rebase) under /var/lib/bootc-migrate/bin"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 
