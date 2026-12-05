@@ -17,7 +17,8 @@ name: MSIX spike (Store package)
 #
 # The bundle is built for the tunaos brand: the reserved identity is the
 # TunaOS product's, whatever brand a fork later reserves for itself.
-# windows/docs/msix.md lists what this spike does not yet prove.
+# windows/docs/msix.md lists what this spike does not yet prove, and the
+# install job below runs the checklist items a hosted runner can do.
 
 on:
   pull_request:
@@ -146,3 +147,40 @@ jobs:
             windows/out/msix/EscapeHatch-dev.cer
             windows/out/msix-bundle/native-package.json
           if-no-files-found: error
+
+  # Installs the package this run built, on a clean hosted runner, and
+  # proves the automatable checklist items in windows/docs/msix.md:
+  # trust, install, identity, launch, the link scheme and removal. Each
+  # check prints PASS or FAIL, and a failure fails the job. The items a
+  # runner cannot do (UAC, the ESP and BCD path, a USB write, an update)
+  # print as "NOT RUN: manual checklist item N".
+  install:
+    name: Install, launch and remove the MSIX (hosted runner)
+    needs: msix
+    if: ${{ !inputs.store_package }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: windows/shell/packaging/msix
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: escapehatch-msix-spike
+          path: windows/out/spike
+      # Windows PowerShell: the Appx module is native there.
+      - name: Install, launch, activate and remove the package
+        shell: powershell
+        env:
+          SPIKE_VERSION: ${{ inputs.version || '0.0.0' }}
+        run: ./shell/packaging/msix/test-msix-install.ps1 -PackagePath out/spike/msix/EscapeHatch.msix -CertificatePath out/spike/msix/EscapeHatch-dev.cer -Version $env:SPIKE_VERSION
+      - name: Keep the shell crash events
+        if: failure()
+        shell: powershell
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-20)} -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in @('Application Error','.NET Runtime','Windows Error Reporting') -and $_.Message -match 'Wootc[.]Shell' } |
+            Select-Object -First 8 TimeCreated, ProviderName, Id, Message | Format-List
+          Get-WinEvent -LogName 'Microsoft-Windows-AppXDeploymentServer/Operational' -MaxEvents 30 -ErrorAction SilentlyContinue |
+            Where-Object { $_.LevelDisplayName -in @('Error','Warning') } | Select-Object TimeCreated, Id, Message | Format-List

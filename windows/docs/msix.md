@@ -7,9 +7,12 @@ package:
 - Package name: `EscapeHatch.EscapeHatch`
 - Publisher: `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`
 
-The package is a spike. No test has proven it yet. No person has
-installed it on a test machine yet, and the Store has not accepted it. The MSI and the
-setup program stay the packages that persons install today.
+The package is a spike. On 2026-12-05, no person had installed it on a
+test machine, and the Store had not accepted it. On the same day, a
+hosted runner installed, started and removed it in run
+[47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The [test checklist](#test-checklist) gives the status of each
+step. The MSI and the setup program stay the packages that persons
+install today.
 
 ## What the package holds
 
@@ -63,6 +66,76 @@ Trust the `.cer` file on the test machine before you install the
 package. That certificate is for tests only. It must never ship. The
 Store signs the package that it gives to users, so the submitted
 package needs no certificate from this repository.
+
+## Test checklist
+
+The package must pass all eight steps before the Store submission. Use
+a clean Windows 11 VM, and make a snapshot first: the app changes disk
+partitions.
+
+The install job of the workflow does the steps that a hosted runner can
+do. The script is `shell/packaging/msix/test-msix-install.ps1`. It writes
+one `PASS`, `FAIL` or `NOT RUN` line for each check, and each line names
+its step. A step that the runner cannot do prints `NOT RUN: manual
+checklist item N`.
+
+Each status below is "proven", "unproven" or "not run". A status is
+"proven" only when a run id shows it.
+
+1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
+   Machine, Trusted People. Install the package with
+   `Add-AppxPackage .\EscapeHatch.msix`. The package must show in
+   Settings, Apps, with the name Escape Hatch and the publisher
+   `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`.
+   - Trust, install and the identity on a hosted runner: proven, run
+     [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The family name is
+     `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
+   - The entry in Settings, Apps: not run.
+2. **Start.** Start the app from the Start menu. The app window must
+   open, and no engine process must start. The app must find
+   `native-package.json` and `Branding\brand.json` in the package folder.
+   - Start, window and no engine process on a hosted runner: proven,
+     run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner starts the app
+     through its application id, not the Start menu.
+   - The app reads its bundle files: not run.
+3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
+   from a browser. The app must open with the link as its argument. The
+   MSI gives the same result through its registry entry.
+   - The link on a hosted runner (no browser): proven, run
+     [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). Windows gives the app the
+     link as `tunaos-media-writer://build/?target=...`, with a slash
+     after `build`. The app accepts that form.
+   - The link from a browser: not run.
+4. **Engine as administrator.** Start a move. The UAC prompt for
+   `wootc-engine.exe` must show. The engine must run as administrator
+   from the package folder under `WindowsApps`. This step tests
+   `allowElevation`.
+   - Not run. A hosted runner has no person to accept UAC, and the
+     engine changes disks.
+5. **ESP and BCD.** Let the move write the boot files. The engine must
+   write its state to `C:\wootc`. It must write the ESP entries and add
+   the one-time BCD entry. The build without a package does the same.
+   Restart. The
+   computer must start the deployer one time, and then Windows again.
+   - Not run. This step needs a disposable disk and restarts.
+6. **USB write.** In the USB installer mode, select a disposable USB
+   device. The helper must ask for administrator rights, download the
+   image and write the device. The device must start a test computer.
+   - Not run. This step needs a USB device.
+7. **Removal.** Remove the package in Settings. The package folder and
+   the link scheme must go. `C:\wootc` stays: the uninstall flow of the
+   app removes it, as for the MSI. Run that flow before you remove the
+   package, and make sure that `C:\wootc` is gone.
+   - Removal, the package folder and the link scheme on a hosted
+     runner: proven, run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner
+     removes the package with `Remove-AppxPackage`, not in Settings.
+   - The uninstall flow of the app: not run.
+8. **Update.** Build the package with a higher version. Install it over
+   the package from step 1. Look at the recovery tasks that the engine
+   registered in step 5, and record their path. This step must fail
+   today. See [Updates and the recovery
+   tasks](#open-problems) under "Open problems".
+   - Not run. This step needs the recovery tasks from step 5.
 
 ## The package in a release
 
