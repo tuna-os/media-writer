@@ -135,6 +135,13 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
   entries of the copy. Then it gives each copy a new UUID. The record is
   `\wootc\install\linux-graduation.json`, with the state `copying`,
   "failed" or "graduated". The log is `linux-graduation.log`.
+- Each copy keeps the filesystem of its source. Yellowfin has an ext4 `/boot`
+  and an xfs root. For ext4, the Phase 2 overlay brings the e2fsprogs of the
+  image. A missing UUID tool stops the move before it writes.
+- Each file of the move in `\wootc\install` gets the security descriptor of
+  `state.json`, which Windows made. Without it, Windows refuses the whole
+  folder (run 47502546559).
+- A refusal also goes into the record, with the state `refused` and the reason.
 - After a power loss, the record stays at `copying`. The next Phase 2
   boot clears the partial copy before it mounts root.
 - `wootc-esp-sync` adds a native entry (`EFI/wootc/native-*`, root on the
