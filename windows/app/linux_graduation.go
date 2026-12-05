@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -145,4 +146,35 @@ func grubEnvBlock(vars [][2]string) ([]byte, error) {
 func grubConfigCanGraduate(cfg string) bool {
 	return strings.Contains(cfg, wootcGrubOwnership) && strings.Contains(cfg, grubGraduationHook) &&
 		strings.Contains(cfg, "${wootc_graduate_args}")
+}
+
+// espMenusCanGraduate checks the wootc menus of the ESP, keyed by path. Only
+// a Phase 2 menu (one that boots /EFI/wootc/phase2-vmlinuz) can carry the
+// move, and each one must have the hook: an older Phase 2 menu would boot
+// Phase 2 without the move, and the arming would look done. A wootc menu
+// without a Phase 2 entry is an old deployer menu that the installed system
+// does not boot through: Phase 1 also writes one to EFI/redhat, and after the
+// first Phase 2 boot the signed chain may live under the image's own vendor
+// (EFI/almalinux for yellowfin). Such a menu is ignored.
+func espMenusCanGraduate(menus map[string]string) error {
+	paths := make([]string, 0, len(menus))
+	for p := range menus {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	phase2 := 0
+	for _, p := range paths {
+		cfg := menus[p]
+		if !strings.Contains(cfg, wootcGrubOwnership) || !strings.Contains(cfg, "/EFI/wootc/phase2-vmlinuz") {
+			continue
+		}
+		phase2++
+		if !grubConfigCanGraduate(cfg) {
+			return fmt.Errorf("the boot menu at %s cannot move Linux yet. Start Linux once, then try again", p)
+		}
+	}
+	if phase2 == 0 {
+		return fmt.Errorf("no Linux boot menu of %s was found on the EFI system partition", productName())
+	}
+	return nil
 }

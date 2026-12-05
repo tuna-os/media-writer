@@ -163,3 +163,32 @@ func TestHeadlessGraduateArmsAndReports(t *testing.T) {
 		t.Fatalf("a bad flag exited %d", code)
 	}
 }
+
+// Run 47490322031 (yellowfin): after the first Phase 2 boot the Phase 2 menu
+// lives in EFI/almalinux, EFI/fedora and EFI/wootc, and EFI/redhat still holds
+// the Phase 1 deployer menu with the wootc marker. Arming must look at the
+// Phase 2 menus only.
+func TestArmingChecksThePhase2MenusUnderAnyVendor(t *testing.T) {
+	phase2 := "# wootc Phase 2 - boot installed system from root disk (auto-synced)\nset default=0\n" + grubGraduationHook +
+		"\nmenuentry \"wootc Linux\" {\n    linux /EFI/wootc/phase2-vmlinuz root=UUID=x ${wootc_graduate_args}\n}\n"
+	deployer := "# wootc deployer\nmenuentry \"Install\" {\n    linux /EFI/wootc/deployer-vmlinuz\n}\n"
+	menus := map[string]string{
+		`E:\EFI\almalinux\grub.cfg`: phase2,
+		`E:\EFI\fedora\grub.cfg`:    phase2,
+		`E:\EFI\wootc\grub.cfg`:     phase2,
+		`E:\EFI\redhat\grub.cfg`:    deployer,
+		`E:\EFI\Microsoft\grub.cfg`: "menuentry \"other\" {}\n",
+	}
+	if err := espMenusCanGraduate(menus); err != nil {
+		t.Fatalf("the almalinux layout was refused: %v", err)
+	}
+	old := strings.Replace(phase2, " ${wootc_graduate_args}", "", 1)
+	old = strings.Replace(old, grubGraduationHook, "", 1)
+	menus[`E:\EFI\almalinux\grub.cfg`] = old
+	if err := espMenusCanGraduate(menus); err == nil || !strings.Contains(err.Error(), "almalinux") {
+		t.Fatalf("an old Phase 2 menu under EFI/almalinux was accepted: %v", err)
+	}
+	if err := espMenusCanGraduate(map[string]string{`E:\EFI\redhat\grub.cfg`: deployer}); err == nil {
+		t.Fatal("a deployer menu alone was accepted")
+	}
+}
