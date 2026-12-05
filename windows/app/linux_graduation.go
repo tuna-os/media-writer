@@ -34,6 +34,12 @@ const (
 	linuxGraduationRecordName = "linux-graduation.json"
 	linuxGraduationLogName    = "linux-graduation.log"
 	linuxGraduationArmedMark  = ".graduation"
+	// linuxGraduatedMark beside the ProgramData room receipt records that
+	// Windows saw the room hold a graduated system. From then on the native
+	// root may have grown (bootc-generic-growpart, run 47532598187), so the
+	// room checks accept a larger root (Get-WootcLinuxRoomLocation
+	// -AllowGrowth). Windows writes it before uninstall deletes the record.
+	linuxGraduatedMark = ".graduated"
 	// grubGraduationHook is in every wootc grub.cfg that can run the move
 	// (payload/migration/wootc-esp-sync, payload/deployer/deploy.sh).
 	grubGraduationHook = "load_env -f /EFI/wootc/grubenv wootc_graduate"
@@ -182,4 +188,33 @@ func espMenusCanGraduate(menus map[string]string) error {
 		return fmt.Errorf("no Linux boot menu of %s was found on the EFI system partition", productName())
 	}
 	return nil
+}
+
+// recordShowsGraduated reports whether linux-graduation.json says the room's
+// own partitions hold a graduated system.
+func recordShowsGraduated(room LinuxRoomReceipt, record []byte) bool {
+	r, err := decodeLinuxGraduationRecord(record)
+	return err == nil && r.State == "graduated" &&
+		r.BootPartitionGUID == room.BootPartitionGUID && r.RootPartitionGUID == room.RootPartitionGUID
+}
+
+// linuxRoomLocationCall and linuxRoomRemovalCall are the PowerShell calls of
+// the room checks. The size may grow only for a graduated room.
+func linuxRoomLocationCall(allowGrowth bool) string {
+	call := "$location = Get-WootcLinuxRoomLocation -Receipt $receipt"
+	if allowGrowth {
+		call += " -AllowGrowth"
+	}
+	return call
+}
+
+func linuxRoomRemovalCall(deferExtension, allowGrowth bool) string {
+	call := "Remove-WootcLinuxRoom -Receipt $receipt -ExplicitRemoval -AllowAbsent"
+	if deferExtension {
+		call += " -DeferExtension"
+	}
+	if allowGrowth {
+		call += " -AllowGrowth"
+	}
+	return call
 }

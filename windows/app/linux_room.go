@@ -185,7 +185,7 @@ func finalizeLinuxRoomRemoval(path string, receipt LinuxRoomReceipt, read func(s
 	} else if complete != receipt {
 		return fmt.Errorf("Linux room completion receipt does not match creation identity")
 	}
-	for _, suffix := range []string{".removal", ".deleted", linuxGraduationArmedMark, ""} {
+	for _, suffix := range []string{".removal", ".deleted", linuxGraduationArmedMark, linuxGraduatedMark, ""} {
 		if err := remove(path + suffix); err != nil && !os.IsNotExist(err) {
 			return err
 		}
