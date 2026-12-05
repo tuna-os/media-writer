@@ -12,9 +12,11 @@
 #   4. starts Linux again: the menu now boots the native entry, so root must
 #      be the room's root partition, with no loop= and no root.disk attached;
 #   5. returns to Windows, where uninstall -remove-partition must refuse to
-#      delete the partitions that now hold Linux, and leave both in place.
+#      delete the partitions that now hold Linux, and leave both in place;
+#   6. and a plain uninstall must refuse too and keep the boot entry and the
+#      native kernel, or Linux would no longer start.
 # Records linux-graduated, linux-graduated-windows-return, linux-native-boot
-# and linux-room-kept. Returns non-zero only when Windows could not be
+# linux-room-kept and linux-uninstall-kept. Returns non-zero only when Windows could not be
 # brought back; every other failure is a recorded product failure.
 #
 # Callers provide the run's QGA helpers, the result API, ARTIFACT_DIR,
@@ -198,5 +200,30 @@ PY
         product_pass linux-room-kept "Replace Windows: uninstall refused to delete the partitions that hold Linux, and both remain"
     else
         product_fail "Replace Windows: after the refused uninstall the partitions or their receipt are not all there"
+    fi
+
+    # 6. A plain uninstall (no -remove-partition) would delete the boot entry
+    #    and EFI\wootc that start this Linux. It must refuse the same way and
+    #    leave both in place, so Linux still starts.
+    step "Replace Windows: a plain uninstall must not stop Linux from starting..."
+    # shellcheck disable=SC2016  # PowerShell variables
+    out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"; Write-Output ("EXIT=" + $LASTEXITCODE)' 2>&1 || true)
+    printf '%s\n' "$out" | tail -4 | sed 's/^/    uninstall: /'
+    if ! printf '%s' "$out" | tr -d '\r' | grep -qx 'EXIT=3'; then
+        product_fail "Replace Windows: a plain uninstall did not refuse while Linux runs from the space (exit 3)"
+        return 0
+    fi
+    # shellcheck disable=SC2016  # PowerShell variables
+    out=$(qga_powershell '$fw = (& bcdedit.exe /enum firmware | Out-String)
+$sysDisk = (Get-Partition -DriveLetter C).DiskNumber
+$p = Get-Partition -DiskNumber $sysDisk | Where-Object { $_.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}" } | Select-Object -First 1
+$path = ($p.AccessPaths | Where-Object { $_ -like "\\?\Volume*" } | Select-Object -First 1)
+Write-Output ("ENTRY=" + [bool]($fw -match [regex]::Escape("'"$guid"'")))
+Write-Output ("NATIVE=" + [IO.File]::Exists([string]$path + "EFI\wootc\native-vmlinuz"))' 2>&1 | tr -d '\r' || true)
+    printf '%s\n' "$out" | grep -E '^(ENTRY|NATIVE)=' | sed 's/^/    boot: /'
+    if printf '%s' "$out" | grep -qx 'ENTRY=True' && printf '%s' "$out" | grep -qx 'NATIVE=True'; then
+        product_pass linux-uninstall-kept "Replace Windows: a plain uninstall refused, and the boot entry and the native kernel remain"
+    else
+        product_fail "Replace Windows: after the refused plain uninstall the boot entry or the native kernel is gone"
     fi
 }
