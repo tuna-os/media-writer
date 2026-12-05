@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -213,5 +214,24 @@ func TestWallpaperSources(t *testing.T) {
 	got[0] = "mutated"
 	if WallpaperSources()[0] == "mutated" {
 		t.Error("WallpaperSources() returned the package's own slice")
+	}
+}
+
+// The Linux side (wootc_import_safety.py wallpapers) reads these keys.
+func TestLook_WallpapersEncoding(t *testing.T) {
+	got, err := json.Marshal(Look{Wallpapers: []Wallpaper{{File: "beach-0123456789ab.png", Name: "beach", Source: "history"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back map[string][]map[string]string
+	if err := json.Unmarshal(got, &back); err != nil {
+		t.Fatal(err)
+	}
+	w := back["wallpapers"]
+	if len(w) != 1 || w[0]["file"] != "beach-0123456789ab.png" || w[0]["name"] != "beach" || w[0]["source"] != "history" {
+		t.Errorf("Look.Wallpapers encodes as %s", got)
+	}
+	if WallpapersDir == "" || strings.ContainsAny(WallpapersDir, `/\.`) {
+		t.Errorf("WallpapersDir %q must be one plain folder name", WallpapersDir)
 	}
 }

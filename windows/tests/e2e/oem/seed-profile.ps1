@@ -66,6 +66,10 @@ function Write-TextFile([string]$Path, [string]$Content, [string]$Encoding = "UT
 $docsDir = "$userProfile\Documents"
 $picsDir = "$userProfile\Pictures"
 $wallpaper = "$picsDir\wootc-e2e-wallpaper.jpg"
+# Extra user-added wallpapers (collectLook gathers them for the Linux
+# picker): one in the recent-wallpaper history, one in a custom theme pack.
+$historyWallpaper = "$picsDir\wootc-e2e-history.png"
+$themeWallpaper = "$userProfile\AppData\Local\Microsoft\Windows\Themes\wootc-e2e\DesktopBackground\wootc-e2e-theme.jpg"
 $downDir = "$userProfile\Downloads"
 $musicDir = "$userProfile\Music"
 $videoDir = "$userProfile\Videos"
@@ -448,6 +452,7 @@ if ($IncludeRegistry) {
         Set-RegValue $themeKey "SystemUsesLightTheme" 0 "DWord"
         Set-RegValue "$hkcu\Software\Microsoft\Windows\DWM" "ColorizationColor" ([int32]-991548094) "DWord"
         Set-RegValue "$hkcu\Control Panel\Desktop" "WallPaper" $wallpaper
+        Set-RegValue "$hkcu\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers" "BackgroundHistoryPath1" $historyWallpaper
         Set-RegValue "$hkcu\Control Panel\International\User Profile" "Languages" ([string[]]@("de-DE", "en-US")) "MultiString"
         Set-RegValue "$hkcu\Control Panel\International\User Profile\de-DE" "0407:00000407" 1 "DWord"
         # The user's default printer (per-user; Windows would otherwise pick
@@ -561,6 +566,8 @@ Get-ChildItem -LiteralPath (Split-Path -Parent $picture) -ErrorAction SilentlyCo
     Where-Object { $_.Extension -in @(".png", ".jpg", ".jpeg", ".bmp") } | Remove-Item -Force
 Write-Image $picture 192 192 ([System.Drawing.Imaging.ImageFormat]::Png)
 Write-Image $wallpaper 640 360 ([System.Drawing.Imaging.ImageFormat]::Jpeg)
+Write-Image $historyWallpaper 320 180 ([System.Drawing.Imaging.ImageFormat]::Png)
+Write-Image $themeWallpaper 320 180 ([System.Drawing.Imaging.ImageFormat]::Jpeg)
 # collectLook prefers the rendered TranscodedWallpaper over the WallPaper
 # value; make both the seeded image. Windows re-renders TranscodedWallpaper
 # from the WallPaper value at the user's next logon, so the harness re-hashes
@@ -595,6 +602,8 @@ Add-Row "chrome" "$chromeUserData\History"
 Add-Row "edge" "$edgeUserData\Bookmarks"
 foreach ($f in @("places.sqlite", "logins.json", "prefs.js", "extensions.json")) { Add-Row "firefox" "$firefoxProfileDir\$f" }
 Add-Row "wallpaper" $transcoded
+Add-Row "wallpaper-extra" $historyWallpaper
+Add-Row "wallpaper-extra" $themeWallpaper
 Add-Row "ssh-pub" "$sshDir\id_ed25519.pub"
 Add-Row "ssh-config" "$sshDir\config"
 Add-Row "ssh-known-hosts" "$sshDir\known_hosts"

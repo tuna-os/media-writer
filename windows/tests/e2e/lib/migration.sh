@@ -206,6 +206,7 @@ migration_record() { # <phase label> <checker output>
                     product_fail "Migration ($label) $category: $message"
                 fi ;;
             SKIP) info "Migration ($label) skipped $category: $message" ;;
+            ADVISORY) info "Migration ($label) advisory $category: $message" ;;
         esac
     done < <(printf '%s\n' "$output" | grep $'^RESULT\t')
     if ! printf '%s\n' "$output" | grep -qx 'MIGRATION_CHECK_DONE'; then

@@ -290,6 +290,39 @@ class Look(unittest.TestCase):
         self.assertEqual(self.verdict(self.rendered)[0], "FAIL")
         self.assertEqual(self.verdict("")[2], "no wallpaper was collected")
 
+class WallpaperGallery(unittest.TestCase):
+    """The advisory wallpaper-gallery check: PASS or ADVISORY, never FAIL."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.image = os.path.join(self.home, ".local/share/backgrounds/windows/a.png")
+        os.makedirs(os.path.dirname(self.image))
+        Path(self.image).write_bytes(b"seeded png")
+        self.rows = [{"category": "wallpaper-extra", "path": "Pictures/wootc-e2e-history.png",
+                      "size": 10, "sha256": check.sha256(self.image), "mtime": 0}]
+
+    def listing(self, *paths):
+        listing = os.path.join(self.home, ".local/share/gnome-background-properties/wootc-windows.xml")
+        os.makedirs(os.path.dirname(listing), exist_ok=True)
+        body = "".join(f"<wallpaper><filename>{p}</filename></wallpaper>" for p in paths)
+        Path(listing).write_text(f"<wallpapers>{body}</wallpapers>")
+
+    def verdicts(self, rows):
+        return [r[0] for r in results(check.check_wallpaper_gallery, rows, self.home)]
+
+    def test_listed_seeded_wallpaper_passes(self):
+        self.listing(self.image)
+        self.assertEqual(self.verdicts(self.rows), ["PASS"])
+
+    def test_missing_list_or_image_is_advisory_only(self):
+        self.assertEqual(self.verdicts(self.rows), ["ADVISORY"])
+        self.listing(os.path.join(self.home, "other.png"))
+        self.assertEqual(self.verdicts(self.rows), ["ADVISORY"])
+
+    def test_old_seed_without_extras_checks_nothing(self):
+        self.assertEqual(self.verdicts([]), [])
+
+
 class SuLogin(unittest.TestCase):
     """The PAM login runs su on a guest seeded in German (probe 44889931801)."""
 

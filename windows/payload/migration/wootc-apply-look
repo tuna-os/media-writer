@@ -318,6 +318,37 @@ apply_desktop_shortcuts() {
     return 0
 }
 
+# install_wallpapers <desktop> — put every wallpaper the user added on
+# Windows (slurp/wallpapers/, listed in slurp.json) where this desktop's
+# wallpaper picker lists them. The safe import library publishes them as new
+# user-owned files and writes GNOME's picker list; it never replaces a file
+# the user has. Non-fatal: the active wallpaper above is already set.
+install_wallpapers() {
+    local desktop="$1" base library=""
+    [[ -d "$SLURP_DIR/wallpapers" ]] || return 0
+    base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    for library in "$base/lib/wootc_import_safety.py" \
+        "$base/../lib/wootc/wootc_import_safety.py" \
+        /usr/lib/wootc/migration/lib/wootc_import_safety.py; do
+        [[ -f "$library" ]] && break
+        library=""
+    done
+    if [[ -z "$library" ]]; then
+        log "wallpapers: safe import library is not installed; skipped"
+        return 0
+    fi
+    if [[ "${WOOTC_DRYRUN:-0}" = "1" ]]; then
+        printf 'DRYRUN: import Windows wallpapers for %s from %s\n' "$desktop" "$SLURP_DIR"
+        return 0
+    fi
+    if python3 "$library" wallpapers --slurp "$SLURP_DIR" --desktop "$desktop" >/dev/null; then
+        log "wallpapers: Windows wallpapers added to the $desktop wallpaper picker"
+    else
+        log "non-fatal: wallpaper import failed (see ~/.config/wootc/look-wallpapers.json)"
+    fi
+    return 0
+}
+
 # apply_xfce was retired: XFCE is X11 and wootc targets Wayland+systemd only.
 # Supported look targets are GNOME, KDE Plasma, and niri (all Wayland).
 
@@ -347,9 +378,9 @@ EOF
 DE="${XDG_CURRENT_DESKTOP:-}"
 applied=""
 case "${DE,,}" in
-    *gnome*)          apply_gnome; apply_gnome_favorites; applied=gnome ;;
-    *kde*|*plasma*)   apply_kde;   apply_kde_favorites;   applied=kde ;;
-    *niri*)           apply_niri;  applied=niri ;;
+    *gnome*)          apply_gnome; apply_gnome_favorites; install_wallpapers gnome; applied=gnome ;;
+    *kde*|*plasma*)   apply_kde;   apply_kde_favorites;   install_wallpapers kde;   applied=kde ;;
+    *niri*)           apply_niri;  install_wallpapers niri; applied=niri ;;
     *xfce*)
         # XFCE is X11; wootc targets Wayland+systemd only (SPEC scope). The
         # apply_xfce mapping is retired — fall through to unsupported so we

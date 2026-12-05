@@ -41,8 +41,31 @@ type Look struct {
 	Timezone string `json:"timezone,omitempty"`
 	// Wallpaper is the wallpaper's file name inside BundleDir.
 	Wallpaper string `json:"wallpaper,omitempty"`
+	// Wallpapers are the wallpapers the user added on Windows (history,
+	// slideshow, custom themes, cached copies), each a file inside
+	// WallpapersDir. The current one is among them; Wallpaper stays the one
+	// to make active.
+	Wallpapers []Wallpaper `json:"wallpapers,omitempty"`
 	// WindowsTimeZoneID is the Windows time zone ID as Windows reported it.
 	WindowsTimeZoneID string `json:"windowsTimeZoneId,omitempty"`
+}
+
+// WallpapersDir is the directory, inside BundleDir, that holds the
+// user-added wallpapers Look.Wallpapers names.
+const WallpapersDir = "wallpapers"
+
+// Wallpaper is one user-added Windows wallpaper in WallpapersDir.
+type Wallpaper struct {
+	// File is the file name inside WallpapersDir: a plain name with a
+	// lower-case .jpg, .png, .bmp or .webp extension that matches the
+	// image's content.
+	File string `json:"file"`
+	// Name is the name to show in a wallpaper picker (the Windows file
+	// name without its extension).
+	Name string `json:"name"`
+	// Source says where Windows kept it: current, history, theme,
+	// slideshow or cached.
+	Source string `json:"source"`
 }
 
 // PinnedApp is one Windows shortcut resolved to its target executable.

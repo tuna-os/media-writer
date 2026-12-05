@@ -1,14 +1,19 @@
 name: MSIX spike (Store package)
 
-# SPIKE, not a release path. This workflow proves that the published bundle
-# — the same directory setup.iss and the MSI package — also packs as an
-# MSIX under the Store identity reserved for "Escape Hatch", and uploads
-# the package as a build artifact for a person to install on a test
-# machine. It publishes nothing: no release, no winget, no Store upload.
-# A publish still needs the owner's explicit OK per request (AGENTS.md),
-# and the Store re-signs what it distributes, so the artifact here is
-# signed with a one-run development certificate (build-msix.ps1) and is
-# only good for a machine that trusts that certificate.
+# This workflow proves that the published bundle — the same directory
+# setup.iss and the MSI package — also packs as an MSIX under the Store
+# identity reserved for "Escape Hatch".
+#
+# - Pull requests and a plain dispatch: the package is signed with a
+#   one-run development certificate (build-msix.ps1) and uploaded with its
+#   .cer for a person to install on a test machine. That certificate must
+#   never ship.
+# - store_package (release.yml calls it so): the package is unsigned, as
+#   Partner Center takes it, with no certificate; release.yml attaches it
+#   to the GitHub Release. The Store signs what it distributes.
+#
+# It never talks to the Store: the submission needs the owner's Partner
+# Center account, and a person does it (RELEASING.md).
 #
 # The bundle is built for the tunaos brand: the reserved identity is the
 # TunaOS product's, whatever brand a fork later reserves for itself.
@@ -28,6 +33,21 @@ on:
         description: 'Package version, X.Y.Z (stamped as X.Y.Z.0)'
         type: string
         default: '0.0.0'
+      store_package:
+        description: 'Build the unsigned package for Store submission (no development certificate)'
+        type: boolean
+        default: false
+  # release.yml calls this with store_package: true and attaches the
+  # unsigned EscapeHatch.msix to the GitHub Release. A person uploads it to
+  # Partner Center; this workflow never talks to the Store (RELEASING.md).
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: '0.0.0'
+      store_package:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -97,11 +117,28 @@ jobs:
         shell: pwsh
         run: ./shell/packaging/write-manifest.ps1 -PackageDirectory out/msix-bundle -BuildId '${{ github.sha }}' -BrandId tunaos
       - name: Pack and development-sign the MSIX
+        if: ${{ !inputs.store_package }}
         shell: pwsh
         env:
           SPIKE_VERSION: ${{ inputs.version || '0.0.0' }}
         run: ./shell/packaging/msix/build-msix.ps1 -BrandId tunaos -PackageDirectory out/msix-bundle -OutputDirectory out/msix -Version $env:SPIKE_VERSION -FileName EscapeHatch.msix
+      - name: Pack the unsigned MSIX for Store submission
+        if: ${{ inputs.store_package }}
+        shell: pwsh
+        env:
+          SPIKE_VERSION: ${{ inputs.version || '0.0.0' }}
+        run: |
+          ./shell/packaging/msix/build-msix.ps1 -BrandId tunaos -PackageDirectory out/msix-bundle -OutputDirectory out/msix -Version $env:SPIKE_VERSION -FileName EscapeHatch.msix -Unsigned
+          if (Get-ChildItem out/msix -Filter '*.cer') { throw 'A Store package must not come with a certificate' }
+      # The name matches release.yml's TunaOS-Media-Writer-* download.
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ inputs.store_package }}
+        with:
+          name: TunaOS-Media-Writer-Windows-x64-msix
+          path: windows/out/msix/EscapeHatch.msix
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !inputs.store_package }}
         with:
           name: escapehatch-msix-spike
           path: |

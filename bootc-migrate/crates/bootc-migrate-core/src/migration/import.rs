@@ -31,8 +31,11 @@ pub fn phase1_import_objects(report: &PreflightReport, dry_run: bool) -> Result<
 
     let mut count = 0usize;
     let mut reflink_count = 0usize;
+    // The store keys objects by content alone; see `completeness`.
+    let mut contents = std::collections::HashSet::new();
     for obj in file_objects {
         let digest = crate::composefs::compute_fsverity_sha512(&obj.path)?;
+        contents.insert(digest.to_hex());
         let target_path = Path::new("/sysroot/composefs/objects").join(digest.to_object_pathname());
 
         if !target_path.exists() {
@@ -82,26 +85,77 @@ pub fn phase1_import_objects(report: &PreflightReport, dry_run: bool) -> Result<
     }
     println!("Imported {} objects ({} reflinked).", count, reflink_count);
 
-    // Post-Phase-1 completeness verification: count objects in the composefs
-    // store and compare with the expected total. A significant shortfall means
-    // the source ostree repo had incomplete state (e.g. a pending transaction).
+    // Post-Phase-1 completeness verification: every distinct content must
+    // be in the store. A shortfall means the store lost objects after they
+    // were written and verified above.
     let composefs_objects_dir = Path::new("/sysroot/composefs/objects");
     if composefs_objects_dir.exists() {
         let stored = crate::preflight::count_composefs_files(composefs_objects_dir);
-        if stored < total_objects.saturating_sub(100) {
-            // More than 100 objects short — likely a pending-transaction issue.
-            eprintln!(
-                "[phase1] WARNING: composefs object store has {} objects but {} were expected.\
-                 The source ostree repo may have had incomplete state (e.g. an interrupted update).\
-                 The resulting composefs image may not boot correctly.",
-                stored, total_objects
-            );
-        } else {
-            println!(
-                "[phase1] composefs object completeness OK: {} stored, {} expected.",
-                stored, total_objects
-            );
+        match completeness(stored, contents.len()) {
+            Completeness::Complete => println!(
+                "[phase1] composefs object completeness OK: {} stored for {} distinct contents \
+                 ({} OSTree file objects; objects that differ only in owner, mode or xattrs \
+                 share one composefs object).",
+                stored,
+                contents.len(),
+                total_objects
+            ),
+            Completeness::Missing(missing) => eprintln!(
+                "[phase1] WARNING: composefs object store has {} objects but {} distinct \
+                 contents were imported ({} missing). The resulting composefs image may not \
+                 boot correctly.",
+                stored,
+                contents.len(),
+                missing
+            ),
         }
     }
     Ok(())
+}
+
+/// The outcome of the post-import count.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Completeness {
+    Complete,
+    /// This many distinct contents are not in the store.
+    Missing(usize),
+}
+
+/// Compare the objects in the composefs store with the distinct contents
+/// that Phase 1 imported. Not with the number of OSTree file objects: an
+/// OSTree checksum covers owner, mode and xattrs as well as the content, and
+/// a composefs object name covers the content only. OSTree objects that
+/// differ only in that metadata (empty files, the same file with two SELinux
+/// labels) become one composefs object. Utah testing has 94008 file objects
+/// and 93362 distinct contents; the old count warned of 646 missing objects
+/// that were never missing. The store may hold more (objects of an earlier
+/// run), never fewer.
+pub(crate) fn completeness(stored: usize, distinct_contents: usize) -> Completeness {
+    match distinct_contents.checked_sub(stored) {
+        Some(missing) if missing > 0 => Completeness::Missing(missing),
+        _ => Completeness::Complete,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completeness_counts_distinct_contents() {
+        for (stored, distinct, expected) in [
+            // Utah testing, run 47450783625: every distinct content stored.
+            (93362, 93362, Completeness::Complete),
+            (93400, 93362, Completeness::Complete),
+            (0, 0, Completeness::Complete),
+            (93361, 93362, Completeness::Missing(1)),
+            (0, 5, Completeness::Missing(5)),
+        ] {
+            assert_eq!(
+                completeness(stored, distinct),
+                expected,
+                "{stored} for {distinct}"
+            );
+        }
+    }
 }

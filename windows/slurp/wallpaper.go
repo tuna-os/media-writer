@@ -5,6 +5,10 @@ package slurp
 // AppData folder (%APPDATA%).
 const RoamingTranscodedWallpaper = "Microsoft/Windows/Themes/TranscodedWallpaper"
 
+// SystemWebDir holds every image Windows ships for the desktop and the
+// lock screen (Wallpaper, 4K, Screen), relative to the Windows directory.
+const SystemWebDir = "Web"
+
 // SystemWallpaperDir holds the stock Windows wallpapers, relative to the
 // volume root.
 const SystemWallpaperDir = "Windows/Web/Wallpaper"

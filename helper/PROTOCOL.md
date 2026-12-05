@@ -190,7 +190,9 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 `TunaOS-Media-Writer-macOS.dmg`, `TunaOS-Media-Writer-Windows-x64.msi`,
 `TunaOS-Media-Writer-Linux-x86_64.flatpak`,
 `TunaOS-Media-Writer-Linux-aarch64.flatpak` (when built), `SHA256SUMS` (over
-the app assets) and `signing.json`:
+the app assets) and `signing.json`. The release also holds `EscapeHatch.msix`,
+the unsigned package for the Microsoft Store submission. It is not a website
+download, and `signing.json` does not list it:
 
 ```
 {"schemaVersion":1,"macos":"developer-id-notarized|adhoc","windows-x64":"authenticode|unsigned",
