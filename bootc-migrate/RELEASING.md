@@ -42,11 +42,11 @@ Keep them in step from now on:
   version heading with a date.
 - The tag is `bootc-migrate-v<version>`, matching Cargo exactly. Nothing
   constructs it by hand, so the two cannot drift. The prefix exists because
-  `tuna-os/media-writer` also tags wootc (`v*`) and TunaOS Media Writer
+  `tuna-os/media-writer` also tags wootc (`v*`) and Escape Hatch
   (`media-writer-v*`). Releases cut before the move into the monorepo are the
   `v<version>` tags of `tuna-os/bootc-migrate`.
 - These releases are never marked `latest`: `releases/latest` in
-  `tuna-os/media-writer` belongs to TunaOS Media Writer. Link a release by its
+  `tuna-os/media-writer` belongs to Escape Hatch. Link a release by its
   tag, `releases/download/bootc-migrate-v<version>/<asset>`. The container
   image keeps `ghcr.io/tuna-os/bootc-migrate:v<version>` and `:latest`.
 

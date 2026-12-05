@@ -81,7 +81,7 @@ WELCOME="payload/migration/wootc-welcome"
     # all produce a parseable file with the entry present exactly once.
     local T="$BATS_TEST_TMPDIR/kdebm" fn
     mkdir -p "$T/home"
-    fn="$(sed -n '/^add_host_bookmark_kde()/,/^}/p' "$MOUNTDIRS")"
+    fn="$(sed -n '/^mkdir_in_home()/,/^}/p; /^add_host_bookmark_kde()/,/^}/p' "$MOUNTDIRS")"
     run bash -c "$fn
         add_host_bookmark_kde '$T/home'
         add_host_bookmark_kde '$T/home'"

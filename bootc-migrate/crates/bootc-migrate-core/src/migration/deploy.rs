@@ -103,7 +103,7 @@ pub fn phase4_stage_deploy(
     layout.write_origin(target_image, verity, &pulled_image.manifest_digest)?;
     layout.write_imginfo(&pulled_image.config_digest);
 
-    let var_staging = deploy_layout::migrate_var_state()?;
+    let (var_staging, manifest_records) = deploy_layout::migrate_var_state()?;
 
     // #256: the identity merge above renumbered shared accounts to the
     // target's ids; make the files agree, and schedule what can only run
@@ -147,6 +147,19 @@ pub fn phase4_stage_deploy(
     )
     .context("failed to write the migration report")?;
 
+    // The target image has no bootc-migrate: keep one for `rollback`.
+    let running = std::env::current_exe().context("failed to locate the running binary")?;
+    let rollback_bin = super::rollback::rollback_binary_for(&running);
+    super::rollback::stage_rollback_binary(
+        &running,
+        &deploy_layout::staged_var_path(var_staging, &rollback_bin),
+    )
+    .context("failed to keep a copy of the migration binary for rollback")?;
+    println!(
+        "[phase4] to go back after the reboot, run 'sudo {} rollback --reboot'",
+        rollback_bin.display()
+    );
+
     // First-boot verify probe (L1): every migrated deployment proves
     // itself on first boot.
     crate::firstboot_verify::install_verify_probe(&layout.etc_dir)
@@ -168,7 +181,15 @@ pub fn phase4_stage_deploy(
         VarStaging::InPlace => None,
     };
     // The /etc merge keeps the machine-id here on purpose: not breakage.
-    crate::firstboot_repair::stage_repair(&layout.etc_dir, staged_var, false, Path::new("/var"))?;
+    // The /var copy recorded the identity manifest on its walk; a resumed
+    // run (`PreviouslyCopied`) walks /var/home again here.
+    crate::firstboot_repair::stage_repair_with_manifest(
+        &layout.etc_dir,
+        staged_var,
+        false,
+        Path::new("/var"),
+        manifest_records,
+    )?;
 
     layout.install_runtime_composefs_mount();
 

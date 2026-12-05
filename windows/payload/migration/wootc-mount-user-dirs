@@ -463,6 +463,28 @@ bind_profile() {
     add_host_bookmark "$home"
 }
 
+# mkdir_in_home <home> <dir> — create <dir> below <home>, and every missing
+# directory between them, owned by the home's owner. This unit runs as root,
+# so a plain `mkdir -p "$home/.config/gtk-3.0"` on a home with no ~/.config
+# yet left ~/.config root-owned. Every per-user import after it (apps, Office,
+# fonts, SSH, picture, browsers, apply-look, dconf) then could not write there
+# (#73). Bluefin's /etc/skel ships a ~/.config, so only images without one
+# showed it. A directory that already exists is left as it is.
+mkdir_in_home() {
+    local home="$1" dir="$2" path part
+    local -a parts
+    [[ "$dir" == "$home"/* ]] || return 1
+    path="$home"
+    IFS=/ read -ra parts <<< "${dir#"$home"/}"
+    for part in "${parts[@]}"; do
+        [[ -n "$part" ]] || continue
+        path="$path/$part"
+        [[ -e "$path" || -L "$path" ]] && continue
+        mkdir -- "$path" 2>/dev/null || return 1
+        chown -h --reference="$home" -- "$path" 2>/dev/null || true
+    done
+}
+
 # A file-manager bookmark for everything OUTSIDE the six bridged folders
 # (C:\Program Files, a games library, a second data directory). The bridged
 # folders make the common files invisible magic; anything else was reachable
@@ -476,7 +498,7 @@ add_host_bookmark() {
     local home="$1" uri="file:///run/wootc/host Windows drive (read-only)" gen bm
     for gen in gtk-3.0 gtk-4.0; do
         bm="$home/.config/$gen/bookmarks"
-        mkdir -p "${bm%/*}" 2>/dev/null || true
+        mkdir_in_home "$home" "${bm%/*}" || true
         if ! grep -qsF "$uri" "$bm" 2>/dev/null; then
             echo "$uri" >> "$bm" 2>/dev/null || true
         fi
@@ -497,7 +519,7 @@ add_host_bookmark_kde() {
     local home="$1"
     local xbel="$home/.local/share/user-places.xbel"
     grep -qsF 'href="file:///run/wootc/host"' "$xbel" 2>/dev/null && return 0
-    mkdir -p "${xbel%/*}" 2>/dev/null || true
+    mkdir_in_home "$home" "${xbel%/*}" || true
     # No <bookmark:icon> element: the prefix is only bound when the target
     # file's root declares the freedesktop namespace, and an unbound prefix
     # makes the WHOLE places file unparseable — losing every place the user

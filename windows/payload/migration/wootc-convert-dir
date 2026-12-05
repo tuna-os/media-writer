@@ -42,6 +42,27 @@ retire_bitlocker_key_if_unused() {
     done
     log "all bridged folders are now native — BitLocker recovery key shredded from ${WOOTC_ETC} (#279)"
 }
+# Prints the Windows directory a bind mount at $1 was made from, if any.
+# findmnt shows a bind mount's source as "<device>[<path inside it>]", e.g.
+# /dev/sda3[/Users/Docker/Music]. That string is not a directory, so take the
+# bracketed path and look for it under the Windows volume views.
+bridged_source_dir() {
+    local resolved inner root
+    resolved=$(findmnt -n -o SOURCE "$1" 2>/dev/null || true)
+    [[ "$resolved" =~ \[(/.*)\]$ ]] && inner="${BASH_REMATCH[1]}"
+    if [[ -z "${inner:-}" ]]; then
+        [[ -n "$resolved" && -d "$resolved" ]] && printf '%s\n' "$resolved"
+        return 0
+    fi
+    for root in "${WOOTC_HOST:-/run/wootc/host}" "$BITLK_MNT"; do
+        if [[ -d "$root$inner" ]]; then
+            printf '%s\n' "$root$inner"
+            return 0
+        fi
+    done
+    return 0
+}
+
 name="${1:?usage: wootc-convert-dir <username> <Folder>}"
 folder="${2:?usage: wootc-convert-dir <username> <Folder>}"
 
@@ -73,8 +94,8 @@ fi
 # mount table over the constructed path (#73).
 src="/run/wootc/host/Users/$name/$folder"
 if [[ ! -d "$src" ]] && mountpoint -q "$dst" 2>/dev/null; then
-    resolved=$(findmnt -n -o SOURCE "$dst" 2>/dev/null || true)
-    if [[ -n "$resolved" && -d "$resolved" ]]; then
+    resolved=$(bridged_source_dir "$dst")
+    if [[ -n "$resolved" ]]; then
         log "$src not found; using bind-mount source $resolved (#73 fallback)"
         src="$resolved"
     fi

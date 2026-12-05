@@ -229,3 +229,41 @@ func TestESPCleanupModernManifestDoesNotClaimConventionalNeighbours(t *testing.T
 		}
 	}
 }
+
+// The installed Linux system moves the boot to its own signed chain in
+// EFI/<vendor> and claims those files (run 47316982017: efi/almalinux/grub.cfg).
+// Uninstall must remove them and leave everything else in that folder.
+func TestESPCleanupRemovesSignedChainVendorClaims(t *testing.T) {
+	root := t.TempDir()
+	ours := []string{"EFI/almalinux/shimx64.efi", "EFI/almalinux/grubx64.efi", "EFI/almalinux/mmx64.efi", "EFI/almalinux/grub.cfg"}
+	foreign := []string{"EFI/almalinux/BOOTX64.CSV", "EFI/almalinux/fonts/unicode.pf2", "EFI/Microsoft/Boot/bootmgfw.efi"}
+	for _, rel := range append(append([]string{}, ours...), foreign...) {
+		writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), "bytes "+rel)
+	}
+	if err := recordESPOwnership(root, ours); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupESPOwnedFiles(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range ours {
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("owned file remains: %s (%v)", rel, err)
+		}
+	}
+	for _, rel := range foreign {
+		if data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))); err != nil || string(data) != "bytes "+rel {
+			t.Fatalf("foreign file changed: %s", rel)
+		}
+	}
+}
+
+func TestESPCleanupRefusesVendorClaimsOutsideTheSignedChain(t *testing.T) {
+	for _, rel := range []string{"EFI/Microsoft/grub.cfg", "EFI/BOOT/shimx64.efi", "EFI/almalinux/BOOTX64.CSV", "EFI/almalinux/x/grub.cfg", "EFI/grub.cfg"} {
+		t.Run(rel, func(t *testing.T) {
+			if allowedESPCleanupClaim(rel) {
+				t.Fatalf("claim allowed: %s", rel)
+			}
+		})
+	}
+}

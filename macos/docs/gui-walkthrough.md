@@ -33,7 +33,7 @@ primary button can look paler here than on your Mac.
 
 ![Welcome screen](screenshots/01-welcome.png)
 
-The first screen tells you what TunaOS Media Writer can do. It can install
+The first screen tells you what Escape Hatch can do. It can install
 TunaOS beside macOS on this Mac, or write a USB installer for another computer.
 **Continue** leads to the choice between the two.
 

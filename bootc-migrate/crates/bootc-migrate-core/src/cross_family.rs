@@ -712,6 +712,39 @@ pub fn render_firstboot_unit(var_steps: &[RemapStep], relabel: bool) -> Option<S
     Some(unit)
 }
 
+/// Make sure the first-boot unit staged in `etc_dir` relabels `/etc` and
+/// `/var`, without losing what a unit already there does.
+///
+/// Phase 4 may have staged the unit with deferred `/var` chown steps; those
+/// run once, and re-rendering with no steps would drop them. With no unit
+/// staged, a relabel-only unit is installed. With one, the relabel line is
+/// added ahead of the marker removal unless it already has a `restorecon`.
+pub fn ensure_firstboot_relabel(etc_dir: &Path) -> Result<()> {
+    let path = etc_dir.join("systemd/system").join(FIRSTBOOT_UNIT);
+    let Ok(existing) = fs::read_to_string(&path) else {
+        let unit = render_firstboot_unit(&[], true).expect("a relabel unit is always rendered");
+        return install_firstboot_unit(etc_dir, &unit);
+    };
+    if let Some(updated) = add_relabel_to_unit(&existing) {
+        fs::write(&path, updated)
+            .with_context(|| format!("failed to update {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// `unit` with the relabel step added, or `None` when it already relabels or
+/// has no marker removal to insert before.
+fn add_relabel_to_unit(unit: &str) -> Option<String> {
+    if unit.contains("restorecon") {
+        return None;
+    }
+    let marker = format!("ExecStart=/usr/bin/rm -f /etc/{FIRSTBOOT_MARKER}\n");
+    let at = unit.find(&marker)?;
+    let mut out = unit.to_string();
+    out.insert_str(at, "ExecStart=-/usr/sbin/restorecon -RF /etc /var\n");
+    Some(out)
+}
+
 /// Render the cross-family first-boot unit used by `ImageSwap`.
 ///
 /// It keeps the remap and relabel work from [`render_firstboot_unit`] and
@@ -1918,5 +1951,43 @@ mod tests {
         // name the staged deployment that performs the authoritative check.
         assert!(CONVERSION_DECIDE_NOTE.contains("Phase 4 decides"));
         assert!(SWITCH_DECIDE_NOTE.contains("staged deployment's own os-release"));
+    }
+
+    #[test]
+    fn relabel_fallback_keeps_deferred_var_remap_steps() {
+        let step = RemapStep {
+            kind: IdKind::Uid,
+            from: 990,
+            to: 1005,
+        };
+        let staged = render_firstboot_unit(&[step], false).unwrap();
+        let updated = add_relabel_to_unit(&staged).unwrap();
+        assert!(updated.contains("chown -hR --from=990 1005 /var"));
+        let relabel = updated.find("restorecon -RF /etc /var").unwrap();
+        let rm = updated.find("rm -f /etc/").unwrap();
+        assert!(relabel < rm);
+        // Already relabelling: nothing to change.
+        assert_eq!(add_relabel_to_unit(&updated), None);
+    }
+
+    #[test]
+    fn ensure_relabel_installs_or_amends_the_staged_unit() {
+        let etc = tempfile::tempdir().unwrap();
+        ensure_firstboot_relabel(etc.path()).unwrap();
+        let path = etc.path().join("systemd/system").join(FIRSTBOOT_UNIT);
+        assert!(fs::read_to_string(&path).unwrap().contains("restorecon"));
+
+        let etc = tempfile::tempdir().unwrap();
+        let step = RemapStep {
+            kind: IdKind::Gid,
+            from: 7,
+            to: 8,
+        };
+        let unit = render_firstboot_unit(&[step], false).unwrap();
+        install_firstboot_unit(etc.path(), &unit).unwrap();
+        ensure_firstboot_relabel(etc.path()).unwrap();
+        let path = etc.path().join("systemd/system").join(FIRSTBOOT_UNIT);
+        let got = fs::read_to_string(path).unwrap();
+        assert!(got.contains("--from=:7 :8 /var") && got.contains("restorecon"));
     }
 }
