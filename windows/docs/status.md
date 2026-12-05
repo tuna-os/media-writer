@@ -165,6 +165,28 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
   refuses and that the partitions stay. The last uninstall uses
   `-remove-partition -remove-linux`.
 
+## "Replace Windows", stage 4 (Remove Windows): engine only, unproven, 2026-12-06
+
+Stage 4 deletes Windows and gives its space to Linux. The decisions are in
+#35 (comments 7443807905 and 7443812991). This first part is the engine,
+`wootc-graduate remove-windows`. No screen offers it, and no E2E has run it.
+
+- The app offers it after 3 native boots and 24 hours. In E2E drive mode,
+  there is no wait. `wootc-remove-windows.service` counts the boots.
+- After the confirmation, it copies each bridged folder into Linux. It turns
+  off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
+  Linux firmware entry first. Then the computer restarts.
+- On a boot without Windows, it deletes C: and the MSR in one GPT write. This
+  is the commit point. It identifies each partition by the room receipt and
+  by its GPT type. It refuses a partition that is in use.
+- A new partition in the space of C: becomes `/var`. The next boot copies
+  `/var` in the initramfs (`wootc-varmove.service`), compares the copy and
+  adds it to the fstab.
+- Then it deletes WinRE, and root grows into its space. Last, it removes the
+  Windows Boot Manager entry, `EFI/Microsoft` and the Phase 2 files.
+- Each step writes its stage to `/var/lib/wootc/remove-windows.json` on the
+  Linux root. Until the commit point, Windows still starts after a refusal.
+
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 
 These runs armed native installation from Windows. Earlier reports called that
