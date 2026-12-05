@@ -9,7 +9,7 @@
 #   <package root>\   Wootc.Shell.exe, wootc-engine.exe,
 #                     tunaos-media-helper.exe, tunaos-media-engine.exe,
 #                     native-package.json, Branding\, Assets\,
-#                     Package.appxmanifest
+#                     AppxManifest.xml (the stamped Package.appxmanifest)
 #
 # Nothing here touches the MSI or the setup program. The bundle still
 # installs per-machine into Program Files from those packages; the MSIX
@@ -71,12 +71,15 @@ try {
 
     # Stamp the version into the staging copy only. The manifest in the
     # tree keeps 0.0.0.0 so no build ever inherits a stale release number.
+    # The staging copy is named AppxManifest.xml: that is the name
+    # makeappx requires at the package root, and the name the SDK gives
+    # the manifest when it stages a packaged build itself.
     [xml]$manifest=Get-Content -LiteralPath $manifestSource -Raw
     $identity=$manifest.Package.Identity
     if ($identity.Name -ne $expectedName) { throw "The manifest names '$($identity.Name)', not the reserved '$expectedName'" }
     if ($identity.Publisher -ne $expectedPublisher) { throw "The manifest publisher is '$($identity.Publisher)', not the reserved publisher" }
     $identity.Version="$Version.0"
-    $manifest.Save((Join-Path $layout 'Package.appxmanifest'))
+    $manifest.Save((Join-Path $layout 'AppxManifest.xml'))
 
     Copy-Item -LiteralPath $assetsSource -Destination (Join-Path $layout 'Assets') -Recurse -Force
 
