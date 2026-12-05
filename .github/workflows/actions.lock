@@ -8,6 +8,8 @@ workflows:
     '.github/workflows/actions-security.yml':
         - 'actions/checkout@v7.0.1'
         - 'zizmorcore/zizmor-action@v0.8.1'
+    '.github/workflows/auto-release.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/bootc-migrate-catalog.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
