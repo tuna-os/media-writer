@@ -3651,6 +3651,10 @@ print(f"OK: drift manifest has {len(decisions)} decision(s), "
 DRIFTCHECK
 fi
 
+# Boot diagnostics come from the explicit `--debug-boot` flag (or
+# BOOTC_MIGRATE_DEBUG_BOOT=1 where a flag cannot be passed: the TUI driver).
+# The tool never reads the generic CI variable: a user who copied `CI=true`
+# from here lost the boot splash and the LUKS prompt (himachal, 2026-12-04).
 # Run the migration in the background so we can interleave a heartbeat. Pipe the
 # binary's output through a prefixer so its `=== Phase N ===` lines show up as
 # `[migrate]` in the CI log, distinct from script-level `[e2e …]` markers.
@@ -3659,14 +3663,14 @@ fi
 # toggled on — the exact configuration of the CLI invocation), so the
 # `[migrate]` stream carries the driver's screen-by-screen progress.
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
-    MIGRATE_CMD="CI=true /var/tmp/bootc-rebase --source-backend package --target-backend ostree --target-image '$VM_TARGET_IMAGE' --force"
+    MIGRATE_CMD="/var/tmp/bootc-rebase --debug-boot --source-backend package --target-backend ostree --target-image '$VM_TARGET_IMAGE' --force"
     if [ "$E2E_PACKAGE_CROSS_FAMILY" = "1" ]; then
         MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
     fi
 elif [ "$E2E_MODE" = "tui-migrate" ]; then
-    MIGRATE_CMD="CI=true python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
+    MIGRATE_CMD="BOOTC_MIGRATE_DEBUG_BOOT=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
 else
-    MIGRATE_CMD="CI=true /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --force --skip-import"
+    MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
 # #256: the gate must REFUSE a cross-family target without an explicit
@@ -3936,6 +3940,28 @@ touch "$V/$CANARY_REL/file" "$V/$CANARY_REL/sub/nested"
 echo "sabotaged $V/$CANARY_REL: $(stat -c '%U:%G %Y' "$V/$CANARY_REL/file")"
 REPAIR_SABOTAGE
 
+# Before the reboot (himachal, 2026-12-04): `status` names the staged
+# route, the new system has its own copy of the binary for `rollback`, and
+# the boot entry has the diagnostics that --debug-boot asked for.
+step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
+ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+set -e
+STATUS=$(/var/tmp/bootc-migrate status)
+echo "$STATUS" | sed 's/^/[status] /'
+echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+for V in /sysroot/state/os/default/var /var; do
+    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+done
+"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
+if [ -n "$ENTRY" ]; then
+    grep -E '^options' "$ENTRY"
+    grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
+else
+    echo "NOTE: composefs BLS entry not readable from here; boot diagnostics not checked"
+fi
+STAGED_CHECK
+
 step "=== Verifying migration artifacts before reboot ==="
 ssh $SSH_OPTS root@localhost bash <<'DIAG'
 set +e
@@ -4085,6 +4111,13 @@ for f in file sub/nested sub; do
 done
 test ! -e /etc/bootc-migrate/repair-firstboot || { echo "FAIL: repair marker still armed after first boot"; exit 1; }
 test ! -e /etc/bootc-migrate/bootc-migrate-repair || { echo "FAIL: staged repair binary not removed"; exit 1; }
+test ! -e "$STATE/repair-attempts" || { echo "FAIL: repair attempt count left after a finished pass"; exit 1; }
+if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
+    test ! -e "$STATE/identity-manifest.tsv" || { echo "FAIL: identity manifest kept after a clean repair"; exit 1; }
+fi
+journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
+    echo "FAIL: the repair showed no progress"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 

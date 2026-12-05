@@ -106,7 +106,7 @@ or enterprise SSO to a new Linux account.
    choice. Export/verify Linux work before you request deletion. Keep the baseline
    and checklist in your change record, and sanitize any public attachment.
 7. Record checkpoint outcomes, assistance, symptoms and sanitized evidence in a
-   [field report](https://github.com/tuna-os/wootc/issues/new?template=manual-test-report.yml).
+   [field report](https://github.com/tuna-os/media-writer/issues/new).
    Only expand after the approver reviews real recovery/uninstall evidence for
    each target hardware/image/storage cohort. One successful machine is not a
    fleet qualification.

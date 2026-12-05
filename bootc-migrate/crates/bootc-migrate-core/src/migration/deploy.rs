@@ -147,6 +147,19 @@ pub fn phase4_stage_deploy(
     )
     .context("failed to write the migration report")?;
 
+    // The target image has no bootc-migrate: keep one for `rollback`.
+    let running = std::env::current_exe().context("failed to locate the running binary")?;
+    let rollback_bin = super::rollback::rollback_binary_for(&running);
+    super::rollback::stage_rollback_binary(
+        &running,
+        &deploy_layout::staged_var_path(var_staging, &rollback_bin),
+    )
+    .context("failed to keep a copy of the migration binary for rollback")?;
+    println!(
+        "[phase4] to go back after the reboot, run 'sudo {} rollback --reboot'",
+        rollback_bin.display()
+    );
+
     // First-boot verify probe (L1): every migrated deployment proves
     // itself on first boot.
     crate::firstboot_verify::install_verify_probe(&layout.etc_dir)

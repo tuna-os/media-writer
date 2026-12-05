@@ -61,6 +61,17 @@ struct Args {
     #[arg(long)]
     skip_import: bool,
 
+    /// Boot diagnostics for tests: the new boot entry gets
+    /// `plymouth.enable=0 systemd.log_target=console
+    /// systemd.journald.forward_to_console=1 systemd.show_status=1` instead
+    /// of your quiet/splash arguments, and the rebuilt initrd gets an
+    /// emergency diagnostic unit. This turns off the boot splash and the
+    /// graphical LUKS prompt, and PID 1 messages then go to the console and
+    /// not to the journal. Do not use it on a computer you use. The variable
+    /// BOOTC_MIGRATE_DEBUG_BOOT=1 does the same.
+    #[arg(long)]
+    debug_boot: bool,
+
     /// Interactively review /etc config drift before migration begins
     /// ("Phase 0.5", issue #15). Checked entries keep the user's live
     /// version (today's default); unchecked entries take the target's new
@@ -251,6 +262,7 @@ fn check_root_privilege() -> Result<()> {
 
 fn main() {
     let args = Args::parse();
+    bootc_migrate_core::migration::kernel_options::set_debug_boot(args.debug_boot);
 
     // The first-boot repair runs from a unit: its output goes to the
     // journal, not the migration log.

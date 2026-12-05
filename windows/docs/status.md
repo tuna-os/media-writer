@@ -8,7 +8,13 @@ in [milestones.md](milestones.md).
 
 ## Current release and acceptance boundary — 2026-11-02, release updated 2026-11-22
 
-The latest full release is
+Update, 2026-12-04: the current release is
+[TunaOS Media Writer 0.4.0](https://github.com/tuna-os/media-writer/releases/tag/media-writer-v0.4.0),
+published from this repository. Its Windows download is
+`TunaOS-Media-Writer-Windows-x64.msi`. The boundary below records the last
+wootc-repository release; it does not by itself prove the MSI.
+
+The latest full release in the wootc repository is
 [`v0.1.0-alpha.2`](https://github.com/tuna-os/wootc/releases/tag/v0.1.0-alpha.2),
 published on 2026-11-21. Its primary downloads are the native
 `*-Installer-Setup.exe` setups and `native-SHA256SUMS`. `wootc-legacy.exe`, the

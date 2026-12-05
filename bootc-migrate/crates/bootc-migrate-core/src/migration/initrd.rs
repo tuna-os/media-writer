@@ -359,10 +359,10 @@ fn rebuild_initrd(
         Some(ref var) => Some(prepare_stateroot_var_include(var)?),
         None => None,
     };
-    // Test diagnostics only: the E2E harness sets CI (the same gate as the
-    // debug kernel arguments in kernel_options.rs). A user's initrd gets no
-    // extra units.
-    let emergency_include = if std::env::var_os("CI").is_some() {
+    // Test diagnostics only: `--debug-boot` (the same gate as the debug
+    // kernel arguments in kernel_options.rs). A user's initrd gets no extra
+    // units.
+    let emergency_include = if super::kernel_options::debug_boot() {
         prepare_emergency_diagnostic_include().ok()
     } else {
         None
@@ -433,7 +433,7 @@ fn rebuild_initrd(
         if let Some(ref inc) = emergency_include {
             cmd.arg("--include").arg(inc.path()).arg("/");
         }
-        cmd.status().context("failed to run dracut --rebuild")
+        run_dracut(&mut cmd)
     };
 
     let result = run_rebuild(&mut bound);
@@ -472,9 +472,75 @@ fn rebuild_initrd(
     }
 }
 
+/// Run dracut with its stderr read line by line: each line goes to our
+/// stderr unchanged, except a microcode directory `cat` complaint, which
+/// becomes one explained note ([`microcode_dir_skipped`]).
+fn run_dracut(cmd: &mut Command) -> Result<std::process::ExitStatus> {
+    use std::io::{BufRead, BufReader};
+    let mut child = cmd
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("failed to run dracut --rebuild")?;
+    if let Some(stderr) = child.stderr.take() {
+        for line in BufReader::new(stderr).lines() {
+            let line = line.context("failed to read dracut's output")?;
+            match microcode_dir_skipped(&line) {
+                Some(dir) => println!(
+                    "[phase5] early microcode: dracut left out the directory {dir}. It holds \
+                     microcode for CPUs with known caveats, which is not loaded by default. \
+                     The other microcode files are in the initrd."
+                ),
+                None => eprintln!("{line}"),
+            }
+        }
+    }
+    child.wait().context("failed to wait for dracut --rebuild")
+}
+
+/// The directory named by dracut's early-microcode step when it fails on one.
+///
+/// dracut builds the early microcode archive by running `cat` on every entry
+/// of `<firmware>/intel-ucode/` and `amd-ucode/`. linux-firmware ships a
+/// subdirectory there (`intel-ucode-with-caveats`), and `cat` then prints
+/// `cat: …: Is a directory`. The archive is complete without it, so the
+/// line is not an error of the rebuild (seen on the himachal migration,
+/// Utah -> Ohio, 2026-12-04).
+fn microcode_dir_skipped(line: &str) -> Option<&str> {
+    let path = line
+        .strip_prefix("cat: ")?
+        .strip_suffix(": Is a directory")?;
+    ["/intel-ucode/", "/amd-ucode/"]
+        .iter()
+        .any(|d| path.contains(d))
+        .then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn microcode_directory_lines_table() {
+        for (line, expected) in [
+            (
+                "cat: /lib/firmware/intel-ucode/intel-ucode-with-caveats: Is a directory",
+                Some("/lib/firmware/intel-ucode/intel-ucode-with-caveats"),
+            ),
+            (
+                "cat: /usr/lib/firmware/amd-ucode/extra: Is a directory",
+                Some("/usr/lib/firmware/amd-ucode/extra"),
+            ),
+            // Any other cat failure is a real problem and stays visible.
+            (
+                "cat: /lib/firmware/intel-ucode/06-8c-01: Permission denied",
+                None,
+            ),
+            ("cat: /etc/somedir: Is a directory", None),
+            ("dracut: *** Creating image file ***", None),
+        ] {
+            assert_eq!(microcode_dir_skipped(line), expected, "{line}");
+        }
+    }
 
     /// The stock target initrd has no xfs driver: booting it on an XFS root
     /// fails `sysroot.mount` and lands in the emergency shell. The LUKS E2E

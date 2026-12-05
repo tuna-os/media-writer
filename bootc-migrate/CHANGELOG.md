@@ -24,6 +24,35 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (himachal, Utah to Ohio, 2026-12-04)
+- The first-boot repair checks the identity manifest on up to 8 threads
+  (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash
+  and on the console. When a reboot stops it, it starts again on the next
+  boot, at most 3 times. Before, the login screen waited for about 50 s with
+  no message, and the reboot that followed dropped the repair. When the
+  repair ends without a failure, it removes the identity manifest (1.2 GB on
+  himachal).
+- Boot diagnostics come from the new `--debug-boot` flag (or
+  `BOOTC_MIGRATE_DEBUG_BOOT=1`), not from the `CI` variable. A run with
+  `CI=true` on a laptop got no boot splash and no PID 1 messages in the
+  journal. The E2E harness uses the flag.
+- The new boot entry keeps `quiet`, `rhgb` and `splash`, and gets `splash`
+  when the source asked for a splash and the target ships Plymouth.
+- Phase 4 puts a copy of the running binary in
+  `/var/lib/bootc-migrate/bin/` of the new system. `rollback` on the migrated
+  system now works from the path that the docs give.
+- The hardware check does not judge drivers that are built into the host
+  kernel, and it reads the target's `modules.builtin.modinfo`. Before, it
+  reported PCIe ports, the ACPI embedded controller, `alarmtimer` and
+  `kgdboc` as missing.
+- The missing-microcode warning names the target image as the cause.
+- `status` before the reboot names the staged migration. It read only the
+  live `/var`, and Phase 4 writes the report into the copied `/var`.
+- Phase 5 shows dracut's `cat: …/intel-ucode-with-caveats: Is a directory`
+  as an explained note.
+- The README tells you not to start a binary in `/var/tmp` with
+  `systemd-run` (SELinux `user_tmp_t`).
+
 ### Added
 - The composefs → OSTree boot cutover is now a durable, observe-before-trust
   transaction (#387). It atomically journals each phase and the ESP snapshot
@@ -250,6 +279,24 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ### Fixed
 
+- A package-managed host whose SELinux policy is older than the target's, or
+  from another family, now migrates (#25). Step 7 ran the target's
+  `setfiles`, which checked every context against the host kernel's policy:
+  Fedora 44 Cloud (policy 43.3) to Bonito (44.12) and Fedora to EL10 both
+  stopped there with "invalid context". `setfiles` now checks against the
+  target's binary policy (`-c`). A file whose type the host kernel cannot
+  store keeps its label, and the first-boot unit relabels `/etc` and `/var`
+  under the target's policy. Proven on KVM: Fedora 44 Cloud to
+  `bonito:gnome`, enforcing, no AVC denials on first boot.
+  Three related changes ship with it. A package host's live `/home` is now
+  relabelled too (it becomes `/var/home` without a copy, so it stayed
+  `default_t` and rootless podman could not write there). `/boot` is relabelled
+  on a host that never ran SELinux even when it is a separate partition
+  (Ubuntu's has no labels and bootupd was denied `bootupd-state.json`). The
+  `/sysroot/home` bind in the deployed fstab gains `rw`, since ostree mounts
+  `/sysroot` read-only and a bind keeps that flag. A `setfiles` failure is a
+  refused context only when its output says so; any other failure stops the
+  migration.
 - `--dry-run` no longer installs systemd-boot. Phase 5 stopped a dry run
   only when the ESP already had a `loader/entries` directory, and a first
   migration has none. The dry run then replaced `EFI/BOOT/BOOTX64.EFI` with

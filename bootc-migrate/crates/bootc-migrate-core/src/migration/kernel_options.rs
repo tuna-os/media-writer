@@ -1,11 +1,52 @@
 use anyhow::{Context, Result};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The environment variable that turns on [`debug_boot`] like `--debug-boot`
+/// does, for callers that cannot pass the flag (the TUI E2E driver).
+pub const DEBUG_BOOT_ENV: &str = "BOOTC_MIGRATE_DEBUG_BOOT";
+
+static DEBUG_BOOT: AtomicBool = AtomicBool::new(false);
+
+/// Turn on boot diagnostics for this run (`--debug-boot`). It is a test
+/// setting: the new boot entry gets [`debug_boot_kernel_args`], which turn
+/// Plymouth off and send PID 1 output to the console instead of the journal,
+/// and the rebuilt initrd gets an emergency diagnostic unit.
+pub fn set_debug_boot(on: bool) {
+    DEBUG_BOOT.store(on, Ordering::Relaxed);
+}
+
+/// Whether this run was asked for boot diagnostics: `--debug-boot`, or
+/// [`DEBUG_BOOT_ENV`]`=1`. The generic `CI` variable is never read. A user
+/// who copies `CI=true` from a test harness must not lose the boot splash.
+pub fn debug_boot() -> bool {
+    DEBUG_BOOT.load(Ordering::Relaxed)
+        || debug_boot_env_enabled(std::env::var(DEBUG_BOOT_ENV).ok().as_deref())
+}
+
+/// Whether the value of [`DEBUG_BOOT_ENV`] turns diagnostics on.
+fn debug_boot_env_enabled(value: Option<&str>) -> bool {
+    matches!(value.map(str::trim), Some("1" | "true" | "yes"))
+}
+
+/// Whether the target root ships Plymouth (its daemon or its client).
+pub fn target_ships_plymouth(target_root: &Path) -> bool {
+    [
+        "usr/sbin/plymouthd",
+        "usr/bin/plymouthd",
+        "usr/bin/plymouth",
+    ]
+    .iter()
+    .any(|p| target_root.join(p).exists())
+}
 
 /// Build kernel command-line options for the ComposeFS boot entry.
 ///
 /// Reads the current /proc/cmdline, strips OSTree-specific and incompatible
-/// arguments, and appends the composefs= digest.
+/// arguments, and appends the composefs= digest. `target_has_plymouth` says
+/// whether the target image ships Plymouth (see [`splash_args`]).
 ///
 /// # Filtered arguments
 /// - `ostree=*` — OSTree deployment locator
@@ -20,19 +61,10 @@ use std::process::Command;
 /// `root` subvolume while leaving the filesystem default at ID 5. Dropping
 /// `rootflags=subvol=root` makes the target initramfs mount ID 5 and then fail
 /// to find `/sysroot/composefs/images/<digest>`.
-pub fn get_kernel_options(composefs_digest: &str) -> Result<String> {
+pub fn get_kernel_options(composefs_digest: &str, target_has_plymouth: bool) -> Result<String> {
     let cmdline = fs::read_to_string("/proc/cmdline").context("failed to read /proc/cmdline")?;
-    let mut options: Vec<String> = Vec::new();
-    for word in cmdline.split_whitespace() {
-        if should_filter(word) {
-            continue;
-        }
-        // Strip quiet/rhgb so emergency-mode console output is visible.
-        if word == "quiet" || word == "rhgb" {
-            continue;
-        }
-        options.push(word.to_string());
-    }
+    let debug = debug_boot();
+    let mut options = splash_args(&carried_args(&cmdline), target_has_plymouth, debug);
 
     // Activate every LVM logical volume that backs a mounted filesystem.
     //
@@ -77,21 +109,57 @@ pub fn get_kernel_options(composefs_digest: &str) -> Result<String> {
     // SPECIFICATION.md §3.4 and §4.2 examples use the bare hex form.
     let bare_hex = crate::VerityDigest::from_prefixed_or_hex(composefs_digest);
     options.push(format!("composefs={}", bare_hex.as_hex()));
-    // In CI (GitHub Actions sets CI=true) forward the journal to the serial
-    // console so that QEMU serial logs capture systemd boot diagnostics for
-    // E2E failure analysis. Never emitted on user machines.
-    for arg in ci_debug_kernel_args(std::env::var_os("CI").is_some()) {
-        options.push(arg);
-    }
+    // `--debug-boot` (the E2E harness) forwards the journal to the serial
+    // console, so that QEMU serial logs capture systemd boot diagnostics for
+    // E2E failure analysis. A user's run never gets these arguments.
+    options.extend(debug_boot_kernel_args(debug));
     Ok(options.join(" "))
 }
 
-/// Returns systemd console-journal args when running in CI; empty otherwise.
+/// The source command line without the arguments that name the source
+/// deployment ([`should_filter`]).
+fn carried_args(cmdline: &str) -> Vec<String> {
+    cmdline
+        .split_whitespace()
+        .filter(|w| !should_filter(w))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The arguments that ask for a quiet, graphical boot.
+const SPLASH_WORDS: &[&str] = &["quiet", "rhgb", "splash"];
+
+/// Carry the user's quiet and splash intent to the new entry.
+///
+/// `quiet`, `rhgb` and `splash` stay as the user had them. Fedora writes
+/// `rhgb` for the boot splash; other distributions write `splash`, and
+/// Plymouth accepts both. When the source asked for a splash and the target
+/// ships Plymouth, `splash` is added, so the target shows its splash and its
+/// LUKS prompt even if it does not know `rhgb`. With `debug` (boot
+/// diagnostics), the three are removed: [`debug_boot_kernel_args`] wants
+/// every message on the console.
+fn splash_args(carried: &[String], target_has_plymouth: bool, debug: bool) -> Vec<String> {
+    if debug {
+        return carried
+            .iter()
+            .filter(|w| !SPLASH_WORDS.contains(&w.as_str()))
+            .cloned()
+            .collect();
+    }
+    let mut out = carried.to_vec();
+    let wants_splash = out.iter().any(|w| w == "rhgb" || w == "splash");
+    if wants_splash && target_has_plymouth && !out.iter().any(|w| w == "splash") {
+        out.push("splash".to_string());
+    }
+    out
+}
+
+/// The boot diagnostic arguments for `--debug-boot`; empty otherwise.
 ///
 /// Factored out so the logic is testable without mutating the process
 /// environment (which would require `unsafe` in Rust 2024).
-fn ci_debug_kernel_args(ci: bool) -> Vec<String> {
-    if ci {
+fn debug_boot_kernel_args(debug: bool) -> Vec<String> {
+    if debug {
         // No systemd.log_level=debug: on the CI VM's 115200-baud serial
         // console its output stalled the dakota -> utah image-swap boot
         // (no SSH within 300 s, serial capture stopped ~6 s in; run
@@ -391,14 +459,14 @@ mod tests {
         assert!(!result.contains("sha512:"));
     }
 
-    /// Debug kernel args are emitted when ci=true and suppressed otherwise.
+    /// Debug kernel args are emitted only with `--debug-boot`.
     /// Calls the pure helper directly — no env manipulation needed.
     #[test]
-    fn ci_debug_args_gated_by_flag() {
-        // (ci_flag, expect_debug)
+    fn debug_boot_args_gated_by_flag() {
+        // (debug_flag, expect_debug)
         let cases: &[(bool, bool)] = &[(true, true), (false, false)];
         for &(ci, expect_debug) in cases {
-            let args = super::ci_debug_kernel_args(ci);
+            let args = super::debug_boot_kernel_args(ci);
             if expect_debug {
                 assert!(
                     !args.iter().any(|a| a.starts_with("systemd.log_level=")),
@@ -418,5 +486,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The himachal migration (Utah -> Ohio, 2026-12-04) ran with `CI=true`
+    /// copied from the harness and lost its splash and LUKS prompt. Only
+    /// the explicit setting turns diagnostics on.
+    #[test]
+    fn debug_boot_env_values() {
+        for (value, on) in [
+            (None, false),
+            (Some(""), false),
+            (Some("0"), false),
+            (Some("false"), false),
+            (Some("1"), true),
+            (Some("true"), true),
+            (Some(" yes "), true),
+        ] {
+            assert_eq!(debug_boot_env_enabled(value), on, "{value:?}");
+        }
+        assert_ne!(DEBUG_BOOT_ENV, "CI");
+    }
+
+    #[test]
+    fn splash_intent_table() {
+        let utah = "BOOT_IMAGE=(hd0,gpt2)/boot/vmlinuz root=UUID=e7 rootflags=subvol=/ rw \
+                    console=tty1 ostree=/ostree/boot.1/default/2d/0 rhgb quiet \
+                    rd.luks.name=70=root plymouth.ignore-serial-consoles";
+        let head = "root=UUID=e7 rootflags=subvol=/ rw console=tty1";
+        let tail = "rd.luks.name=70=root plymouth.ignore-serial-consoles";
+        // (case, cmdline, target ships plymouth, debug, expected)
+        let cases: &[(&str, &str, bool, bool, String)] = &[
+            (
+                "utah to a plymouth target keeps rhgb quiet and adds splash",
+                utah,
+                true,
+                false,
+                format!("{head} rhgb quiet {tail} splash"),
+            ),
+            (
+                "no plymouth on the target: nothing added",
+                utah,
+                false,
+                false,
+                format!("{head} rhgb quiet {tail}"),
+            ),
+            (
+                "splash already present is not doubled",
+                "root=UUID=x quiet splash",
+                true,
+                false,
+                "root=UUID=x quiet splash".to_string(),
+            ),
+            (
+                "quiet alone is no splash request",
+                "root=UUID=x quiet",
+                true,
+                false,
+                "root=UUID=x quiet".to_string(),
+            ),
+            (
+                "a verbose boot stays verbose",
+                "root=UUID=x rw",
+                true,
+                false,
+                "root=UUID=x rw".to_string(),
+            ),
+            (
+                "debug boot drops the splash words",
+                utah,
+                true,
+                true,
+                format!("{head} {tail}"),
+            ),
+        ];
+        for (case, cmdline, plymouth, debug, expected) in cases {
+            let got = splash_args(&carried_args(cmdline), *plymouth, *debug).join(" ");
+            let expected = expected.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(got, expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn plymouth_detected_from_the_target_root() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(!target_ships_plymouth(root.path()));
+        std::fs::create_dir_all(root.path().join("usr/sbin")).unwrap();
+        std::fs::write(root.path().join("usr/sbin/plymouthd"), "").unwrap();
+        assert!(target_ships_plymouth(root.path()));
     }
 }
