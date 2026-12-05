@@ -118,8 +118,14 @@ jobs:
   # manifest as "signature is invalid". Each wait names its peer job, so a
   # peer carried over un-run from an earlier attempt stops the wait at once
   # with "re-run all jobs" (.github/scripts/wait-run-artifact.sh).
+  #
+  # A scripted (OEM) Phase-2 cell needs the package too: wootc.exe is the
+  # headless engine since #817, so the first-boot summary is observed in the
+  # shell that the production setup installs (tests/e2e/lib/oem-native-summary.sh).
+  # A Phase-3 or fault-injection OEM cell never reaches that summary and
+  # skips this job.
   native-shell:
-    if: ${{ inputs.gui_install && inputs.gui_frontend == 'native' }}
+    if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
     runs-on: windows-latest
     # Mostly waiting: the e2e job may sit in the runner queue long after this
     # job starts, and its engine comes only after its own setup. A failed e2e
@@ -266,7 +272,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330          # under the 6 h hard cap, with headroom
     env:
-      NATIVE: ${{ inputs.gui_install && inputs.gui_frontend == 'native' }}
+      # Must match the native-shell job's condition: this job waits for it.
+      NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
       WOOTC_E2E_NATIVE_PROOF: ${{ inputs.native_proof && '1' || '0' }}
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
