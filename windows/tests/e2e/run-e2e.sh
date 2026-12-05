@@ -2496,13 +2496,29 @@ if (-not $letter) {
     }
 }
 if (-not $letter) { Write-Output "ESP=NOLETTER"; exit 0 }
-Write-Output ("WOOTCDIR=" + (Test-Path "${letter}:\EFI\wootc"))
+$wootcDir = "${letter}:\EFI\wootc"
+Write-Output ("WOOTCDIR=" + (Test-Path $wootcDir))
+if (Test-Path $wootcDir) {
+    $left = @(Get-ChildItem -LiteralPath $wootcDir -Recurse -Force)
+    Write-Output ("WOOTCLEFTCOUNT=" + $left.Count)
+    foreach ($item in ($left | Select-Object -First 50)) {
+        $rel = $item.FullName.Substring($wootcDir.Length).TrimStart("\").Replace("\", "/")
+        if ($item.PSIsContainer) { Write-Output ("WOOTCLEFT=" + $rel + "/") } else { Write-Output ("WOOTCLEFT=" + $rel + " (" + $item.Length + " bytes)") }
+    }
+}
 $cfg = "${letter}:\EFI\fedora\grub.cfg"
 if (Test-Path $cfg) { Write-Output ("FEDORAOURS=" + ((Get-Content $cfg -Raw) -match "wootc")) } else { Write-Output "FEDORAOURS=False" }' 2>&1 | tr -d '\r' || true)
     if printf '%s' "$esp" | grep -q 'ESP=NOLETTER'; then
         fail "Uninstall: could not reach the ESP to verify the cleanup"
     else
-        printf '%s' "$esp" | grep -q 'WOOTCDIR=True'  && fail "Uninstall: EFI\\wootc survived on the ESP" || pass "Uninstall: EFI\\wootc removed from the ESP"
+        if printf '%s' "$esp" | grep -q 'WOOTCDIR=True'; then
+            fail "Uninstall: EFI\\wootc survived on the ESP"
+            # What remains decides the fix: an unclaimed writer, or a directory.
+            info "  EFI\\wootc still holds $(printf '%s\n' "$esp" | sed -n 's/^WOOTCLEFTCOUNT=//p' | head -1) entries (first 50, relative paths):"
+            printf '%s\n' "$esp" | sed -n 's/^WOOTCLEFT=/    /p' | head -50
+        else
+            pass "Uninstall: EFI\\wootc removed from the ESP"
+        fi
         printf '%s' "$esp" | grep -q 'FEDORAOURS=True' && fail "Uninstall: a wootc-owned EFI\\fedora survived on the ESP" || pass "Uninstall: no wootc-owned EFI\\fedora remains"
     fi
     # Claim 3: install state gone, the user's Linux data PRESERVED (the
