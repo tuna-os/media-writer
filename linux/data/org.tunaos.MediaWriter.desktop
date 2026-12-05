@@ -2,7 +2,7 @@
 Type=Application
 Name=Escape Hatch
 GenericName=USB Stick Writer
-Comment=Make a bootable TunaOS USB stick
+Comment=Move this computer to Linux, or make a USB installer
 Exec=tunaos-media-writer %u
 Icon=org.tunaos.MediaWriter
 Terminal=false
