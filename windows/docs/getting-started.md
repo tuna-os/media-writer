@@ -6,21 +6,23 @@ Their appearance and available choices depend on your Windows settings.
 
 ## 1. Download
 
-**[⬇ Download TunaOS-Installer.exe](https://github.com/tuna-os/wootc/releases/latest/download/TunaOS-Installer.exe)**
-from the latest release, `v0.1.0-alpha.2`. It is the native setup for the
-WinUI shell and its protected engine. The engine downloads the boot files during
-the install, so this one file is enough. The native shell does not need WebView2.
+**[⬇ Download TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi)**
+from the latest [release](https://github.com/tuna-os/media-writer/releases/latest) of Escape Hatch (the name was TunaOS Media Writer until December 2026).
+The MSI installs the WinUI shell and its protected engine. The engine downloads
+the boot files during the install, so this one file is enough. The native
+shell does not need WebView2.
 
-The release also has `wootc-Installer-Setup.exe`, `Bazzite-Installer-Setup.exe`,
+The last release in the old wootc repository, `v0.1.0-alpha.2`, also has
+`wootc-Installer-Setup.exe`, `Bazzite-Installer-Setup.exe`,
 `Bluefin-Installer-Setup.exe` and `Aurora-Installer-Setup.exe`, with
 `native-SHA256SUMS`. Each setup is also there under the name that earlier
 releases used, for example `TunaOS-Installer.exe` and `wootc.exe`.
-`wootc-legacy.exe`, the Wails build, shipped in this release only and is gone from source (#346).
+`wootc-legacy.exe`, the Wails build, shipped in that release only and is gone from source ([#346](https://github.com/tuna-os/wootc/issues/346)).
 **Older tags such as `v0.1.0-alpha.1` have only the Wails executables.**
 See the [native shell status](winui-shell.md) and [verification matrix](status.md)
 before you test a preview or source build.
 
-Save the chosen executable anywhere — Downloads is fine. Verify it before
+Save the chosen installer anywhere — Downloads is fine. Verify it before
 you run it, then use only the instructions for that tag and frontend.
 Distribution-specific builds select their own image. Check offline/preloaded
 behavior for the particular package; do not assume it from the brand name.

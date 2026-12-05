@@ -47,6 +47,25 @@ class HarnessRegressions(unittest.TestCase):
                     ["openssh-server", "podman", expected],
                 )
 
+    def test_migrations_ask_for_boot_diagnostics_explicitly(self):
+        # himachal (2026-12-04): CI=true copied from here to a laptop turned
+        # off its boot splash. The tool reads only --debug-boot or
+        # BOOTC_MIGRATE_DEBUG_BOOT now, so the harness must pass one of them.
+        commands = [
+            line.strip()
+            for line in HARNESS.splitlines()
+            if line.strip().startswith('MIGRATE_CMD="')
+            and ("bootc-migrate" in line or "bootc-rebase" in line)
+        ]
+        self.assertEqual(len(commands), 3, commands)
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertNotIn("CI=true", command)
+                self.assertTrue(
+                    "--debug-boot" in command
+                    or "BOOTC_MIGRATE_DEBUG_BOOT=1" in command
+                )
+
     def test_package_manager_fixture_is_valid_ini_and_keeps_marker(self):
         # Evaluate the exact echo payload written immediately before dnf runs.
         line = next(

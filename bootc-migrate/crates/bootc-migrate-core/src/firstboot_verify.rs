@@ -348,7 +348,7 @@ if [ -z "$DIALOG" ]; then
 fi
 
 BIN=""
-for c in bootc-migrate /usr/local/bin/bootc-migrate /var/tmp/bootc-migrate; do
+for c in bootc-migrate /usr/local/bin/bootc-migrate /var/lib/bootc-migrate/bin/bootc-migrate /var/tmp/bootc-migrate; do
     if command -v "$c" >/dev/null 2>&1; then BIN=$c; break; fi
 done
 

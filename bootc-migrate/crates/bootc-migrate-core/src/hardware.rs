@@ -125,6 +125,20 @@ pub fn parse_module_list(content: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Module names from `modules.builtin.modinfo`: NUL-separated
+/// `<module>.<key>=<value>` records of the code built into the kernel. It
+/// also names built-in code that `modules.builtin` leaves out because its
+/// configuration option cannot be a module (`acpi.parm=…`).
+pub fn parse_builtin_modinfo(content: &[u8]) -> BTreeSet<String> {
+    content
+        .split(|b| *b == 0)
+        .filter_map(|rec| std::str::from_utf8(rec).ok())
+        .filter_map(|rec| rec.split_once('.').map(|(m, _)| m.trim()))
+        .filter(|m| !m.is_empty() && !m.contains(['/', ' ', '=']))
+        .map(norm_module)
+        .collect()
+}
+
 /// `(pattern, module)` pairs from `modules.alias`/`modules.builtin.alias`
 /// (`alias <pattern> <module>`).
 pub fn parse_module_aliases(content: &str) -> Vec<(String, String)> {
@@ -367,7 +381,8 @@ pub fn read_host_hardware_from(
             };
             let module = fs::read_link(dev.join("driver/module"))
                 .ok()
-                .and_then(|m| m.file_name().and_then(|s| s.to_str()).map(norm_module));
+                .and_then(|m| m.file_name().and_then(|s| s.to_str()).map(norm_module))
+                .filter(|m| !module_is_builtin(sys_root, m));
             let modalias = fs::read_to_string(dev.join("modalias"))
                 .ok()
                 .map(|s| s.trim().to_string())
@@ -435,6 +450,22 @@ pub fn read_host_hardware_from(
     hw
 }
 
+/// Whether the host's `module` is built into its kernel.
+///
+/// A built-in driver also has a `driver/module` link and a `/sys/module`
+/// directory when it has a module name (`pcieportdrv`, `acpi`,
+/// `alarmtimer`, `kgdboc`), so the link alone does not say "loadable". Only
+/// a loadable module has `initstate`. Judging the built-in ones against the
+/// target's module lists reported working PCIe ports and the ACPI embedded
+/// controller as "no module in the target kernel" (himachal, Utah -> Ohio,
+/// 2026-12-04): distributions build these core drivers in, and a kernel
+/// lists a built-in driver in `modules.builtin` only when it could also be
+/// a module.
+fn module_is_builtin(sys_root: &Path, module: &str) -> bool {
+    let dir = sys_root.join("sys/module").join(module);
+    dir.is_dir() && !dir.join("initstate").exists()
+}
+
 /// Whether the host at `sys_root` boots with a devicetree: it exposes
 /// compatible strings, or the devicetree tree itself. (The compatible
 /// strings are read out of one of these two trees, so a host that has them
@@ -490,6 +521,9 @@ fn firmware_exists(dirs: &[PathBuf], name: &str) -> bool {
             .any(|ext| d.join(format!("{name}{ext}")).exists())
     })
 }
+
+/// The subject of the missing-microcode finding: the gap is the image's.
+pub const MICROCODE_SUBJECT_PREFIX: &str = "target image: no CPU microcode";
 
 fn microcode_dir(vendor: Option<&str>) -> Option<&'static str> {
     match vendor? {
@@ -831,14 +865,19 @@ pub fn assess(host: &HostHardware, target: &TargetKernel) -> HardwareReport {
     {
         report.findings.push(Finding {
             severity: Severity::Warning,
+            // The subject names the image as the side that lacks it.
             subject: format!(
-                "CPU microcode ({})",
+                "{MICROCODE_SUBJECT_PREFIX} ({})",
                 host.cpu_vendor.as_deref().unwrap_or("")
             ),
             detail: format!(
-                "this machine has {dir} microcode updates and the target image has none. \
-                 The CPU then runs on the microcode its firmware (BIOS/UEFI) loaded, without \
-                 the security and stability fixes the update would add."
+                "the target image ships no {dir} microcode. This machine has it today. This \
+                 is a gap in the target image, not a problem with this computer or its \
+                 setup. After the migration, the CPU runs on the microcode that its firmware \
+                 (BIOS/UEFI) loads, without the security and stability fixes of the newer \
+                 microcode, until the image ships it. Tell the maintainers of the image. A \
+                 firmware update from the maker of this computer can also bring newer \
+                 microcode."
             ),
         });
     }
@@ -1011,6 +1050,18 @@ mod tests {
         );
         let builtin = "kernel/drivers/hid/hid-generic.ko\nkernel/drivers/usb/core/usbcore.ko\n";
         assert!(parse_module_list(builtin).contains("hid_generic"));
+    }
+
+    #[test]
+    fn builtin_modinfo_names_the_built_in_code() {
+        let modinfo =
+            b"acpi.parm=poweroff_on_fatal:Poweroff\0acpi.parmtype=ec_event_clearing:int\0\
+                        pcie_aspm.parm=policy:x\0hid-generic.license=GPL\0\0garbage\0";
+        let names = parse_builtin_modinfo(modinfo);
+        assert_eq!(
+            names.iter().map(String::as_str).collect::<Vec<_>>(),
+            vec!["acpi", "hid_generic", "pcie_aspm"]
+        );
     }
 
     #[test]
@@ -1368,6 +1419,14 @@ mod tests {
                 want: vec![(Severity::Warning, "amd-ucode")],
             },
             Case {
+                name: "missing microcode is reported as the image's gap",
+                devices: vec![],
+                modules: vec![],
+                vendor: Some("AuthenticAMD"),
+                microcode: true,
+                want: vec![(Severity::Warning, MICROCODE_SUBJECT_PREFIX)],
+            },
+            Case {
                 name: "built-in host drivers are not judged",
                 devices: vec![HostDevice {
                     bus: "pci".into(),
@@ -1492,6 +1551,14 @@ mod tests {
         mk("sys/bus/pci/drivers/iwlwifi");
         mk("sys/bus/pci/drivers/pcieport");
         mk("sys/module/iwlwifi");
+        fs::write(r.join("sys/module/iwlwifi/initstate"), "live\n").unwrap();
+        // Built-in drivers with a module name: a /sys/module directory and
+        // a driver/module link, but no initstate (himachal, 2026-12-04).
+        mk("sys/module/pcieportdrv");
+        mk("sys/module/acpi");
+        mk("sys/bus/platform/drivers/acpi-ec");
+        mk("sys/bus/platform/devices");
+        mk("sys/devices/platform/PNP0C09:00");
         mk("sys/bus/pci/devices");
         mk("usr/lib/firmware/intel-ucode");
         mk("proc");
@@ -1508,6 +1575,23 @@ mod tests {
         let port = r.join("sys/devices/pci0000:00/0000:00:1c.0");
         fs::write(port.join("class"), "0x060400\n").unwrap();
         symlink(r.join("sys/bus/pci/drivers/pcieport"), port.join("driver")).unwrap();
+        symlink(
+            r.join("sys/module/pcieportdrv"),
+            r.join("sys/bus/pci/drivers/pcieport/module"),
+        )
+        .unwrap();
+        let ec = r.join("sys/devices/platform/PNP0C09:00");
+        symlink(
+            r.join("sys/bus/platform/drivers/acpi-ec"),
+            ec.join("driver"),
+        )
+        .unwrap();
+        symlink(
+            r.join("sys/module/acpi"),
+            r.join("sys/bus/platform/drivers/acpi-ec/module"),
+        )
+        .unwrap();
+        symlink(&ec, r.join("sys/bus/platform/devices/PNP0C09:00")).unwrap();
         symlink(&wifi, r.join("sys/bus/pci/devices/0000:00:14.3")).unwrap();
         symlink(&port, r.join("sys/bus/pci/devices/0000:00:1c.0")).unwrap();
         // The same device reached a second time through another bus listing.
@@ -1528,7 +1612,7 @@ mod tests {
                 "iwlwifi-so-a0-gf-a0-86.ucode".into(),
             ]
         });
-        assert_eq!(hw.devices.len(), 2, "{:#?}", hw.devices);
+        assert_eq!(hw.devices.len(), 3, "{:#?}", hw.devices);
         let w = hw.devices.iter().find(|d| d.id == "0000:00:14.3").unwrap();
         assert_eq!(w.module.as_deref(), Some("iwlwifi"));
         assert_eq!(w.pci_class, Some(0x028000));
@@ -1536,6 +1620,13 @@ mod tests {
         let p = hw.devices.iter().find(|d| d.id == "0000:00:1c.0").unwrap();
         assert_eq!(p.module, None);
         assert_eq!(p.driver, "pcieport");
+        let e = hw.devices.iter().find(|d| d.id == "PNP0C09:00").unwrap();
+        assert_eq!((e.driver.as_str(), e.module.as_deref()), ("acpi-ec", None));
+        assert_eq!(
+            hw.modules.keys().collect::<Vec<_>>(),
+            vec!["iwlwifi"],
+            "built-in drivers are not judged"
+        );
         assert_eq!(
             hw.modules["iwlwifi"].firmware_present,
             vec!["iwlwifi-cc-a0-77.ucode".to_string()]

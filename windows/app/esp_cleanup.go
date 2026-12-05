@@ -218,7 +218,28 @@ func allowedESPCleanupClaim(rel string) bool {
 		"loader/loader.conf", "loader/entries/wootc-deployer.conf", "loader/entries/wootc.conf":
 		return true
 	}
-	return false
+	return signedChainVendorClaim(rel)
+}
+
+// signedChainFiles are the files that the installed Linux system writes into
+// EFI/<vendor> when it moves the boot to its own signed chain
+// (payload/migration/lib/wootc_chain_verify.py FILES, plus the grub.cfg that
+// wootc-esp-sync refreshes). The vendor comes from the installed image, for
+// example almalinux or centos, so it is not a fixed list. The claim must still
+// name one of these files directly under a vendor directory, and never the
+// Windows or firmware fallback namespace.
+var signedChainFiles = map[string]bool{"shimx64.efi": true, "grubx64.efi": true, "mmx64.efi": true, "grub.cfg": true}
+
+func signedChainVendorClaim(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) != 3 || parts[0] != "efi" || !signedChainFiles[parts[2]] {
+		return false
+	}
+	switch parts[1] {
+	case "", ".", "..", "microsoft", "boot":
+		return false
+	}
+	return true
 }
 
 // Namespace existence is not installation evidence: foreign files and empty
