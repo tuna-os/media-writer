@@ -4,7 +4,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <name>Escape Hatch</name>
-  <summary>Move this computer to Linux, or make a USB installer</summary>
+  <summary>Switch to Linux or make a USB stick</summary>
   <developer id="org.tunaos">
     <name>TunaOS</name>
   </developer>
@@ -23,7 +23,7 @@
   </description>
   <launchable type="desktop-id">org.tunaos.MediaWriter.desktop</launchable>
   <url type="homepage">https://tunaos.org</url>
-  <url type="help">https://tunaos.org/docs</url>
+  <url type="help">https://tunaos.org/docs/intro</url>
   <url type="bugtracker">https://github.com/tuna-os/iso-builder/issues</url>
   <url type="vcs-browser">https://github.com/tuna-os/iso-builder</url>
   <content_rating type="oars-1.1"/>

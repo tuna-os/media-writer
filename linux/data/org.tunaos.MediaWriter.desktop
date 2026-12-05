@@ -2,7 +2,7 @@
 Type=Application
 Name=Escape Hatch
 GenericName=USB Stick Writer
-Comment=Move this computer to Linux, or make a USB installer
+Comment=Switch to Linux or make a USB stick
 Exec=tunaos-media-writer %u
 Icon=org.tunaos.MediaWriter
 Terminal=false
