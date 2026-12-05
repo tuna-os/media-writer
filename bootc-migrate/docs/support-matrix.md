@@ -273,8 +273,11 @@ without `--force` and without `--skip-import`. Thus this run is also the
 first run of the default import.
 `linux/README.md` ("Moving a real computer in CI") describes the job.
 
-Status: **UNPROVEN** until a `main` run. The run on the branch of the pull
-request passed: GUI_RUN_LINE
+Status: **UNPROVEN** until a `main` run. A dispatched run on the branch of
+the pull request passed, with the bundle of `main` `fb6896f7`:
+[47450783625](https://github.com/tuna-os/media-writer/actions/runs/47450783625).
+After the restart, Ohio was the booted image, GDM showed its login screen,
+`/etc`, `/var` and `/home` kept their data, and the Utah entry booted.
 
 ## Maintenance
 
