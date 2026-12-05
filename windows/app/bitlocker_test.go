@@ -32,3 +32,52 @@ func TestNormalizeBitLockerRecoveryPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyBitLockerVolume(t *testing.T) {
+	for _, tc := range []struct{ status, protection, want string }{
+		{"", "", "off"},
+		{"FullyDecrypted", "Off", "off"},
+		{"FullyDecrypted", "On", "on"},
+		{"FullyEncrypted", "On", "on"},
+		// Windows 11 Device Encryption before key backup: encrypted, clear
+		// key, protection Off. Linux still sees ciphertext (run 47529793442).
+		{"FullyEncrypted", "Off", "on"},
+		{"FullyEncrypted", "Unknown", "on"},
+		{"EncryptionInProgress", "Off", "encrypting"},
+		{"EncryptionPaused", "Off", "encrypting"},
+		{"DecryptionInProgress", "Off", "decrypting"},
+		{"DecryptionPaused", "On", "decrypting"},
+		{"SomeFutureStatus", "Off", "on"},
+	} {
+		if got := classifyBitLockerVolume(tc.status, tc.protection); got != tc.want {
+			t.Errorf("classifyBitLockerVolume(%q, %q) = %q, want %q", tc.status, tc.protection, got, tc.want)
+		}
+	}
+}
+
+func TestClassifyManageBdeStatus(t *testing.T) {
+	status := func(conversion, protection string) string {
+		return "Volume C: [Windows]\r\n[OS Volume]\r\n\r\n" +
+			"    Size:                 79.37 GB\r\n" +
+			"    BitLocker Version:    2.0\r\n" +
+			"    Conversion Status:    " + conversion + "\r\n" +
+			"    Percentage Encrypted: 100.0%\r\n" +
+			"    Protection Status:    " + protection + "\r\n"
+	}
+	for _, tc := range []struct{ text, want string }{
+		{"", "off"},
+		{"Volume C: [Windows]\r\n    Size: 79.37 GB\r\n", "off"},
+		{status("Fully Decrypted", "Protection Off"), "off"},
+		{status("Fully Encrypted", "Protection On"), "on"},
+		{status("Fully Encrypted", "Protection Off"), "on"},
+		{status("Used Space Only Encrypted", "Protection Off"), "on"},
+		{status("Encryption in Progress", "Protection Off"), "encrypting"},
+		{status("Encryption Paused", "Protection Off"), "encrypting"},
+		{status("Decryption in Progress", "Protection Off"), "decrypting"},
+		{status("Decryption Paused", "Protection Off"), "decrypting"},
+	} {
+		if got := classifyManageBdeStatus(tc.text); got != tc.want {
+			t.Errorf("classifyManageBdeStatus(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
+}

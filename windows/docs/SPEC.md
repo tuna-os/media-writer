@@ -822,8 +822,13 @@ manage-bde -status C:
 | BitLocker status | Action |
 |---|---|
 | Fully Decrypted | Proceed in Normal mode. |
-| Protection On | Offer auto-create D: or manual partition selection. |
-| Encryption In Progress | Hard block. "Windows is encrypting C:. Wait for completion." |
+| Fully Encrypted or Used Space Only Encrypted, protection on **or off** | Offer auto-create D: or manual partition selection. |
+| Encryption or Decryption In Progress or Paused | Hard block. "Windows is encrypting C:. Wait for completion." |
+
+> **Protection Off does not mean plaintext.** Windows 11 Device Encryption
+> leaves C: fully encrypted with protection off until a Microsoft account
+> backs up the key. Linux still sees ciphertext. The conversion status
+> decides; the protection status does not (`classifyBitLockerVolume`).
 
 > **Why no "suspend and continue" option**: BitLocker suspension allows
 > Windows to boot without TPM by writing the VMK to volume metadata, but
