@@ -2800,6 +2800,13 @@ if [ -n "$SNAPSHOT_OUT" ]; then
     exit 0
 fi
 
+# The BitLocker fixture adds a TPM protector to C: after the deploy. Windows
+# refuses that while the installer ISO is attached, so eject it now. The
+# deployer's reboot supplies the restart Windows asks for.
+if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    bitlocker_eject_installer_media || { capture_vm_diagnostics; exit 1; }
+fi
+
 # ALWAYS reset the OEM attempt — not only on --skip-install. On a fresh
 # install the autounattend first-logon setup autostarts, and the harness's
 # QGA-dispatched setup then runs CONCURRENTLY with it: the second writer
