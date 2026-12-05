@@ -114,7 +114,7 @@ Windows stays, and `root.disk` stays on its drive.
   install signs in to Windows as "Docker", but the account for Linux is
   "wootc". The GUI nightly on main checks the migration.
 
-## "Replace Windows", stage 3 — unproven, 2026-12-05
+## "Replace Windows", stage 3 — proven on one cell, 2026-12-05
 
 Stage 3 moves Linux from `root.disk` into the two partitions of stage 1. The
 decision is in media-writer#35: copy the current system, block for block. The
@@ -149,12 +149,15 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
   2 entry and Windows stay on the menu. Windows Boot Manager stays the firmware
   default.
 - A native boot mounts the Windows volume only, for the User Data Bridge.
-- Uninstall with `-remove-partition` refuses while the record says
-  "graduated". `-remove-linux` is the explicit choice to delete Linux with the
-  space.
-- Status: unproven. The Go tests run the copy and every refusal on files. The
-  bats and Python tests run the boot and menu parts. No
-  `windows-e2e` cell has run it.
+- Every uninstall refuses with exit code 3 while the record says
+  "graduated", also one without `-remove-partition`. A plain uninstall would
+  delete the boot entry and `EFI\wootc`, so Linux would no longer start.
+  `-remove-linux` is the explicit choice to delete Linux.
+- Status: proven on one cell, yellowfin:gnome (ostree, ext4 `/boot`, xfs
+  root), in run 47547302394 with 100 checks passed. That run graduated,
+  booted natively from `/dev/sda5` and returned to Windows. Uninstall refused
+  with exit code 3. Then the give-back gave C: its earlier size. No run has
+  shown the refusal of a plain uninstall yet. Other images, btrfs and composefs are not run.
 - The proof cell is the same `replace_windows` input of
   `windows-e2e-nightly.yml`. After the first Phase 2 boot it arms the move
   and checks the record. It returns to Windows and boots the native entry.

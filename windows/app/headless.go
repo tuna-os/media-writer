@@ -62,7 +62,7 @@ func headlessUninstall(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	deleteRootDisk := fs.Bool("delete-root-disk", false, "delete root.disk (loses Linux data)")
 	removePartition := fs.Bool("remove-partition", false, "remove the "+productName()+" data partition and extend C:")
-	removeLinux := fs.Bool("remove-linux", false, "with -remove-partition: also delete the Linux system that moved into the space set aside for it")
+	removeLinux := fs.Bool("remove-linux", false, "delete the Linux system that moved into the space set aside for it; without it uninstall refuses while that Linux exists")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
