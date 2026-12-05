@@ -1,0 +1,362 @@
+{
+  "repository": "tuna-os/media-writer",
+  "branch": "screenshots",
+  "sources": [
+    {
+      "id": "linux",
+      "title": "Linux app (GTK)",
+      "workflow": "linux.yml",
+      "artifact": "media-writer-linux-screenshots-x86_64",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2026-12-05T20:18:43Z",
+        "databaseId": 47564646239,
+        "event": "push",
+        "headSha": "fc2d54d0bcf15104037cbbd7dd938a4bd52b48ed",
+        "url": "https://github.com/tuna-os/media-writer/actions/runs/47564646239"
+      },
+      "images": [
+        {
+          "file": "0-link-destination.png",
+          "caption": "Link destination"
+        },
+        {
+          "file": "1-choose.png",
+          "caption": "Choose"
+        },
+        {
+          "file": "2-confirm-erase.png",
+          "caption": "Confirm erase"
+        },
+        {
+          "file": "2-destination.png",
+          "caption": "Destination"
+        },
+        {
+          "file": "3-progress-building.png",
+          "caption": "Progress building"
+        },
+        {
+          "file": "3-progress-downloading.png",
+          "caption": "Progress downloading"
+        },
+        {
+          "file": "3-progress-writing.png",
+          "caption": "Progress writing"
+        },
+        {
+          "file": "3-quit-confirm.png",
+          "caption": "Quit confirm"
+        },
+        {
+          "file": "4-done-file.png",
+          "caption": "Done file"
+        },
+        {
+          "file": "4-done-usb.png",
+          "caption": "Done usb"
+        },
+        {
+          "file": "5-error-details.png",
+          "caption": "Error details"
+        },
+        {
+          "file": "5-error-image-mismatch.png",
+          "caption": "Error image mismatch"
+        },
+        {
+          "file": "5-error-storage.png",
+          "caption": "Error storage"
+        },
+        {
+          "file": "5-error.png",
+          "caption": "Error"
+        },
+        {
+          "file": "6-link-forwarded.png",
+          "caption": "Link forwarded"
+        },
+        {
+          "file": "6-link-rejected.png",
+          "caption": "Link rejected"
+        },
+        {
+          "file": "7-migrate-choose.png",
+          "caption": "Migrate choose"
+        },
+        {
+          "file": "7-migrate-confirm.png",
+          "caption": "Migrate confirm"
+        },
+        {
+          "file": "7-migrate-done.png",
+          "caption": "Migrate done"
+        },
+        {
+          "file": "7-migrate-failed.png",
+          "caption": "Migrate failed"
+        },
+        {
+          "file": "7-migrate-incompatible.png",
+          "caption": "Migrate incompatible"
+        },
+        {
+          "file": "7-migrate-quit-confirm.png",
+          "caption": "Migrate quit confirm"
+        },
+        {
+          "file": "7-migrate-review-details.png",
+          "caption": "Migrate review details"
+        },
+        {
+          "file": "7-migrate-review.png",
+          "caption": "Migrate review"
+        },
+        {
+          "file": "7-migrate-running-details.png",
+          "caption": "Migrate running details"
+        },
+        {
+          "file": "7-migrate-running.png",
+          "caption": "Migrate running"
+        },
+        {
+          "file": "7-migrate-unavailable.png",
+          "caption": "Migrate unavailable"
+        },
+        {
+          "file": "7-migrate-way-back.png",
+          "caption": "Migrate way back"
+        },
+        {
+          "file": "7-start.png",
+          "caption": "Start"
+        }
+      ]
+    },
+    {
+      "id": "macos",
+      "title": "macOS app (SwiftUI)",
+      "workflow": "macos-bootsahi-app-build.yml",
+      "artifact": "gui-screenshots",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2026-12-05T18:30:22Z",
+        "databaseId": 47554102340,
+        "event": "push",
+        "headSha": "051765aa236c71cfdd9f8b16e0af042f9e1ac94a",
+        "url": "https://github.com/tuna-os/media-writer/actions/runs/47554102340"
+      },
+      "images": [
+        {
+          "file": "01-welcome.png",
+          "caption": "What the app can do, before anything is touched."
+        },
+        {
+          "file": "02-choose-image.png",
+          "caption": "Pick a desktop. The image name is under Details."
+        },
+        {
+          "file": "03-settings.png",
+          "caption": "Account, computer name and Wi-Fi network."
+        },
+        {
+          "file": "04-disk-space.png",
+          "caption": "Choose the split. macOS keeps the rest."
+        },
+        {
+          "file": "05-installing.png",
+          "caption": "Progress, with the full log one click away."
+        },
+        {
+          "file": "06-recoveryos.png",
+          "caption": "The one step no software can do for you."
+        },
+        {
+          "file": "walkthrough.gif",
+          "caption": "6 frames of the fixtures above"
+        }
+      ]
+    },
+    {
+      "id": "windows",
+      "title": "Windows app (WinUI)",
+      "workflow": "windows-winui-preview.yml",
+      "artifact": "winui-native-gallery",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2026-12-05T13:44:45Z",
+        "databaseId": 47526657153,
+        "event": "schedule",
+        "headSha": "3cd2ed77d8b41a2135d6d33950c5037c94690871",
+        "url": "https://github.com/tuna-os/media-writer/actions/runs/47526657153"
+      },
+      "images": [
+        {
+          "file": "account.png",
+          "caption": "account (fresh)"
+        },
+        {
+          "file": "done.png",
+          "caption": "done (fresh)"
+        },
+        {
+          "file": "install-confirm.png",
+          "caption": "install-confirm (fresh)"
+        },
+        {
+          "file": "interrupted.png",
+          "caption": "interrupted (interrupted)"
+        },
+        {
+          "file": "linux-window.png",
+          "caption": "linux-window (fresh)"
+        },
+        {
+          "file": "manage-uninstall-confirm.png",
+          "caption": "manage-uninstall-confirm (manage)"
+        },
+        {
+          "file": "manage.png",
+          "caption": "manage (manage)"
+        },
+        {
+          "file": "progress.png",
+          "caption": "progress (fresh)"
+        },
+        {
+          "file": "recovery.png",
+          "caption": "recovery (recovery)"
+        },
+        {
+          "file": "review.png",
+          "caption": "review (fresh)"
+        },
+        {
+          "file": "startup-high-contrast.png",
+          "caption": "startup-high-contrast (fresh)"
+        },
+        {
+          "file": "startup.png",
+          "caption": "startup (fresh)"
+        },
+        {
+          "file": "system.png",
+          "caption": "system (fresh)"
+        }
+      ]
+    },
+    {
+      "id": "website",
+      "title": "Website (browser ISO builder)",
+      "workflow": "iso-builder-ci.yml",
+      "artifact": "e2e-screenshots",
+      "run": {
+        "conclusion": "success",
+        "createdAt": "2026-12-05T04:19:00Z",
+        "databaseId": 47477986021,
+        "event": "push",
+        "headSha": "6297c02d1b118a299a0343ef54ed6a2e37f14236",
+        "url": "https://github.com/tuna-os/media-writer/actions/runs/47477986021"
+      },
+      "images": [
+        {
+          "file": "01-home.png",
+          "caption": "Home"
+        },
+        {
+          "file": "02-image-entered.png",
+          "caption": "Image entered"
+        },
+        {
+          "file": "03-inspected.png",
+          "caption": "Inspected"
+        },
+        {
+          "file": "04-advanced.png",
+          "caption": "Advanced"
+        },
+        {
+          "file": "05-build-stalled-skipjack-gnome.png",
+          "caption": "Build stalled skipjack gnome"
+        },
+        {
+          "file": "05-building.png",
+          "caption": "Building"
+        },
+        {
+          "file": "05-gated-albacore-cosmic-hwe.png",
+          "caption": "Gated albacore cosmic hwe"
+        },
+        {
+          "file": "config-bazzite-desktop.png",
+          "caption": "Config bazzite desktop"
+        },
+        {
+          "file": "config-bazzite-mobile.png",
+          "caption": "Config bazzite mobile"
+        },
+        {
+          "file": "config-bluefin-desktop.png",
+          "caption": "Config bluefin desktop"
+        },
+        {
+          "file": "config-bluefin-mobile.png",
+          "caption": "Config bluefin mobile"
+        },
+        {
+          "file": "guided-bazzite-fixture-cards-desktop.png",
+          "caption": "Guided bazzite fixture cards desktop"
+        },
+        {
+          "file": "guided-bazzite-fixture-cards-mobile.png",
+          "caption": "Guided bazzite fixture cards mobile"
+        },
+        {
+          "file": "guided-bluefin-fixture-cards-desktop.png",
+          "caption": "Guided bluefin fixture cards desktop"
+        },
+        {
+          "file": "guided-bluefin-fixture-cards-mobile.png",
+          "caption": "Guided bluefin fixture cards mobile"
+        },
+        {
+          "file": "guided-stock-desktop.png",
+          "caption": "Guided stock desktop"
+        },
+        {
+          "file": "guided-stock-mobile-expanded.png",
+          "caption": "Guided stock mobile expanded"
+        },
+        {
+          "file": "ux-01-desktop-defaults.png",
+          "caption": "Ux 01 desktop defaults"
+        },
+        {
+          "file": "ux-02-rich-app-selection.png",
+          "caption": "Ux 02 rich app selection"
+        },
+        {
+          "file": "ux-03-mobile-320-defaults.png",
+          "caption": "Ux 03 mobile 320 defaults"
+        },
+        {
+          "file": "ux-03-mobile-390-defaults.png",
+          "caption": "Ux 03 mobile 390 defaults"
+        },
+        {
+          "file": "ux-04-mobile-320-apps.png",
+          "caption": "Ux 04 mobile 320 apps"
+        },
+        {
+          "file": "ux-04-mobile-390-apps.png",
+          "caption": "Ux 04 mobile 390 apps"
+        },
+        {
+          "file": "ux-05-mobile-advanced.png",
+          "caption": "Ux 05 mobile advanced"
+        }
+      ]
+    }
+  ]
+}
