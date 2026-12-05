@@ -142,6 +142,12 @@ workflows:
     '.github/workflows/windows-linux-package-runtime.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/windows-msix-spike.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-dotnet@v6.1.0'
+        - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/windows-native-configuration.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
