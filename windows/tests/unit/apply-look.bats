@@ -146,3 +146,22 @@ CFG
     [[ "$output" != *"skipped"* ]]
     [[ "$output" == *"prefer-dark"* ]]
 }
+
+@test "Windows wallpapers are handed to the safe import for GNOME and KDE" {
+    printf '{"wallpapers":[{"file":"a-0123456789ab.jpg","name":"a","source":"history"}]}\n' >"$SLURP/slurp.json"
+    mkdir -p "$SLURP/wallpapers"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"DRYRUN: import Windows wallpapers for gnome"* ]]
+    rm -f "$MARKER"
+    XDG_CURRENT_DESKTOP=KDE run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"DRYRUN: import Windows wallpapers for kde"* ]]
+}
+
+@test "no wallpapers folder means no wallpaper import" {
+    printf '{"darkMode":"true"}\n' >"$SLURP/slurp.json"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"import Windows wallpapers"* ]]
+}

@@ -99,6 +99,9 @@ This guide asserts no RC SHA for the retained image.*
 3. **Review “Make it feel like Windows.”** Defaults differ between frontends;
    do not assume the frontend selects this box. On supported Wayland desktops, the
    helpers transfer your selected wallpaper, accent, keyboard layout, and shortcuts.
+   The other wallpapers that you added on Windows go into the Linux wallpaper list.
+   The app takes JPEG, PNG, BMP and WebP images, at most 200 images and 512 MiB.
+   It does not take HEIC, AVIF, GIF, TIFF or JPEG XR images, or Spotlight images.
    Saved Wi-Fi networks use a separate path.
 4. **Review “Apps.”** The app lists the Windows apps that have a Linux version on
    Flathub, for example GIMP or Audacity. All of them start checked. Clear a box

@@ -17,15 +17,19 @@ for candidate in (
 items = []
 if slurp:
     try:
-        keys = json.load(open(slurp)).keys()
+        data = json.load(open(slurp))
+        keys = data.keys()
     except Exception:
-        keys = ("look",)
+        data, keys = {}, ("look",)
     for key in keys:
+        count = 1
+        if key == "wallpapers" and isinstance(data.get(key), list):
+            count = len(data[key])
         items.append({
             "id": f"look-{key}",
             "label": key.replace("Apps", " apps"),
             "detail": "Windows-style setting",
-            "fileCount": 1,
+            "fileCount": count,
             "sizeBytes": 0
         })
 

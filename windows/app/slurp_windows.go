@@ -91,6 +91,11 @@ func collectLook() error {
 		}
 	}
 
+	// Every wallpaper the user added (history, custom themes, slideshow,
+	// cached copies) for the Linux wallpaper picker. The current one above
+	// stays the one wootc-apply-look makes active.
+	look.Wallpapers = collectUserWallpapers(slurpDir, []string{transcoded, wp})
+
 	// Dark mode: AppsUseLightTheme 0 = dark.
 	if v, err := runPowerShellOutput(`(Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue).AppsUseLightTheme`); err == nil {
 		switch strings.TrimSpace(v) {
@@ -184,4 +189,49 @@ emit desktop "$env:PUBLIC\Desktop"
 		}
 	}
 	return taskbar, desktop
+}
+
+// collectUserWallpapers gathers the user-added wallpapers into
+// <slurpDir>\wallpapers (collectWallpapers does the file work) and logs
+// what it skipped. Best-effort: any failure gives fewer wallpapers, never
+// an error.
+func collectUserWallpapers(slurpDir string, current []string) []slurp.Wallpaper {
+	dest := filepath.Join(slurpDir, slurp.WallpapersDir)
+	// A bundle left by an earlier attempt is wootc's own; start it again.
+	if err := os.RemoveAll(dest); err != nil {
+		fmt.Fprintf(os.Stderr, "[wootc] wallpapers skipped: %v\n", err)
+		return nil
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "[wootc] wallpapers skipped: %v\n", err)
+		return nil
+	}
+	// BackgroundHistoryPath0..4 is the recent-wallpaper list Settings shows.
+	history, _ := runPowerShellOutput(`$p = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers' -ErrorAction SilentlyContinue
+if ($p) { 0..4 | ForEach-Object { $p."BackgroundHistoryPath$_" } }`)
+	in := wallpaperInputs{
+		Profile:        os.Getenv("USERPROFILE"),
+		RoamingAppData: os.Getenv("APPDATA"),
+		LocalAppData:   os.Getenv("LOCALAPPDATA"),
+		WindowsDir:     os.Getenv("SystemRoot"),
+		Current:        current,
+	}
+	for _, line := range strings.Split(history, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			in.History = append(in.History, line)
+		}
+	}
+	report := collectWallpapers(in, dest)
+	fmt.Fprintf(os.Stderr, "[wootc] %s\n", report.summary())
+	for i, s := range report.Skipped {
+		if i == 20 {
+			fmt.Fprintf(os.Stderr, "[wootc]   ... and %d more\n", len(report.Skipped)-i)
+			break
+		}
+		fmt.Fprintf(os.Stderr, "[wootc]   wallpaper skipped: %s (%s)\n", s.Path, s.Reason)
+	}
+	if len(report.Collected) == 0 {
+		os.Remove(dest)
+	}
+	return report.Collected
 }

@@ -62,6 +62,7 @@ Paths are relative to the repository. "P2" = Phase 2 (loop-mounted root.disk),
 | Locale | collected (`slurp.json language`), never applied | — | de-DE language list | `locale` | `locale` |
 | Keyboard | `wootc-apply-look` per user (GNOME/KDE/niri) | first login | de-DE | `keyboard` (system), `look-applied` (user input sources) | `keyboard` |
 | Wallpaper, dark mode, accent | `collectLook` → `/usr/share/wootc/slurp` → `wootc-apply-look` autostart | P1 + first login | real JPEG wallpaper, dark, ColorizationColor 0xC4E62D42 | `look-collected` (Windows side), `look-applied` (autostart Exec run in the user's manager, gsettings read back) | — |
+| User-added wallpapers (history, custom themes, slideshow, cached copies) | `collectLook` → `slurp/wallpapers/` → `wootc-apply-look` → `wootc_import_safety.py wallpapers` | P1 + first login | a PNG in `BackgroundHistoryPath1` and a JPEG in a custom theme's `DesktopBackground` folder | `wallpaper-gallery` (ADVISORY: the seeded images are in `~/.local/share/gnome-background-properties/wootc-windows.xml`). Not run on a Windows VM yet. | — |
 | Printers | claimed SPEC §4.6; no code | — | — | GAP `printers` | GAP |
 | Windows-native SSH keys, git config | claimed SPEC (developer setup); only the on-demand WSL bridge copies them | — | `.gitconfig` | GAP `dev-ssh-git` | GAP |
 | Cloud drives | disclosure only (`wootc-mount-user-dirs` journal) | P2 | — | — | — |
