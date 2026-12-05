@@ -25,6 +25,21 @@ HOST="${WOOTC_HOST:-/run/wootc/host}"
 log() { printf '[wootc-passthrough] %s\n' "$*"; }
 warn() { printf '[wootc-passthrough] WARNING: %s\n' "$*" >&2; }
 
+# The deployer installs every bridge helper beside this script, in
+# /var/usrlocal/bin. Fedora-style images reach that directory on PATH through
+# /usr/local -> ../var/usrlocal, but some images (yellowfin) ship a real
+# /usr/local directory. There, every `command -v wootc-*` below failed and the
+# app, Office, font, developer, picture, browser and Steam bridges were all
+# skipped without a log line (run 47467283463). Append, never prepend: a helper
+# that is already on PATH keeps precedence. Exported, so helpers that call
+# other helpers find them too.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":$PATH:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="$PATH:$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
 FOLDERS=(Documents Pictures Downloads Music Videos Desktop)
 
 if ! mountpoint -q "$HOST"; then
@@ -644,6 +659,8 @@ if command -v wootc-steam-bridge >/dev/null && sel_on "${SUDO_USER:-root}" games
     wootc-steam-bridge || log "steam bridge reported an error (non-fatal)"
 elif command -v wootc-steam-bridge >/dev/null; then
     log "games: skipped (turned off in the migration chooser)"
+else
+    warn "wootc-steam-bridge is not installed: Steam libraries were not bridged"
 fi
 
 # Cloud-drive disclosure (#66). The Phase-1 installer records which cloud
@@ -753,6 +770,8 @@ if command -v wootc-detect-apps >/dev/null; then
         fi
     done
     shopt -u nullglob
+else
+    warn "wootc-detect-apps is not installed: app, Office, developer, identity and browser imports were skipped"
 fi
 
 # ── BitLocker cleanup (#61) ──────────────────────────────────────────────
