@@ -67,11 +67,19 @@ package needs no certificate from this repository.
 ## Open problems
 
 - **Updates and the recovery tasks.** An update replaces the package
-  folder. The recovery tasks that the engine registers point at a path
-  in the old folder. No code registers the tasks again after an update.
-  This problem has no fix yet. A fix must come before the Store listing.
-  Without a fix, an update can break recovery for a person in the middle
-  of a move.
+  folder. The recovery tasks do not point into that folder. When the
+  engine arms a move, it copies itself to `C:\wootc\install` first. It
+  registers the tasks against that copy. The copy stays in place across
+  an update. Recovery runs only when the hash of the copy matches the
+  recorded hash. While a move is in progress, the engine checks the
+  tasks at each recovery start. A recovery start is a boot or a logon.
+  The engine registers a task that is missing. It replaces a task that
+  points at the wrong file. It does not replace a task that differs in
+  any other field. Such a task is not its own. The engine reports it
+  and leaves it in place. The check runs at the next boot or logon
+  after a change, not at update time. A task that points at a missing
+  file cannot start the engine. Its repair waits for the next start of
+  the other task, or for a retry from the app.
 - **State outside the package.** The app writes Linux state to
   `C:\wootc`. A full-trust program can write there from a package, but
   removal of the package does not remove that state. The app removes it
