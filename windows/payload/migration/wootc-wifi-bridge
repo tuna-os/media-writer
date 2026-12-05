@@ -23,6 +23,41 @@
 set -Eeuo pipefail
 log() { printf '[wootc-wifi-bridge] %s\n' "$*"; }
 
+# Helpers are installed in /var/usrlocal/bin. /usr/local is not always a link
+# to it (yellowfin ships a real /usr/local directory), so add the directory to
+# PATH. A helper that is already on PATH keeps precedence.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
+# chooser <user> <category> [item] -> 0 migrate, 1 the user turned it off.
+# A helper that runs but breaks fails open: a broken helper never drops a
+# migration. A helper that is NOT INSTALLED fails closed when the user recorded
+# choices: those choices cannot be read, and migrating anyway would ignore an
+# opt-out. With no recorded choices, everything is on (the chooser default).
+chooser() {
+    local rc=0 selection home
+    if command -v wootc-selection >/dev/null 2>&1; then
+        wootc-selection "$@" >/dev/null 2>&1 || rc=$?
+        return $(( rc == 1 ))
+    fi
+    selection="${WOOTC_SELECTION:-}"
+    if [[ -z "$selection" ]]; then
+        home="${WOOTC_SELECTION_HOME:-$(getent passwd "$1" 2>/dev/null | cut -d: -f6)}"
+        [[ -n "$home" ]] && selection="$home/.config/wootc/migration-selection.json"
+    fi
+    if [[ -n "$selection" && -e "$selection" ]]; then
+        printf '[%s] WARNING: wootc-selection is not installed, but %s recorded migration choices; %s is skipped to respect them\n' \
+            "${0##*/}" "$1" "$2" >&2
+        return 1
+    fi
+    return 0
+}
+
+
 SRC="${1:-${WOOTC_WIFI_SRC:-/run/wootc/host/wootc/install/wifi}}"
 ORIGIN="${WOOTC_WIFI_ORIGIN:-}"
 
@@ -40,19 +75,13 @@ STATE_DIR="${WOOTC_WIFI_STATE:-/var/lib/wootc}"
 
 # Respect the migration chooser. This runs as a system service, so consult the
 # first real (uid>=1000) user's selection — the person doing the migration.
-if command -v wootc-selection >/dev/null 2>&1; then
-    _u=$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd 2>/dev/null)
-    _sel_rc=0
-    [[ -n "$_u" ]] && { wootc-selection "$_u" wifi >/dev/null 2>&1 || _sel_rc=$?; }
-    # rc 1 = the user turned it off. Anything else (helper missing/unrunnable)
-    # fails OPEN: never silently drop a migration because a helper broke.
-    if [ "$_sel_rc" -eq 1 ]; then
-        log "wifi: skipped (turned off in the migration chooser)"
-        # Opting out of the import is not consent to keep the keys on disk.
-        destroy_export "$SRC"
-        destroy_export "$ORIGIN"
-        exit 0
-    fi
+_u=$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd 2>/dev/null || true)
+if [[ -n "$_u" ]] && ! chooser "$_u" wifi; then
+    log "wifi: skipped (turned off in the migration chooser)"
+    # Opting out of the import is not consent to keep the keys on disk.
+    destroy_export "$SRC"
+    destroy_export "$ORIGIN"
+    exit 0
 fi
 mkdir -p "$DST" "$STATE_DIR"
 
@@ -94,10 +123,8 @@ PYEOF
         *) keymgmt="" ;;
     esac
     if [[ "$tier" == "ent" || -z "$keymgmt" ]]; then
-        if [[ -n "${_u:-}" ]] && command -v wootc-selection >/dev/null 2>&1; then
-            wootc-selection "$_u" wifi wifi-enterprise >/dev/null 2>&1 || {
-                [[ "$?" -eq 1 ]] && { skipped+=("$ssid"); log "item skipped by chooser: $ssid"; continue; }
-            }
+        if [[ -n "${_u:-}" ]] && ! chooser "$_u" wifi wifi-enterprise; then
+            skipped+=("$ssid"); log "item skipped by chooser: $ssid"; continue
         fi
         skipped+=("$ssid"); log "detected (not copied — enterprise/unknown): $ssid"
         continue
@@ -105,10 +132,8 @@ PYEOF
     if [[ "$keymgmt" != "none" && -z "$key" ]]; then
         skipped+=("$ssid"); log "detected (no cleartext key): $ssid"; continue
     fi
-	if [[ -n "${_u:-}" ]] && command -v wootc-selection >/dev/null 2>&1; then
-		wootc-selection "$_u" wifi wifi-importable >/dev/null 2>&1 || {
-			[[ "$?" -eq 1 ]] && { skipped+=("$ssid"); log "item skipped by chooser: $ssid"; continue; }
-		}
+	if [[ -n "${_u:-}" ]] && ! chooser "$_u" wifi wifi-importable; then
+		skipped+=("$ssid"); log "item skipped by chooser: $ssid"; continue
 	fi
 
     # Write the NetworkManager keyfile connection.

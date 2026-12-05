@@ -16,6 +16,40 @@ set -Eeuo pipefail
 
 log() { printf '[wootc-apply-look] %s\n' "$*"; }
 
+# Helpers are installed in /var/usrlocal/bin. /usr/local is not always a link
+# to it (yellowfin ships a real /usr/local directory), so add the directory to
+# PATH. A helper that is already on PATH keeps precedence.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
+# chooser <user> <category> [item] -> 0 migrate, 1 the user turned it off.
+# A helper that runs but breaks fails open: a broken helper never drops a
+# migration. A helper that is NOT INSTALLED fails closed when the user recorded
+# choices: those choices cannot be read, and migrating anyway would ignore an
+# opt-out. With no recorded choices, everything is on (the chooser default).
+chooser() {
+    local rc=0 selection home
+    if command -v wootc-selection >/dev/null 2>&1; then
+        wootc-selection "$@" >/dev/null 2>&1 || rc=$?
+        return $(( rc == 1 ))
+    fi
+    selection="${WOOTC_SELECTION:-}"
+    if [[ -z "$selection" ]]; then
+        home="${WOOTC_SELECTION_HOME:-$(getent passwd "$1" 2>/dev/null | cut -d: -f6)}"
+        [[ -n "$home" ]] && selection="$home/.config/wootc/migration-selection.json"
+    fi
+    if [[ -n "$selection" && -e "$selection" ]]; then
+        printf '[%s] WARNING: wootc-selection is not installed, but %s recorded migration choices; %s is skipped to respect them\n' \
+            "${0##*/}" "$1" "$2" >&2
+        return 1
+    fi
+    return 0
+}
+
 # Installed by the deployer under /var: /usr is sealed on composefs images.
 SLURP_DIR="${WOOTC_SLURP_DIR:-/var/lib/wootc/slurp}"
 MARKER="${WOOTC_LOOK_MARKER:-$HOME/.config/wootc/look-applied}"
@@ -28,15 +62,9 @@ MARKER="${WOOTC_LOOK_MARKER:-$HOME/.config/wootc/look-applied}"
 [[ -e "$MARKER" ]] && { log "already applied for ${USER:-$(id -un)}"; exit 0; }
 
 # Respect the migration chooser: skip the Windows look if it was turned off.
-if command -v wootc-selection >/dev/null 2>&1; then
-    _sel_rc=0
-    wootc-selection "${USER:-$(id -un)}" look >/dev/null 2>&1 || _sel_rc=$?
-    # rc 1 = the user turned it off. Anything else (helper missing/unrunnable)
-    # fails OPEN: never silently drop a migration because a helper broke.
-    if [ "$_sel_rc" -eq 1 ]; then
-        log "look: skipped (turned off in the migration chooser)"
-        exit 0
-    fi
+if ! chooser "${USER:-$(id -un)}" look; then
+    log "look: skipped (turned off in the migration chooser)"
+    exit 0
 fi
 
 run() {

@@ -23,10 +23,21 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
-IDENTITY = os.environ.get("WOOTC_IDENTITY_BIN", "wootc-identity")
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+IDENTITY = os.environ.get("WOOTC_IDENTITY_BIN", helper_path("wootc-identity"))
 ACCOUNT_PATH = os.environ.get(
     "WOOTC_ACCOUNT",
     os.path.join(os.path.expanduser("~"), ".config", "wootc", "account.json"))

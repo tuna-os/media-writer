@@ -84,3 +84,32 @@ teardown() {
     run grep -c "^wootc-detect-apps " "$CALLS"
     [ "$output" = 0 ]
 }
+
+select_off() {  # select_off <category>
+    python3 -c 'import json,sys; json.dump({"version":1,"selection":{"Docker":{sys.argv[2]:{"on":False,"items":{}}}}}, open(sys.argv[1],"w"))' \
+        "$WOOTC_SELECTION" "$1"
+}
+
+@test "an opt-out is honoured when the chooser is found only in the install directory" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    ln -s "$ROOT/payload/migration/wootc-selection" "$HELPERDIR/wootc-selection"
+    export WOOTC_SELECTION="$T/migration-selection.json"
+    select_off office
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"office: skipped for $ME"* ]]
+    run grep -c "^wootc-office-bridge " "$CALLS"
+    [ "$output" = 0 ]
+    grep -qxF "wootc-detect-apps Docker $ME" "$CALLS"
+}
+
+@test "with no chooser installed, recorded choices skip the gated bridges instead of ignoring them" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    export WOOTC_SELECTION="$T/migration-selection.json"
+    select_off office
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"wootc-selection is not installed"* ]]
+    run grep -cE "^(wootc-office-bridge|wootc-developer-bridge|wootc-import-browser|wootc-steam-bridge|wootc-identity) " "$CALLS"
+    [ "$output" = 0 ]
+}

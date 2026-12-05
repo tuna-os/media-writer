@@ -20,6 +20,16 @@
 
 set -euo pipefail
 
+# Helpers are installed in /var/usrlocal/bin. /usr/local is not always a link
+# to it (yellowfin ships a real /usr/local directory), so add the directory to
+# PATH. A helper that is already on PATH keeps precedence.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
 # shellcheck source=payload/steps.sh
 source "${WOOTC_STEPS_FILE:-/var/usrlocal/lib/wootc/steps.sh}"
 

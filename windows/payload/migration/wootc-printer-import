@@ -253,9 +253,28 @@ def chooser_user():
 
 
 def chooser_allows(user, *what):
-    """Only an explicit off (rc 1) blocks; a missing/broken helper fails open."""
-    helper = shutil.which("wootc-selection")
-    if not user or not helper:
+    """Only an explicit off (rc 1) blocks; a helper that runs but breaks fails
+    open. A helper that is NOT INSTALLED fails closed when the user recorded
+    choices: those choices cannot be read, and importing anyway would ignore an
+    opt-out. /usr/local is not always a link to /var/usrlocal (yellowfin ships
+    a real /usr/local), so the helper directory is searched after PATH."""
+    if not user:
+        return True
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath),
+                                         os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")) if p)
+    helper = shutil.which("wootc-selection", path=search)
+    if not helper:
+        selection = os.environ.get("WOOTC_SELECTION", "")
+        if not selection:
+            try:
+                home = os.environ.get("WOOTC_SELECTION_HOME") or pwd.getpwnam(user).pw_dir
+            except KeyError:
+                home = ""
+            selection = os.path.join(home, ".config/wootc/migration-selection.json") if home else ""
+        if selection and os.path.exists(selection):
+            print(f"wootc-printer-import: WARNING: wootc-selection is not installed, but {user} "
+                  "recorded migration choices; printers are skipped to respect them", file=sys.stderr, flush=True)
+            return False
         return True
     try:
         return subprocess.run([helper, user, "printers", *what],
