@@ -196,7 +196,7 @@ public static class VMText
         $"{(string.IsNullOrEmpty(imageName) ? brand.Name : imageName)} is starting in its own window. Sign in with your Linux username and password when the login screen appears. Your work stays on this disk. To close Linux safely, use Shut down Linux below. Native boot is not available yet.";
     public const string ShutDown = "Shut down Linux";
     public const string ForceStop = "Force stop…";
-    public const string ForceStopConfirm = "Force stop Linux? Unsaved work may be lost. The disk will require recovery before restarting.";
+    public const string ForceStopConfirm = "Force stop Linux? You can lose work that you did not save. Linux must repair its disk before it starts again.";
     public const string StoppedTitle = "Linux is shut down. Your work is saved on the same disk.";
     public const string StartAgain = "Start Linux again";
     public const string TryTitle = "Try Linux in a window";
