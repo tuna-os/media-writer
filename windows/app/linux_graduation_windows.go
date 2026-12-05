@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // readLinuxGraduationRecord reads linux-graduation.json from the first of the
@@ -135,29 +134,17 @@ func armLinuxGraduation() error {
 	return armOneShotFromPersistedGUID()
 }
 
-// espMenuCanGraduate checks every wootc menu on the ESP: an older menu
-// without the hook would boot Phase 2 without the move, and the arming would
-// look done. Phase 2 rewrites the menu on its next boot (wootc-esp-sync).
+// espMenuCanGraduate reads every EFI/<vendor>/grub.cfg on the ESP and checks
+// the wootc Phase 2 menus among them (espMenusCanGraduate).
 func espMenuCanGraduate(esp string) error {
 	cfgs, _ := filepath.Glob(filepath.Join(esp, "EFI", "*", "grub.cfg"))
-	ours := 0
+	menus := map[string]string{}
 	for _, cfg := range cfgs {
-		data, err := readBoundedFile(cfg, 256*1024)
-		if err != nil || data == nil {
-			continue
-		}
-		if !strings.Contains(string(data), wootcGrubOwnership) {
-			continue
-		}
-		ours++
-		if !grubConfigCanGraduate(string(data)) {
-			return fmt.Errorf("the boot menu at %s cannot move Linux yet. Start Linux once, then try again", cfg)
+		if data, err := readBoundedFile(cfg, 256*1024); err == nil && data != nil {
+			menus[cfg] = string(data)
 		}
 	}
-	if ours == 0 {
-		return fmt.Errorf("no %s boot menu was found on the EFI system partition", productName())
-	}
-	return nil
+	return espMenusCanGraduate(menus)
 }
 
 // writeESPFileAtomic writes beside the target and renames over it, so GRUB
