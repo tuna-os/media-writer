@@ -106,8 +106,18 @@ try {
     }
     & $signtool.FullName sign /fd SHA256 /f $pfx /p $password $msix | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'signtool sign refused' }
-    & $signtool.FullName verify /pa /v $msix | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'signtool verify refused' }
+    if ($CertificatePfx) {
+        & $signtool.FullName verify /pa /v $msix | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'signtool verify refused' }
+    } else {
+        # A one-run self-signed certificate chains to a root this machine
+        # does not trust, so /pa verification cannot pass here by design
+        # (run 47457405505: the package packed and signed, then this check
+        # refused it). The chain verifies on the test machine once it
+        # trusts the exported .cer, which is the install step in
+        # docs/msix.md.
+        Write-Host 'Development signature applied; chain verification belongs to the test machine that trusts the .cer.'
+    }
 } finally {
     if ([IO.Directory]::Exists($layout)) { [IO.Directory]::Delete($layout,$true) }
 }
