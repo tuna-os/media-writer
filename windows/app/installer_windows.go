@@ -308,7 +308,8 @@ func hasUninstallRegistryEntry() bool {
 	return err != nil || strings.TrimSpace(out) == "EXISTS"
 }
 
-// cleanupESP deletes only attributable regular files, preserving neighbours.
+// cleanupESP deletes only attributable regular files, preserving neighbours,
+// and then the directories in EFI\wootc that this leaves empty.
 func cleanupESP() error {
 	espPath, err := findESP()
 	if err != nil {

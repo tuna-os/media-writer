@@ -51,6 +51,14 @@ E2E=tests/e2e/run-e2e.sh
     grep -q 'fail "Uninstall:' "$E2E"
 }
 
+@test "a surviving EFI\\wootc is reported with what it still holds" {
+    # Run 47456489028 failed with no listing, so the cause had to be inferred.
+    # The probe lists the remaining tree as relative paths, bounded.
+    grep -q 'Get-ChildItem -LiteralPath $wootcDir -Recurse -Force' "$E2E"
+    grep -q 'Select-Object -First 50' "$E2E"
+    grep -q "sed -n 's/^WOOTCLEFT=/    /p' | head -50" "$E2E"
+}
+
 @test "the workflow can request the uninstall stage" {
     grep -q 'uninstall_check: { type: boolean, default: false }' ../.github/workflows/windows-e2e-hosted.yml
     grep -q -- '--uninstall-check' ../.github/workflows/windows-e2e-hosted.yml
