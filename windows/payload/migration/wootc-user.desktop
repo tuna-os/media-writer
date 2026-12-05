@@ -2,7 +2,7 @@
 Type=Application
 Name=Set up your account
 Comment=Carry over your name and picture from Windows, and pick a Linux password
-Exec=wootc-user-gui
+Exec=/var/usrlocal/bin/wootc-user-gui
 Icon=system-users
 Terminal=false
 Categories=System;Settings;

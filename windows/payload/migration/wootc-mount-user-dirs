@@ -25,6 +25,21 @@ HOST="${WOOTC_HOST:-/run/wootc/host}"
 log() { printf '[wootc-passthrough] %s\n' "$*"; }
 warn() { printf '[wootc-passthrough] WARNING: %s\n' "$*" >&2; }
 
+# The deployer installs every bridge helper beside this script, in
+# /var/usrlocal/bin. Fedora-style images reach that directory on PATH through
+# /usr/local -> ../var/usrlocal, but some images (yellowfin) ship a real
+# /usr/local directory. There, every `command -v wootc-*` below failed and the
+# app, Office, font, developer, picture, browser and Steam bridges were all
+# skipped without a log line (run 47467283463). Append, never prepend: a helper
+# that is already on PATH keeps precedence. Exported, so helpers that call
+# other helpers find them too.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
 FOLDERS=(Documents Pictures Downloads Music Videos Desktop)
 
 if ! mountpoint -q "$HOST"; then
@@ -245,15 +260,30 @@ find_bitlocker_profiles() {
 }
 
 # Honour the user's choices from the migration chooser (wootc-manifest-gui).
-# sel_on <user> <category> -> 0 when that category should be migrated.
+# sel_on <user> <category> [item] -> 0 migrate, 1 the user turned it off.
+# A helper that runs but breaks fails open: a broken helper never drops a
+# migration. A helper that is NOT INSTALLED fails closed when the user recorded
+# choices: those choices cannot be read, and migrating anyway would ignore an
+# opt-out. With no recorded choices, everything is on (the chooser default).
 sel_on() {
-    command -v wootc-selection >/dev/null || return 0   # helper absent: migrate
-    local rc=0
-    wootc-selection "$1" "$2" >/dev/null 2>&1 || rc=$?
-    # Only an explicit rc=1 means "off"; a broken/unrunnable helper migrates.
-    [ "$rc" -eq 1 ] && return 1
+    local rc=0 selection home
+    if command -v wootc-selection >/dev/null 2>&1; then
+        wootc-selection "$@" >/dev/null 2>&1 || rc=$?
+        return $(( rc == 1 ))
+    fi
+    selection="${WOOTC_SELECTION:-}"
+    if [[ -z "$selection" ]]; then
+        home="${WOOTC_SELECTION_HOME:-$(getent passwd "$1" 2>/dev/null | cut -d: -f6)}"
+        [[ -n "$home" ]] && selection="$home/.config/wootc/migration-selection.json"
+    fi
+    if [[ -n "$selection" && -e "$selection" ]]; then
+        printf '[%s] WARNING: wootc-selection is not installed, but %s recorded migration choices; %s is skipped to respect them\n' \
+            "${0##*/}" "$1" "$2" >&2
+        return 1
+    fi
     return 0
 }
+
 
 # Developer setup (§4.6): public SSH files + Git identity, never private keys.
 # A function, not inline in the per-user loop, so the chooser gate is testable.
@@ -394,13 +424,9 @@ bind_profile() {
     [[ $(stat -Lc %u -- "$home") == "$(id -u "$luser")" ]] || return 1
     chmod 0700 -- "$home"
     for folder in "${FOLDERS[@]}"; do
-        if command -v wootc-selection >/dev/null 2>&1; then
-            local_item_rc=0
-            wootc-selection "$luser" files "$folder" >/dev/null 2>&1 || local_item_rc=$?
-            if [[ "$local_item_rc" -eq 1 ]]; then
-                log "files/$folder: skipped (turned off in the migration chooser)"
-                continue
-            fi
+        if ! sel_on "$luser" files "$folder"; then
+            log "files/$folder: skipped (turned off in the migration chooser)"
+            continue
         fi
         src="${winprofile}${folder}"
         # A redirected folder wins over the literal one — that is where the
@@ -656,6 +682,8 @@ if command -v wootc-steam-bridge >/dev/null && sel_on "${SUDO_USER:-root}" games
     wootc-steam-bridge || log "steam bridge reported an error (non-fatal)"
 elif command -v wootc-steam-bridge >/dev/null; then
     log "games: skipped (turned off in the migration chooser)"
+else
+    warn "wootc-steam-bridge is not installed: Steam libraries were not bridged"
 fi
 
 # Cloud-drive disclosure (#66). The Phase-1 installer records which cloud
@@ -766,6 +794,8 @@ if command -v wootc-detect-apps >/dev/null; then
         fi
     done
     shopt -u nullglob
+else
+    warn "wootc-detect-apps is not installed: app, Office, developer, identity and browser imports were skipped"
 fi
 
 # ── BitLocker cleanup (#61) ──────────────────────────────────────────────

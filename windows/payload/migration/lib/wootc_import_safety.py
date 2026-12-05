@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -30,6 +31,17 @@ RENAME_EXCHANGE = 2
 
 class Refusal(ValueError):
     pass
+
+
+def helper_path(name):
+    """Find an installed wootc helper. The deployer installs helpers in
+    /var/usrlocal/bin; /usr/local is not always a link to it (yellowfin ships a
+    real /usr/local directory), so look there after PATH. A helper on PATH
+    keeps precedence. Returns the bare name when nothing is found, so the
+    caller's error names the missing helper."""
+    directory = os.environ.get('WOOTC_HELPER_DIR', '/var/usrlocal/bin')
+    search = os.pathsep.join(part for part in (os.environ.get('PATH', os.defpath), directory) if part)
+    return shutil.which(name, path=search) or name
 
 
 def parts(relative):
@@ -1059,7 +1071,7 @@ def external_categories(account, winuser, target, categories):
                             copied = files(home, host, winuser)
                     rc = 1 if copied['status'] == 'failed' else 0
                 else:
-                    completed = subprocess.run([helpers[category], winuser, target],
+                    completed = subprocess.run([helper_path(helpers[category]), winuser, target],
                                                capture_output=True, text=True, check=False)
                     rc = completed.returncode
                     if completed.stderr:

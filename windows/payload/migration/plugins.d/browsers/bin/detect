@@ -8,7 +8,11 @@ import sys
 # Bundled checkouts and installed /usr/lib/wootc plugins share the same entry
 # point; never fall back to a second implementation of browser detection.
 bundled = Path(__file__).resolve().parents[3] / "wootc-detect-apps"
-detector = str(bundled) if bundled.is_file() else shutil.which("wootc-detect-apps")
+# /usr/local is not always a link to /var/usrlocal (yellowfin ships a real
+# /usr/local), so also search the directory the deployer installs helpers in.
+search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath),
+                                     os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")) if p)
+detector = str(bundled) if bundled.is_file() else shutil.which("wootc-detect-apps", path=search)
 if not detector:
     print("[browsers] wootc-detect-apps is not installed", file=sys.stderr)
     sys.exit(1)
