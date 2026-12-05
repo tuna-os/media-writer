@@ -64,6 +64,17 @@ package. That certificate is for tests only. It must never ship. The
 Store signs the package that it gives to users, so the submitted
 package needs no certificate from this repository.
 
+## The package in a release
+
+Each release of the apps contains `EscapeHatch.msix`. `release.yml` calls
+the workflow with `store_package`. The script then makes the package with
+`-Unsigned`. It makes no certificate. The Store signs the package after it
+accepts it.
+
+The workflow stops when the package is in the release. The submission to
+the Store is a manual step. It needs the Partner Center account of the
+owner. `RELEASING.md` gives the steps.
+
 ## Open problems
 
 - **Updates and the recovery tasks.** An update replaces the package
