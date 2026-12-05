@@ -42,6 +42,7 @@ import subprocess
 import sys
 import time
 import traceback
+import xml.etree.ElementTree as ET
 
 PHASE = sys.argv[1] if len(sys.argv) > 1 else ""
 MANIFEST = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -745,6 +746,36 @@ def check_apply_look(header, rows, account, slurp):
     emit("FAIL" if problems else "PASS", "look-applied",
          "; ".join(problems) + f" (apply-look rc={applied.returncode}: {applied.stdout[-160:]} {applied.stderr[-160:]})" if problems
          else "first-login autostart applied the Windows wallpaper, dark mode and keyboard layout")
+    check_wallpaper_gallery(rows, account.pw_dir)
+
+
+def check_wallpaper_gallery(rows, home):
+    """ADVISORY: the extra wallpapers the seed added on Windows (history and a
+    custom theme) are in the GNOME wallpaper picker list apply-look writes.
+    Never FAIL: no Windows VM run has proven the collection yet. Old seeds
+    have no wallpaper-extra rows, and then nothing is checked."""
+    extras = [r for r in rows if r["category"] == "wallpaper-extra"]
+    if not extras:
+        return
+    listing = os.path.join(home, ".local/share/gnome-background-properties/wootc-windows.xml")
+    try:
+        listed = [w.findtext("filename") or "" for w in ET.parse(listing).getroot().iter("wallpaper")]
+    except (OSError, ET.ParseError) as error:
+        emit("ADVISORY", "wallpaper-gallery", f"no GNOME wallpaper list {listing}: {error}")
+        return
+    hashes = set()
+    for path in listed:
+        try:
+            hashes.add(sha256(path))
+        except OSError:
+            pass
+    missing = [r["path"] for r in extras if r["sha256"] not in hashes]
+    if missing:
+        emit("ADVISORY", "wallpaper-gallery",
+             f"{len(missing)} of {len(extras)} seeded Windows wallpapers not in the picker list: {missing}")
+    else:
+        emit("PASS", "wallpaper-gallery",
+             f"all {len(extras)} seeded Windows wallpapers are in the GNOME picker list ({len(listed)} listed)")
 
 
 # ── developer setup (SSH, git) ──────────────────────────────────────────────
