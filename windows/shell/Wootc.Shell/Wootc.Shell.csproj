@@ -6,6 +6,20 @@
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
+    <!--
+      MSIX spike, opt-in only: -p:EscapeHatchPackage=MSIX flips this project
+      to a packaged build against Package.appxmanifest in this folder, for
+      checking the manifest and the packaged shell on their own. No existing
+      build sets the property, so every current output stays unpackaged.
+      The Store-shaped package is not this project's publish output: it must
+      also carry wootc-engine.exe and the media helper, which are built
+      after the shell. shell/packaging/msix/build-msix.ps1 assembles that
+      package from the published bundle, as build-msi.ps1 does for the MSI.
+      Signing stays off here; build-msix.ps1 signs the assembled package,
+      and the Store re-signs what it distributes.
+    -->
+    <WindowsPackageType Condition="'$(EscapeHatchPackage)' == 'MSIX'">MSIX</WindowsPackageType>
+    <AppxPackageSigningEnabled Condition="'$(EscapeHatchPackage)' == 'MSIX'">false</AppxPackageSigningEnabled>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
