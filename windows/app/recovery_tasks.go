@@ -33,6 +33,56 @@ func recoveryTaskIdentityMatches(actual, expected recoveryTaskIdentity) bool {
 		actual.TriggerCount == 1
 }
 
+// recoveryTaskRepair is the reconciliation decision for one recovery task:
+// what a launch-time check may do with the task the scheduler holds under
+// one of the recovery names.
+type recoveryTaskRepair int
+
+const (
+	// recoveryTaskRepairNone: the task matches the identity this install
+	// registered. Leave it alone.
+	recoveryTaskRepairNone recoveryTaskRepair = iota
+	// recoveryTaskRepairRegister: no task holds the name. Register it.
+	recoveryTaskRepairRegister
+	// recoveryTaskRepairReregister: the task is this install's own task
+	// except for the executable it points at. Every field that proves
+	// ownership matches, but the action names a file that is no longer
+	// the staged recovery executable — the shape a changed install
+	// location leaves behind. Replace it with the expected task.
+	recoveryTaskRepairReregister
+	// recoveryTaskRepairRefuse: the task differs in a field that proves
+	// ownership. It is not this install's task to touch, however it got
+	// the name. Leave it in place and report it.
+	recoveryTaskRepairRefuse
+)
+
+// recoveryTaskRepairFor decides what reconciliation may do with the task
+// the scheduler reports (nil when no task holds the name) against the
+// identity this install expects.
+func recoveryTaskRepairFor(actual *recoveryTaskIdentity, expected recoveryTaskIdentity) recoveryTaskRepair {
+	if actual == nil {
+		return recoveryTaskRepairRegister
+	}
+	if recoveryTaskIdentityMatches(*actual, expected) {
+		return recoveryTaskRepairNone
+	}
+	if recoveryTaskPathOnlyDrift(*actual, expected) {
+		return recoveryTaskRepairReregister
+	}
+	return recoveryTaskRepairRefuse
+}
+
+// recoveryTaskPathOnlyDrift reports whether actual is the expected task in
+// every field except the executable it points at. The check substitutes
+// the expected executable and asks for the full identity match, so a drift
+// in any ownership field (arguments, principal, run level, trigger,
+// action or trigger counts) makes the task foreign, not drifted.
+func recoveryTaskPathOnlyDrift(actual, expected recoveryTaskIdentity) bool {
+	drifted := actual
+	drifted.Executable = expected.Executable
+	return recoveryTaskIdentityMatches(drifted, expected)
+}
+
 // recoveryTaskPrincipalMatches accepts the same principal name, or the same
 // SID when the scheduler reported one.
 func recoveryTaskPrincipalMatches(actual, expected recoveryTaskIdentity) bool {
