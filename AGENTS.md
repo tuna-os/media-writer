@@ -35,8 +35,12 @@ look at it first.
 - A claim counts only with a run id and with pictures that you opened. Mark each
   unproven item as unproven. Use "proven", "unproven" and "not run".
 - A publish needs the owner's explicit OK for each request. This covers
-  `release.yml`, `windows-release.yml`, `windows-winget-publish.yml` and
-  `bootc-migrate-release.yml`.
+  `windows-release.yml`, `windows-winget-publish.yml` and
+  `bootc-migrate-release.yml`. The owner gave a permanent approval for
+  `release.yml` on 2026-12-05. `auto-release.yml` starts it from a green
+  `main`. [`RELEASING.md`](RELEASING.md) gives the rules.
+- An upload to the Microsoft Store needs the owner. Do not make, ask for or
+  touch the Partner Center account or its credentials.
 - Use hosted GitHub runners first. Use other hardware only with evidence that a
   hosted runner cannot do the job.
 - Never bypass a check. Never force-push. Never push to another agent's branch.

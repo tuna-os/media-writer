@@ -1,0 +1,208 @@
+name: media-writer-auto-release
+
+# Cuts a patch (or minor) release of the apps from green main, with no person
+# in the loop. The owner gave standing approval for these releases
+# (RELEASING.md "Automatic releases").
+#
+#   CI workflow on main completes ──┐
+#   daily schedule (fallback) ──────┼─► plan ─► gate ─► tag ─► dispatch release.yml on the tag ─► wait
+#   manual dispatch (dry_run) ──────┘
+#
+# plan: .github/scripts/auto-release-plan.sh. A user-facing change without a
+#       skip marker since the last media-writer-v* tag, or no release.
+# gate: the commit is still the head of main, every push workflow run on it
+#       is complete and green, no commit status is red or pending, and the
+#       last tag has its GitHub Release. Anything else stops the run; a
+#       pending check only waits for the next trigger.
+# tag:  GITHUB_TOKEN tag pushes start no workflows, so this run creates the
+#       tag through the API and then starts release.yml with
+#       workflow_dispatch on the tag ref (dispatch is allowed with
+#       GITHUB_TOKEN). release.yml builds exactly the tagged commit and
+#       writes the notes from the merged PRs since the previous tag.
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] reads only the run's head_sha and event; checks out main, never the triggering ref; acts only on push runs of main in this repository
+    workflows:
+      - media-writer-linux
+      - media-writer-helper
+      - CI
+      - bootc-migrate CI
+      - check
+      - Selftest
+      - bootsahi-app-build
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Plan and gate only: show the version and the notes, create no tag and start no release"
+        type: boolean
+        default: true
+
+permissions: {}
+
+# One automatic run at a time. A release.yml run that is still building
+# also blocks the next release: see the gate.
+concurrency:
+  group: media-writer-auto-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'tuna-os/media-writer' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # create the tag ref
+      actions: write    # dispatch release.yml
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+      KILL_SWITCH: ${{ vars.MEDIA_WRITER_AUTO_RELEASE }}
+    steps:
+      - name: kill switch
+        id: enabled
+        run: |
+          if [ "$KILL_SWITCH" = off ] && [ "$DRY_RUN" != true ]; then
+            echo "::notice::Automatic releases are off (repository variable MEDIA_WRITER_AUTO_RELEASE=off)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7.0.1
+        if: steps.enabled.outputs.enabled == 'true'
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: candidate commit
+        if: steps.enabled.outputs.enabled == 'true'
+        id: sha
+        env:
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          sha="${RUN_SHA:-$head}"
+          if [ "$sha" != "$head" ]; then
+            echo "::notice::$sha is no longer the head of main ($head). The runs on the newer commit decide."
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git checkout -q "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "go=true" >> "$GITHUB_OUTPUT"
+          echo "### Candidate: \`$sha\` (head of main)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: plan
+        if: steps.sha.outputs.go == 'true'
+        id: plan
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: .github/scripts/auto-release-plan.sh
+
+      - name: gate
+        if: steps.plan.outputs.release == 'true'
+        id: gate
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          LAST_TAG: ${{ steps.plan.outputs.last_tag }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          wait_for() { echo "::notice::Not yet: $1"; echo "- not yet: $1" >> "$GITHUB_STEP_SUMMARY"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          # Red CI: no release. The failing workflow is the alarm, so this run
+          # only reports it. A state that needs a person fails the run (stop).
+          red() { echo "::warning::Red, no release: $1"; echo "- **red, no release:** $1" >> "$GITHUB_STEP_SUMMARY"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          stop() { echo "::error::$1"; echo "- **stopped:** $1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            stop "tag $TAG exists already but is not in the history of main. Check it by hand."
+          fi
+
+          # The last tag must have its release. A tag without one is a
+          # release that is running or that failed: never stack a new one on it.
+          if ! gh release view "$LAST_TAG" >/dev/null 2>&1; then
+            busy="$(gh run list --workflow release.yml --branch "$LAST_TAG" --json status \
+              --jq '[.[]|select(.status!="completed")]|length')"
+            if [ "$busy" -gt 0 ]; then wait_for "the release of $LAST_TAG is still running"; fi
+            stop "tag $LAST_TAG has no GitHub Release and no running release.yml. Re-run its release (RELEASING.md)."
+          fi
+
+          # Every workflow run that the push to main started on this commit.
+          runs="$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$SHA&event=push&per_page=100" \
+            --jq '.workflow_runs[] | [.name, .status, (.conclusion // ""), .html_url] | @tsv')"
+          [ -n "$runs" ] || wait_for "no push workflow run on $SHA yet"
+          {
+            echo "| Workflow | Status | Conclusion |"; echo "|---|---|---|"
+            while IFS=$'\t' read -r n s c u; do echo "| [$n]($u) | $s | $c |"; done <<<"$runs"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          bad="$(awk -F'\t' '$2=="completed" && $3!="success" && $3!="skipped" && $3!="neutral" {print $1" ("$3")"}' <<<"$runs")"
+          [ -z "$bad" ] || red "push runs on $SHA are not green: $(paste -sd, <<<"$bad")"
+          pending="$(awk -F'\t' '$2!="completed" {print $1}' <<<"$runs")"
+          [ -z "$pending" ] || wait_for "push runs on $SHA still running: $(paste -sd, <<<"$pending")"
+
+          # Commit statuses (external CI) count too.
+          state="$(gh api "repos/$GH_REPO/commits/$SHA/status" --jq '"\(.total_count) \(.state)"')"
+          case "$state" in
+            "0 "*|*" success") ;;
+            *" pending") wait_for "commit statuses on $SHA are pending" ;;
+            *) red "commit statuses on $SHA: $state" ;;
+          esac
+          echo "- gate: green" >> "$GITHUB_STEP_SUMMARY"
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: release notes preview
+        if: steps.gate.outputs.go == 'true'
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          LAST_TAG: ${{ steps.plan.outputs.last_tag }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          BUMP: ${{ steps.plan.outputs.bump }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### $TAG ($BUMP)$([ "$DRY_RUN" = true ] && echo ' — dry run, nothing created')"
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" \
+              -f target_commitish="$SHA" -f previous_tag_name="$LAST_TAG" --jq .body
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: tag and release
+        if: steps.gate.outputs.go == 'true' && env.DRY_RUN != 'true'
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
+          echo "- tag $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"
+          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run release.yml --ref "$TAG" -f dry_run=false -f version="$VERSION"
+          run=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            run="$(gh run list --workflow release.yml --branch "$TAG" --event workflow_dispatch \
+              --json databaseId,createdAt --jq "[.[]|select(.createdAt >= \"$since\")][0].databaseId // empty")"
+            [ -n "$run" ] && break
+          done
+          [ -n "$run" ] || { echo "::error::release.yml did not start for $TAG"; exit 1; }
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          echo "- release run: $url" >> "$GITHUB_STEP_SUMMARY"
+          # A release takes hours (the macOS and Windows builds), longer than
+          # one job may run, so this run does not wait for it. Until the
+          # release exists, the gate of every later run waits while
+          # release.yml runs and stops when it has failed.
+          echo "- the release appears at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG when that run is green" >> "$GITHUB_STEP_SUMMARY"
