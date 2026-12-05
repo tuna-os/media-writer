@@ -48,7 +48,7 @@ postmarketOS and Alpine:
 > holds bootc-migrate in `bootc-migrate/`. Its tags for this tool are
 > `bootc-migrate-v<version>` (for example
 > `releases/download/bootc-migrate-v0.7.0/<asset>`). Its `releases/latest`
-> is the Media Writer, not this tool, so the commands below look up the newest
+> is Escape Hatch, not this tool, so the commands below look up the newest
 > `bootc-migrate-v*` tag. `gh release list -R tuna-os/media-writer | grep
 > bootc-migrate-v` lists them all. `tuna-os/bootc-migrate` keeps the releases
 > up to v0.6.0 under plain `v*` tags, for example
@@ -295,6 +295,11 @@ Six phases (numbered 0–5 to match console output), run as one command:
   `tini` writes it. It puts a copy of the running binary in
   `/var/lib/bootc-migrate/bin/` of the new system for `rollback`, because
   the target image does not include `bootc-migrate`.
+  The `/var` copy uses a pool of up to 4 worker threads. The same pass
+  records the identity manifest for the first-boot repair. Every 5 seconds,
+  the copy prints a line such as
+  `[phase4] 120000 files, 35.2 GB, 80000 identity records`.
+  To use one thread, set `BOOTC_MIGRATE_COPY_JOBS=1`. The maximum is 16.
 - **Phase 5 — Bootloader** — copies `systemd-bootx64.efi` from the sealed
   mount to the ESP. It confirms that current wireless devices work with the
   target kernel. It writes BLS entries and adds a stateroot mount argument
