@@ -11,7 +11,7 @@ _ = _translation.gettext
 ngettext = _translation.ngettext
 
 APP_NAME = _("Escape Hatch")
-INSTALL_DOCS_URL = "https://tunaos.org/docs"
+INSTALL_DOCS_URL = "https://tunaos.org/docs/intro"
 
 # Step 1: choose
 CATALOG_LOADING = _("Loading the list of systems…")
