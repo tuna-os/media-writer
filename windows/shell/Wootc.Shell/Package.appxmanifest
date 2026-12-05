@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Package identity for the Microsoft Store build of the shell.
+
+  The Identity below is the one Partner Center issued for the reserved
+  product name "Escape Hatch" (tuna-os/media-writer, 2026-12-04). The
+  Package Family Name Partner Center derives from it is
+  EscapeHatch.EscapeHatch_fjygz19jrdjsa; the family name is not a manifest
+  field and appears nowhere in this file.
+
+  Version stays 0.0.0.0 in the tree. shell/packaging/msix/build-msix.ps1
+  stamps the real version into its staging copy, the same way
+  build-msi.ps1 takes the MSI version as a parameter. The Store replaces
+  the version at ingestion only within the range the publisher submits;
+  the submitted package must already carry the release version.
+
+  The default build is unpackaged (WindowsPackageType None in the project
+  file) and never reads this manifest. It takes effect only for a packaged
+  build: -p:EscapeHatchPackage=MSIX on the project, or the bundle package
+  that build-msix.ps1 assembles from the published bundle.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity Name="EscapeHatch.EscapeHatch"
+            Publisher="CN=00398F6B-4DAD-4526-90A6-2903E9F842C0"
+            Version="0.0.0.0"
+            ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Escape Hatch</DisplayName>
+    <PublisherDisplayName>Escape Hatch</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+  <Applications>
+    <Application Id="App"
+                 Executable="Wootc.Shell.exe"
+                 EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Escape Hatch"
+                          Description="Escape Hatch moves this computer to a new operating system, or writes a USB installer for one."
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"
+                          Wide310x150Logo="Assets\Wide310x150Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png"
+                         Square71x71Logo="Assets\SmallTile.png"
+                         Square310x310Logo="Assets\LargeTile.png" />
+        <uap:SplashScreen Image="Assets\Square150x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!--
+          tunaos-media-writer://build?target=... links open the shell with
+          the link as its argument (helper/PROTOCOL.md, "Opening the app on
+          a target"). The MSI and the setup program register the same
+          scheme in HKLM\Software\Classes (shell/packaging/msi/Package.wxs,
+          shell/packaging/setup.iss); a packaged build declares it here
+          instead, and Windows registers it per package.
+        -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="tunaos-media-writer">
+            <uap:DisplayName>Escape Hatch</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <!--
+      runFullTrust: the shell, the engine (wootc-engine.exe) and the media
+      helper (tunaos-media-helper.exe) are ordinary Win32 programs, not
+      AppContainer apps. The package carries all three, laid out as in the
+      MSI bundle.
+
+      allowElevation: the engine's own manifest asks for administrator
+      rights up front (windows/app/build/windows/wootc.manifest) because
+      it partitions disks, writes the ESP and edits the boot configuration;
+      the helper asks the same way when it writes a USB device. A packaged
+      build may not start an elevated program from the package unless the
+      package declares this capability and the Store approves it.
+    -->
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="allowElevation" />
+  </Capabilities>
+</Package>
