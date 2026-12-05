@@ -2502,7 +2502,10 @@ uninstall_check() {
         # "Give the space back": the Linux room goes, root.disk stays. Linux
         # moved into the room (stage 3), so the person also chooses to
         # remove it; without that choice uninstall refuses (linux-room-kept).
-        un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1 || true)
+        # Deleting two partitions and extending C: can take minutes: the 60 s
+        # default QGA budget cut this call off while the uninstall went on in
+        # the guest (run 47516625850). The verdict is "uninstalled" anyway.
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1 || true)
     else
         un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1 || true)
     fi
