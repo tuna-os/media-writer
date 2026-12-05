@@ -52,6 +52,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   as an explained note.
 - The README tells you not to start a binary in `/var/tmp` with
   `systemd-run` (SELinux `user_tmp_t`).
+- The Phase 1 completeness check compares the composefs store with the
+  distinct contents that it imported, not with the number of OSTree file
+  objects. OSTree objects that differ only in owner, mode or xattrs share one
+  composefs object. Utah testing warned "93362 objects but 94008 were
+  expected" (TunaOS Media Writer run 47450783625), and no object was missing.
 
 ### Added
 - The composefs → OSTree boot cutover is now a durable, observe-before-trust
