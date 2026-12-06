@@ -1,0 +1,93 @@
+[
+  {
+    "runId": 46281290815,
+    "runAttempt": 1,
+    "date": "2026-11-29",
+    "startedAt": "2026-11-29T15:57:36Z",
+    "sourceSha": "c11b9140f829dd78848896087f452fe17db1804f",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/46281290815",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 46500040929,
+    "runAttempt": 1,
+    "date": "2026-11-30",
+    "startedAt": "2026-11-30T19:52:50Z",
+    "sourceSha": "9b18fd31c1f9d518a18311a8f3d6cb6c3648b0cf",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/46500040929",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 46805710509,
+    "runAttempt": 1,
+    "date": "2026-12-02",
+    "startedAt": "2026-12-02T03:52:10Z",
+    "sourceSha": "9b18fd31c1f9d518a18311a8f3d6cb6c3648b0cf",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/46805710509",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 47067917985,
+    "runAttempt": 1,
+    "date": "2026-12-03",
+    "startedAt": "2026-12-03T08:35:40Z",
+    "sourceSha": "d35de6f4a12cd6b9028b4954f00af7a38e5fa7fd",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/47067917985",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 47366637206,
+    "runAttempt": 1,
+    "date": "2026-12-04",
+    "startedAt": "2026-12-04T15:36:12Z",
+    "sourceSha": "43c86cd6f4462fef59cb8c1b14ccea8da84dde71",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/47366637206",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 47539630413,
+    "runAttempt": 1,
+    "date": "2026-12-05",
+    "startedAt": "2026-12-05T16:02:09Z",
+    "sourceSha": "c0c005a063f8604a98a94c296197305dbbe85adb",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/47539630413",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  },
+  {
+    "runId": 47670812743,
+    "runAttempt": 1,
+    "date": "2026-12-06",
+    "startedAt": "2026-12-06T16:04:50Z",
+    "sourceSha": "aca763c366cbcfb5283d91026ca00a5aa828ae17",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/47670812743",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
+  }
+]
