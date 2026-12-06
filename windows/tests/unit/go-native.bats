@@ -955,3 +955,30 @@ find_host() {
     [ "$validate_line" -lt "$staged_line" ]
     grep -A1 'fisherman validate "$recipe"' "$GN" | grep -Fq '|| die "fisherman refuses this install'
 }
+
+# Images ship system accounts with UIDs of 1000 or more (gdm-greeter,
+# rpm-ostree, with nologin shells). Taking the first such account, the native
+# install and the Wi-Fi chooser check could belong to one of them rather
+# than the person migrating.
+@test "the native-disk move and the Wi-Fi import pick the person, not a system account" {
+    local stubs="$BATS_TEST_TMPDIR/getent-stub" script
+    mkdir -p "$stubs"
+    cat >"$stubs/getent" <<'STUB'
+#!/bin/sh
+[ "$1" = passwd ] || exit 2
+cat <<'PW'
+root:x:0:0:root:/root:/bin/bash
+gdm-greeter:x:1000:1000::/var/lib/gdm-greeter:/usr/sbin/nologin
+rpm-ostree:x:1001:1001::/:/bin/false
+wootc:x:1002:1002:Wootc User:/var/home/wootc:/bin/bash
+other:x:1003:1003::/var/home/other:/bin/bash
+nobody:x:65534:65534::/:/sbin/nologin
+PW
+STUB
+    chmod +x "$stubs/getent"
+    for script in "$GN" "$REPO_ROOT/payload/migration/wootc-wifi-bridge"; do
+        unset -f first_person_account
+        eval "$(sed -n '/^first_person_account() {/,/^}/p' "$script")"
+        [ "$(set -o pipefail; PATH="$stubs:$PATH" first_person_account)" = wootc ]
+    done
+}

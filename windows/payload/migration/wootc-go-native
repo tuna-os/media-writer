@@ -763,6 +763,17 @@ label_repo_object_dirs() {
 # fisherman (reusing the local image, same as the deployer), migrate /home, and let
 # UEFI boot it. Reversible: Windows + root.disk on the original disk are
 # untouched, so this is the dual-boot graduate for a spare/second drive.
+# The person doing the migration: the first account with a UID of 1000 or
+# more that can log in. Images ship system accounts in that range too
+# (gdm-greeter, rpm-ostree, with nologin shells), and the first of those
+# would otherwise stand in for the person.
+first_person_account() {
+    # awk reads to the end (no early exit) so getent never dies of SIGPIPE
+    # under pipefail.
+    { getent passwd 2>/dev/null || true; } |
+        awk -F: '!found && $3 >= 1000 && $3 < 65534 && $7 !~ /\/(nologin|false)$/ {print $1; found = 1}'
+}
+
 graduate_to_disk_execute() {
     local target="$1" img filesystem=xfs mnt=/run/wootc-native recipe=/run/wootc-native-recipe.json
     [[ -b "$target" ]] || die "not a block device: $target"
@@ -783,7 +794,7 @@ graduate_to_disk_execute() {
     # that loses the user is not a migration. The crypt hash is copied
     # verbatim (fisherman passes $-prefixed hashes with chpasswd -e).
     local guser gfull ghash guserjson=""
-    guser=$(awk -F: '$3 >= 1000 && $3 < 65534 {print $1; exit}' /etc/passwd)
+    guser=$(first_person_account)
     if [[ -n "$guser" ]]; then
         gfull=$(getent passwd "$guser" | cut -d: -f5)
         ghash=$(awk -F: -v u="$guser" '$1 == u {print $2}' /etc/shadow 2>/dev/null)
