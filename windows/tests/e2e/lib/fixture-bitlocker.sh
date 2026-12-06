@@ -133,8 +133,11 @@ if (Test-Path -LiteralPath \$p) { throw 'recovery key copy survived its removal'
 bitlocker_eject_installer_media() {
     local listing iso expected receipt="$ARTIFACT_DIR/optical-eject.json" removed
     local -a allow=()
+    # A restored base image has no ISO, so the glob stays literal: the test
+    # must not be the loop's last status, or the listing itself "fails" and
+    # every scheduled BitLocker nightly stopped here (run 47660493186).
     # shellcheck disable=SC2016,SC2086 # The loop runs in the container; DOCKER may carry a runtime prefix.
-    listing=$(timeout 20 $DOCKER exec "$CONTAINER_NAME" sh -c 'for f in /storage/*.iso; do [ -f "$f" ] && echo "$f"; done' 2>/dev/null) || {
+    listing=$(timeout 20 $DOCKER exec "$CONTAINER_NAME" sh -c 'for f in /storage/*.iso; do if [ -f "$f" ]; then echo "$f"; fi; done' 2>/dev/null) || {
         infra_fail "BitLocker fixture: cannot list installer ISOs in the Windows container"; return 1; }
     while IFS= read -r iso; do
         [ -n "$iso" ] || continue
