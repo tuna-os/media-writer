@@ -14,7 +14,7 @@ after phase D (#345), M4.1–M4.6 (#229–#234), the listed dependencies, and ev
 closure fails. Closure must precede the start at UTC midnight. The config has no start date now. Wails releases and old VM passes
 cannot supply a native streak.
 
-Those prerequisite issues are in tuna-os/wootc, where they were filed before
+Those prerequisite issues stay in tuna-os/wootc, which held the project before
 the move. `authorityRepository` in the config names it. Runs and diagnosis
 issues are read from this repository.
 
