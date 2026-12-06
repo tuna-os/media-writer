@@ -715,13 +715,19 @@ shopt -u nullglob
 log "summary: $bound folder binds and $copied persistent copies across $matched matching user(s)"
 
 # Steam category (best-effort — never fail the mount service over it).
-if command -v wootc-steam-bridge >/dev/null && sel_on "${SUDO_USER:-root}" games; then
-    wootc-steam-bridge || log "steam bridge reported an error (non-fatal)"
-elif command -v wootc-steam-bridge >/dev/null; then
-    log "games: skipped (turned off in the migration chooser)"
-else
-    warn "wootc-steam-bridge is not installed: Steam libraries were not bridged"
-fi
+# Steam installs to C:, which on a BitLocker install is the unlocked volume,
+# not the host volume this service runs from (run 47686552434 saw no library).
+bridge_steam() {
+    if command -v wootc-steam-bridge >/dev/null && sel_on "${SUDO_USER:-root}" games; then
+        WOOTC_HOST="${BITLOCKER_PROFILES:-$HOST}" wootc-steam-bridge ||
+            log "steam bridge reported an error (non-fatal)"
+    elif command -v wootc-steam-bridge >/dev/null; then
+        log "games: skipped (turned off in the migration chooser)"
+    else
+        warn "wootc-steam-bridge is not installed: Steam libraries were not bridged"
+    fi
+}
+bridge_steam
 
 # Cloud-drive disclosure (#66). The Phase-1 installer records which cloud
 # providers are on this machine; the bridge states them in the journal so
