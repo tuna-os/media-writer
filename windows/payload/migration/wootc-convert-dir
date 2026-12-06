@@ -130,12 +130,32 @@ RSYNC_SAFE=(-a --safe-links
     --exclude '*:Zone.Identifier')
 mkdir -p "$staging"
 total_kb=$(du -sk --exclude='System Volume Information' "$src" 2>/dev/null | cut -f1)
-rsync "${RSYNC_SAFE[@]}" --info=progress2 "$src/" "$staging/" | \
-    stdbuf -oL grep -oP '\d+(?=%)' | \
-    while read -r pct; do echo "PROGRESS $pct"; done || true
-# rsync exit status is lost in the pipe; verify by re-running quietly —
-# a clean second pass is cheap and proves completeness.
-rsync "${RSYNC_SAFE[@]}" --quiet "$src/" "$staging/"
+if command -v rsync >/dev/null; then
+    rsync "${RSYNC_SAFE[@]}" --info=progress2 "$src/" "$staging/" | \
+        stdbuf -oL grep -oP '\d+(?=%)' | \
+        while read -r pct; do echo "PROGRESS $pct"; done || true
+    # rsync exit status is lost in the pipe; verify by re-running quietly —
+    # a clean second pass is cheap and proves completeness.
+    rsync "${RSYNC_SAFE[@]}" --quiet "$src/" "$staging/"
+else
+    # Some images have no rsync (Fedora bonito, hosted run 47711380368: rc=127
+    # and ~/Music stayed a mount). cp -a keeps links as links, like rsync -a;
+    # then drop what the excludes and --safe-links would have left out.
+    log "rsync is not installed; copying with cp"
+    echo "PROGRESS 0"
+    cp -a -- "$src/." "$staging/"
+    find "$staging" -depth \( -name 'desktop.ini' -o -name 'Thumbs.db' -o -name 'ehthumbs.db' \
+        -o -name '$RECYCLE.BIN' -o -name 'System Volume Information' -o -name '*:Zone.Identifier' \) \
+        -exec rm -rf -- {} +
+    # A link is safe only if its text stays inside the copied folder.
+    while IFS= read -r -d '' link; do
+        target=$(readlink -- "$link")
+        resolved=$(realpath -m -s -- "$(dirname -- "$link")/$target")
+        if [[ "$target" == /* || ( "$resolved" != "$staging" && "$resolved" != "$staging"/* ) ]]; then
+            rm -f -- "$link"
+        fi
+    done < <(find "$staging" -type l -print0)
+fi
 echo "PROGRESS 100"
 
 # 2. Swap: unbind the Windows folder, move the native copy into place.
