@@ -1425,6 +1425,19 @@ fi
 # the serial console. `-nographic` wires the guest serial to QEMU's stdin, so we
 # feed it from a FIFO that a background watcher writes to when the prompt appears.
 QEMU_STDIN=/dev/null
+# Count the LUKS prompts in a serial capture. The kernel prints to the same
+# console, and its lines can land in the middle of the prompt: run 47380286120
+# showed "...passphrase for disk[    4.152465] fbcon: ...\n root:". Drop colour
+# codes and every timestamped kernel line first, which joins the prompt back.
+# Like grep -c, a line counts once.
+count_luks_prompts() {
+    perl -0777 -ne '
+        s/\e\[[0-9;?]*[A-Za-z]//g;
+        s/\[ *[0-9]+\.[0-9]+\][^\n]*(?:\n|\z)//g;
+        my $n = grep { /enter[ \t]+passphrase[ \t]+for[ \t]+disk[ \t]+root/i } split /\n/;
+        print $n;
+    ' "$1" 2>/dev/null || echo 0
+}
 if [ "$IS_LUKS" = true ]; then
     PW_FIFO=/tmp/e2e-qemu-stdin
     rm -f "$PW_FIFO"
@@ -1442,7 +1455,8 @@ if [ "$IS_LUKS" = true ]; then
         # systemd re-prompts on a failed attempt, raising the count again.
         injected=0
         while sleep 2; do
-            prompts=$(grep -aic 'enter passphrase for disk root' qemu.log 2>/dev/null) || prompts=0
+            prompts=$(count_luks_prompts qemu.log)
+            [ -n "$prompts" ] || prompts=0
             if [ "$prompts" -gt "$injected" ]; then
                 printf '%s\n' "$LUKS_PASSPHRASE" >&9
                 injected=$((injected + 1))
