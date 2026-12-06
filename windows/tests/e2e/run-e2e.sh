@@ -5006,6 +5006,7 @@ else
          systemctl status wootc-host-bind --no-pager 2>&1 | tail -4; \
          echo "ntfs-src:  $(findmnt -n /run/initramfs/wootc-host 2>/dev/null || echo ABSENT)"; \
          echo "passthru:  enabled=$(systemctl is-enabled wootc-passthrough 2>&1) active=$(systemctl is-active wootc-passthrough 2>&1)"; \
+         journalctl -u wootc-passthrough --no-pager 2>/dev/null | grep -E "files-copy|files/|Documents|BitLocker|bitlk|bridging|summary:" | tail -12; \
          journalctl -u wootc-passthrough --no-pager 2>/dev/null | tail -6' 2>/dev/null || true)
         [ -n "$USERDATA_DIAG" ] && break
         sleep 5

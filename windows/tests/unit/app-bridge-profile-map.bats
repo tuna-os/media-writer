@@ -46,3 +46,23 @@ teardown() {
     grep -qxF "office Alice Smith|$ME" "$CALLS"
     ! grep -q "^detect Bob" "$CALLS"
 }
+
+# Run 47550326867: on a BitLocker install the profile is on the unlocked C:,
+# not on the host volume, and every helper looked for it on the host volume
+# ("Windows profile not found"). Each helper must be given the volume that
+# holds the profile it was handed, and the host volume for the installer's
+# records. A profile on a second volume under the host stands in for C: here.
+@test "helpers read the profile from the volume that holds it and installer records from the host" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    rm -rf "$WOOTC_HOST/Users/Alice Smith" "$WOOTC_HOST/Users/Bob"
+    mkdir -p "$WOOTC_HOST/Users/Public" "$WOOTC_HOST/unlocked/Users/Carol/Documents"
+    : >"$WOOTC_PROFILE_MAP"
+    printf '#!/bin/bash\nprintf "detect %%s|%%s|%%s|%%s\\n" "$1" "$2" "$WOOTC_HOST" "$WOOTC_INSTALL_ROOT" >> "$CALLS"\n' >"$STUBDIR/wootc-detect-apps"
+    printf '#!/bin/bash\nprintf "games %%s|%%s\\n" "$1" "$WOOTC_HOST" >> "$CALLS"\n' >"$STUBDIR/wootc-games-bridge"
+    chmod +x "$STUBDIR/wootc-detect-apps" "$STUBDIR/wootc-games-bridge"
+    printf '#!/bin/bash\n[[ "$1 $2" == "passwd $ME" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\n[[ "$1" == passwd && -z "$2" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\nexit 0\n' >"$STUBDIR/getent"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    echo "$output"; cat "$CALLS"
+    grep -qxF "detect Carol|$ME|$WOOTC_HOST/unlocked|$WOOTC_HOST" "$CALLS"
+    grep -qxF "games Carol|$WOOTC_HOST/unlocked" "$CALLS"
+}

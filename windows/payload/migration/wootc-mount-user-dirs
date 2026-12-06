@@ -238,14 +238,27 @@ find_bitlocker_profiles() {
     log "BitLocker volume ${bl_vol} unlocked as /dev/mapper/${mapper}"
 
     # Mount read-only — we only need to read profiles, never write.
-    if ! mount -t ntfs3 -o ro "/dev/mapper/${mapper}" "$mnt" 2>/dev/null && \
-       ! mount -t ntfs-3g -o ro "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    # ntfs3 refuses a volume Windows left dirty (Fast Startup) even read-only;
+    # `force` is safe because nothing is ever written. The ntfs-3g fallback
+    # (kernels without ntfs3, such as Enterprise Linux) is a FUSE mount, and a
+    # FUSE mount without allow_other is closed to every account but root: the
+    # Documents copy runs as the Linux user and the read-only binds are read
+    # as that user, so without it nothing reached the home (run 47550326867).
+    # Same options as the host volume's own ntfs-3g mount.
+    local driver=""
+    if mount -t ntfs3 -o ro "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+        driver=ntfs3
+    elif mount -t ntfs3 -o ro,force "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+        driver="ntfs3 (forced: Windows left the volume dirty)"
+    elif mount -t ntfs-3g -o ro,allow_other "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+        driver=ntfs-3g
+    else
         warn "could not mount unlocked BitLocker volume — NTFS driver issue"
         cryptsetup close "$mapper" 2>/dev/null || true
         rmdir "$mnt" 2>/dev/null || true
         return 0
     fi
-    log "unlocked BitLocker volume mounted at ${mnt}"
+    log "unlocked BitLocker volume mounted at ${mnt} with ${driver}"
 
     # Check if this volume actually contains user profiles.
     if [[ -d "${mnt}/Users" ]]; then
@@ -747,6 +760,24 @@ if command -v wootc-detect-apps >/dev/null; then
         fi
     }
 
+    # The volume that holds <profile>: the unlocked BitLocker C: when the
+    # profile was found there, otherwise the host volume. The helpers read
+    # Users/<profile>, ProgramData and Program Files from it (WOOTC_HOST),
+    # and the installer's records from the host volume (WOOTC_INSTALL_ROOT),
+    # which on a BitLocker install is the unencrypted volume, not C:. Before
+    # this they were always pointed at the host volume, which on a BitLocker
+    # install has no Users/: "Windows profile not found" (run 47550326867).
+    profile_host() {
+        local candidate
+        for candidate in "${real_profiles[@]}"; do
+            if [[ "$(basename "$candidate")" == "$1" ]]; then
+                dirname "$(dirname "${candidate%/}")"
+                return 0
+            fi
+        done
+        printf '%s\n' "$HOST"
+    }
+
     shopt -s nullglob
     for userhome in "${WOOTC_HOME_ROOT:-/home}"/*/; do
         uname=$(basename "$userhome")
@@ -757,6 +788,10 @@ if command -v wootc-detect-apps >/dev/null; then
             log "no Windows profile mapped for $uname; skipping app/Office bridge"
             continue
         fi
+        # Each helper below is a child of this loop; a per-user export keeps
+        # every one of them on the volume that holds this user's profile.
+        export WOOTC_HOST="$(profile_host "$winuser")" WOOTC_INSTALL_ROOT="$HOST"
+        [[ "$WOOTC_HOST" == "$HOST" ]] || log "helpers for $uname read the Windows profile from $WOOTC_HOST"
         wootc-detect-apps "$winuser" "$uname" || log "app detection failed for $winuser → $uname (non-fatal)"
         if command -v wootc-office-bridge >/dev/null; then
             if sel_on "$uname" office; then
@@ -794,6 +829,8 @@ if command -v wootc-detect-apps >/dev/null; then
         fi
     done
     shopt -u nullglob
+    export WOOTC_HOST="$HOST"
+    unset WOOTC_INSTALL_ROOT
 else
     warn "wootc-detect-apps is not installed: app, Office, developer, identity and browser imports were skipped"
 fi
