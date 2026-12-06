@@ -173,3 +173,28 @@ setup() {
     run grep 'qga_powershell.*Export-WootcFixtureBitLockerKey' "$E2E"
     [ "$status" -ne 0 ]
 }
+
+# Run 47660493186: a restored base image has no installer ISO in /storage, and
+# the listing loop's last status was the failed file test, so the fixture
+# stopped before Windows was ever encrypted.
+@test "the BitLocker fixture goes on when the restored image has no installer ISO" {
+    local fake="$BATS_TEST_TMPDIR/storage" bin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$fake" "$bin"
+    # Run the container command here, with /storage pointing at an empty folder.
+    cat >"$bin/fake-docker" <<STUB
+#!/bin/bash
+[ "\$1" = exec ] || exit 9
+shift 2
+[ "\$1" = sh ] && [ "\$2" = -c ] || exit 9
+exec sh -c "\${3//\/storage/$fake}"
+STUB
+    chmod +x "$bin/fake-docker"
+    eval "$(sed -n '/^bitlocker_eject_installer_media() {/,/^}/p' "$REPO_ROOT/tests/e2e/lib/fixture-bitlocker.sh")"
+    infra_fail() { echo "infra_fail $*" >>"$BATS_TEST_TMPDIR/failures"; }
+    info() { :; }
+    pass() { :; }
+    DOCKER="$bin/fake-docker" CONTAINER_NAME=windows ARTIFACT_DIR="$BATS_TEST_TMPDIR"
+    run bitlocker_eject_installer_media
+    [ "$status" -eq 0 ]
+    [ ! -e "$BATS_TEST_TMPDIR/failures" ]
+}
