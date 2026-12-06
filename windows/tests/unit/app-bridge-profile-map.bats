@@ -90,3 +90,18 @@ teardown() {
     echo "$output"
     [[ "$output" == *"Alice Smith"*"Bob"* ]]
 }
+
+# Run 47679673795: GNOME's gdm-greeter and rpm-ostree have UIDs of 1000 or
+# more on the installed image. Counted as people, they turned off the
+# one-profile, one-user fallback, so nothing was bridged.
+@test "service accounts with high UIDs do not count as a second person" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    rm -rf "$WOOTC_HOST/Users/Alice Smith" "$WOOTC_HOST/Users/Bob"
+    mkdir -p "$WOOTC_HOST/Users/Docker/Documents"
+    : >"$WOOTC_PROFILE_MAP"
+    printf '#!/bin/bash\necho "mount $*" >> "$CALLS"\n' >"$STUBDIR/mount"
+    printf '#!/bin/bash\n[[ "$1 $2" == "passwd $ME" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\nif [[ "$1" == passwd && -z "$2" ]]; then echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"; echo "gdm-greeter:x:60578:60578::/var/lib/gdm:/usr/sbin/nologin"; echo "rpm-ostree:x:60579:60579::/:/sbin/nologin"; fi\nexit 0\n' >"$STUBDIR/getent"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    echo "$output"; cat "$CALLS"
+    grep -qxF "mount --bind $WOOTC_HOST/Users/Docker/Documents $HOMEDIR/Documents" "$CALLS"
+}

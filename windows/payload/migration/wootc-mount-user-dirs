@@ -675,7 +675,18 @@ done
 
 # Single-user fallback: one profile, one account, nothing matched by name.
 if [[ "$matched" -eq 0 && "${#real_profiles[@]}" -eq 1 ]]; then
-    mapfile -t linux_users < <(getent passwd | awk -F: '$3 >= 1000 && $3 < 65534 { print $1 }')
+    # People only: service accounts such as gdm-greeter and rpm-ostree can
+    # have a UID of 1000 or more, and counting them made every install whose
+    # profile name differs from the account "3 Linux users" with nothing
+    # bridged (run 47679673795). Like the import library's own account
+    # list, a person has a login shell. (A missing home still counts, so
+    # that deployment bug keeps its own error below.)
+    linux_users=()
+    while IFS=: read -r _lu _ _luid _ _ _ _lshell; do
+        [[ "$_luid" =~ ^[0-9]+$ ]] && (( _luid >= 1000 && _luid < 65534 )) || continue
+        case "$_lshell" in */nologin|*/false) continue ;; esac
+        linux_users+=("$_lu")
+    done < <(getent passwd)
     if [[ "${#linux_users[@]}" -eq 1 ]]; then
         fallback_user="${linux_users[0]}"
         fallback_home=$(getent passwd "$fallback_user" | cut -d: -f6)
