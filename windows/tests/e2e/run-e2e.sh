@@ -5033,6 +5033,13 @@ else
     PASSTHROUGH_OK=false
 fi
 
+# The rest of the migration (account, folders, apps, Wi-Fi, look...) against
+# the seeded manifest. A Phase-3 run already did this before graduating.
+# Measure it before the BitLocker proof below edits the imported Documents
+# copy on purpose; afterwards the folders check saw that edit as a difference
+# (run 47686552434).
+migration_check_phase2 || true
+
 if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     # Exercise the destination as the ordinary desktop user, then read it
     # back in a fresh process. The source lives on encrypted C: and must remain
@@ -5077,10 +5084,6 @@ if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
         info "  encrypted source readback: ${ORIGINAL_DOC:-<empty>}"
     fi
 fi
-
-# The rest of the migration (account, folders, apps, Wi-Fi, look...) against
-# the seeded manifest. A Phase-3 run already did this before graduating.
-migration_check_phase2 || true
 
 # ── HARD GATE: prove Phase 2 actually ran ───────────────────────────────────
 # Everything above passes on the ABSENCE of error strings, and the reboot step

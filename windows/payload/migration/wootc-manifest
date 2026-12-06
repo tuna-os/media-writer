@@ -31,6 +31,11 @@ import subprocess
 import sys
 
 HOST = os.environ.get("WOOTC_HOST", "/run/wootc/host")
+# On a BitLocker install the profiles and programs live on C:, which
+# wootc-mount-user-dirs unlocks read-only at this path; the host volume keeps
+# only the installer's records. Without it the chooser listed nothing.
+BITLOCKER_ROOT = os.environ.get("WOOTC_BITLOCKER_ROOT", "/run/wootc/bitlk-tmp")
+SYSTEM = BITLOCKER_ROOT if os.path.isdir(os.path.join(BITLOCKER_ROOT, "Users")) else HOST
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$")
@@ -75,7 +80,7 @@ def _item(path, item_id, label, detail=""):
 
 
 def _users():
-    base = os.path.join(HOST, "Users")
+    base = os.path.join(SYSTEM, "Users")
     if not os.path.isdir(base):
         return []
     skip = {"Public", "Default", "Default User", "All Users", "defaultuser0"}
@@ -87,7 +92,7 @@ def _users():
 
 def builtin_cat_files(user):
     items = []
-    root = os.path.join(HOST, "Users", user)
+    root = os.path.join(SYSTEM, "Users", user)
     for folder in ("Documents", "Pictures", "Downloads", "Music", "Videos", "Desktop"):
         p = os.path.join(root, folder)
         if os.path.isdir(p):
@@ -99,9 +104,10 @@ def builtin_cat_files(user):
 def builtin_cat_browsers(user):
     """Use the same read-only detector as the bundled browsers plugin."""
     env = dict(os.environ)
-    env["WOOTC_HOST"] = HOST
+    env["WOOTC_HOST"] = SYSTEM
+    env["WOOTC_INSTALL_ROOT"] = HOST
     env["WOOTC_WIN_USER"] = user
-    env["WOOTC_WIN_USER_DIR"] = os.path.join(HOST, "Users", user)
+    env["WOOTC_WIN_USER_DIR"] = os.path.join(SYSTEM, "Users", user)
     proc = subprocess.run(
         [os.path.join(SCRIPT_DIR, "wootc-detect-apps"), "--detect-browsers"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -113,7 +119,7 @@ def builtin_cat_browsers(user):
 
 def builtin_cat_office(user):
     items = []
-    ms = os.path.join(HOST, "Users", user, "AppData", "Roaming", "Microsoft")
+    ms = os.path.join(SYSTEM, "Users", user, "AppData", "Roaming", "Microsoft")
     if os.path.exists(os.path.join(ms, "UProof", "CUSTOM.DIC")):
         items.append(_item(os.path.join(ms, "UProof"), "dictionary", "Custom dictionary", "LibreOffice dictionary"))
     tpl = os.path.join(ms, "Templates")
@@ -121,7 +127,7 @@ def builtin_cat_office(user):
         items.append(_item(tpl, "templates", "Word templates", "LibreOffice templates"))
     fonts = os.path.join(ms, "Fonts")
     if not os.path.isdir(fonts):
-        fonts = os.path.join(HOST, "Users", user, "AppData", "Local", "Microsoft", "Windows", "Fonts")
+        fonts = os.path.join(SYSTEM, "Users", user, "AppData", "Local", "Microsoft", "Windows", "Fonts")
     if os.path.isdir(fonts):
         items.append(_item(fonts, "fonts", "Office fonts", "Fonts copied for document fidelity"))
     return bool(items), items, "LibreOffice dictionary, templates, fonts, and format defaults"
@@ -136,7 +142,7 @@ def builtin_cat_games(_user):
     # (docs/SPEC.md §4.1), so the chooser says what the user does once.
     items = []
     for base in ("Program Files (x86)", "Program Files"):
-        vdf = os.path.join(HOST, base, "Steam", "steamapps", "libraryfolders.vdf")
+        vdf = os.path.join(SYSTEM, base, "Steam", "steamapps", "libraryfolders.vdf")
         if os.path.exists(vdf):
             items.append(_item(os.path.dirname(os.path.dirname(vdf)), "steam", "Steam libraries", STEAM_GUIDANCE))
             break
@@ -174,7 +180,7 @@ def builtin_cat_wifi(_user):
 
 def builtin_cat_wsl(user):
     items = []
-    local = os.path.join(HOST, "Users", user, "AppData", "Local")
+    local = os.path.join(SYSTEM, "Users", user, "AppData", "Local")
     found = os.path.isdir(os.path.join(local, "lxss"))
     if not found and os.path.isdir(os.path.join(local, "Packages")):
         for pkg in os.listdir(os.path.join(local, "Packages")):
@@ -204,7 +210,7 @@ def builtin_cat_look(_user):
 
 
 def builtin_cat_identity(user):
-    root = os.path.join(HOST, "Users", user)
+    root = os.path.join(SYSTEM, "Users", user)
     if not os.path.isdir(root):
         return False, [], ""
     items = [{"id": "identity", "label": "Name, locale, and avatar",
@@ -214,7 +220,7 @@ def builtin_cat_identity(user):
 
 def builtin_cat_developer(user):
     """Windows-native ~/.ssh and ~/.gitconfig; listing names only, never reading keys."""
-    root = os.path.join(HOST, "Users", user)
+    root = os.path.join(SYSTEM, "Users", user)
     items = []
     ssh = os.path.join(root, ".ssh")
     try:
@@ -395,10 +401,11 @@ def run_plugin_detect(plugin, user):
         return False, [], ""
 
     timeout_sec = plugin.get("execution", {}).get("detectTimeoutSec", 10)
-    user_dir = os.path.join(HOST, "Users", user)
+    user_dir = os.path.join(SYSTEM, "Users", user)
 
     env = dict(os.environ)
-    env["WOOTC_HOST"] = HOST
+    env["WOOTC_HOST"] = SYSTEM
+    env["WOOTC_INSTALL_ROOT"] = HOST
     env["WOOTC_WIN_USER"] = user
     env["WOOTC_WIN_USER_DIR"] = user_dir
 

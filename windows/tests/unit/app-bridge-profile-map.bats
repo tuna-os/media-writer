@@ -105,3 +105,20 @@ teardown() {
     echo "$output"; cat "$CALLS"
     grep -qxF "mount --bind $WOOTC_HOST/Users/Docker/Documents $HOMEDIR/Documents" "$CALLS"
 }
+
+# Run 47686552434: on a BitLocker install Steam sits on the unlocked C:, and the
+# Steam bridge was pointed at the host volume, so it found no library.
+@test "the Steam bridge reads the unlocked C: on a BitLocker install" {
+    printf '#!/bin/bash\nprintf "steam %%s\\n" "$WOOTC_HOST" >> "$CALLS"\n' >"$STUBDIR/wootc-steam-bridge"
+    chmod +x "$STUBDIR/wootc-steam-bridge"
+    eval "$(sed -n '/^bridge_steam()/,/^}/p' "$ROOT/payload/migration/wootc-mount-user-dirs")"
+    sel_on() { return 0; }
+    log() { echo "$*"; }
+    warn() { echo "$*" >&2; }
+    HOST="$WOOTC_HOST"
+    BITLOCKER_PROFILES="$T/bitlk"
+    bridge_steam
+    BITLOCKER_PROFILES=""
+    bridge_steam
+    [ "$(cat "$CALLS")" = "$(printf 'steam %s\nsteam %s' "$T/bitlk" "$WOOTC_HOST")" ]
+}

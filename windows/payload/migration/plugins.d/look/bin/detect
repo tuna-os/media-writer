@@ -4,11 +4,13 @@ import os
 import sys
 
 HOST = os.environ.get("WOOTC_HOST", "/run/wootc/host")
+# Installer records stay on the host volume when profiles are on BitLocker C:.
+INSTALL_ROOT = os.environ.get("WOOTC_INSTALL_ROOT") or HOST
 
 slurp = None
 for candidate in (
-    os.path.join(HOST, "wootc", "install", "slurp", "slurp.json"),
-    os.path.join(HOST, "wootc", "install", "slurp.json")
+    os.path.join(INSTALL_ROOT, "wootc", "install", "slurp", "slurp.json"),
+    os.path.join(INSTALL_ROOT, "wootc", "install", "slurp.json")
 ):
     if os.path.exists(candidate):
         slurp = candidate
