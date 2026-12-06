@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -573,7 +574,7 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 // first in the firmware boot order. Windows stays bootable.
 func (r *removeWindows) detachArm(s *rwState) (string, error) {
 	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
-		if _, err := r.Sys.Run("systemctl", "mask", unit); err != nil {
+		if err := r.retireUnit(unit); err != nil {
 			return "", fmt.Errorf("turn off %s: %w", unit, err)
 		}
 	}
@@ -588,6 +589,31 @@ func (r *removeWindows) detachArm(s *rwState) (string, error) {
 		return "", err
 	}
 	return "detach-armed", errRebootRequired
+}
+
+// retireUnit turns a bridge unit off for good. The deployer installs the
+// bridge units as files in /etc/systemd/system, and `systemctl mask` refuses
+// to replace a unit file there ("File ... already exists"), so the file and
+// its .wants/.requires links go first. The deployer's copy stays under
+// /usr/lib/wootc. Running it again after a mask is harmless: the /dev/null
+// link is not a regular file and mask accepts it.
+func (r *removeWindows) retireUnit(unit string) error {
+	dir := r.p("/etc/systemd/system")
+	links, _ := filepath.Glob(filepath.Join(dir, "*.wants", unit))
+	reqs, _ := filepath.Glob(filepath.Join(dir, "*.requires", unit))
+	for _, l := range append(links, reqs...) {
+		if err := os.Remove(l); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	file := filepath.Join(dir, unit)
+	if fi, err := os.Lstat(file); err == nil && fi.Mode().IsRegular() {
+		if err := os.Remove(file); err != nil {
+			return err
+		}
+	}
+	_, err := r.Sys.Run("systemctl", "mask", unit)
+	return err
 }
 
 // linuxFirst puts the firmware entry that starts the wootc menu first in
