@@ -283,6 +283,35 @@ class KnownFlakeSignature(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.matches(log))
 
+    def count_luks_prompts(self, capture):
+        start = HARNESS.index("count_luks_prompts() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "qemu.log"
+            log.write_bytes(capture)
+            result = subprocess.run(
+                ["bash", "-euc", function + 'count_luks_prompts "$1"', "-", str(log)],
+                check=True, capture_output=True, text=True,
+            )
+        return int(result.stdout)
+
+    def test_luks_prompt_split_by_a_kernel_line_still_counts(self):
+        # Serial capture from run 47380286120 attempt 1, fourth boot: a kernel
+        # line landed inside the prompt and the passphrase was never sent.
+        split = (
+            b"[    3.554280] systemd-tty-ask-password-agent[486]: Starting password query on /dev/ttyS0.\n"
+            b"\x1b[0;1;39mPlease enter passphrase for disk[    4.152465] fbcon: bochs-drmdrmfb (fb0) is primary device\n"
+            b" root: (press TAB for no echo) \x1b[0m[    4.183428] Console: switching to colour frame buffer device 160x50\n"
+            b"systemd-vconsole-setup.service: Deactivated successfully.\n"
+        )
+        whole = b"\x1b[0;1;39mPlease enter passphrase for disk root: (press TAB for no echo) \x1b[0m\r\n"
+        self.assertEqual(self.count_luks_prompts(split), 1)
+        self.assertEqual(self.count_luks_prompts(whole + b"booted\n" + split), 2)
+        # The prompt has no trailing newline when the boot waits on it.
+        self.assertEqual(self.count_luks_prompts(whole + whole.rstrip()), 2)
+        self.assertEqual(self.count_luks_prompts(b"[    1.0] no prompt yet\n"), 0)
+        self.assertEqual(self.count_luks_prompts(b""), 0)
+
     def test_workflow_retries_once_and_only_on_the_signature(self):
         workflow = (
             ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml"
