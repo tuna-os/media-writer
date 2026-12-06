@@ -66,3 +66,27 @@ teardown() {
     grep -qxF "detect Carol|$ME|$WOOTC_HOST/unlocked|$WOOTC_HOST" "$CALLS"
     grep -qxF "games Carol|$WOOTC_HOST/unlocked" "$CALLS"
 }
+
+# Run 47663822280: a BitLocker install reads the real C:\Users, where Windows
+# leaves its setup account (defaultuser0). Counted as a second person, it
+# turned off the one-profile, one-user fallback and no folder was bridged.
+@test "Windows' leftover setup account does not count as a second person" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    rm -rf "$WOOTC_HOST/Users/Alice Smith" "$WOOTC_HOST/Users/Bob"
+    mkdir -p "$WOOTC_HOST/Users/Docker/Documents" "$WOOTC_HOST/Users/defaultuser0/Documents" "$WOOTC_HOST/Users/WDAGUtilityAccount"
+    : >"$WOOTC_PROFILE_MAP"
+    printf '#!/bin/bash\n[[ "$1 $2" == "passwd $ME" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\n[[ "$1" == passwd && -z "$2" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\nexit 0\n' >"$STUBDIR/getent"
+    printf '#!/bin/bash\necho "mount $*" >> "$CALLS"\n' >"$STUBDIR/mount"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    echo "$output"; cat "$CALLS"
+    grep -qxF "mount --bind $WOOTC_HOST/Users/Docker/Documents $HOMEDIR/Documents" "$CALLS"
+    grep -qxF "detect Docker|$ME" "$CALLS"
+}
+
+@test "with no match among several profiles the bridge names the profiles it saw" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    : >"$WOOTC_PROFILE_MAP"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    echo "$output"
+    [[ "$output" == *"Alice Smith"*"Bob"* ]]
+}

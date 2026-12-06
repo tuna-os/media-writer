@@ -625,8 +625,15 @@ for _root in "${_profile_roots[@]}"; do
   for winprofile in "${_root}"/Users/*/ "${_root}"/*/Users/*/; do
     [[ -d "$winprofile" ]] || continue
     name=$(basename "$winprofile")
-    case "$name" in
-        Public|Default|"Default User"|"All Users") continue ;;
+    # Not people. defaultuser0 is the setup account Windows often leaves on
+    # C:, and the other two are service accounts; the installer's profile
+    # list leaves them out too (app/profiles.go). Counting one as a second
+    # person turned off the one-profile, one-user fallback on BitLocker
+    # installs, the only ones that read the real C:\Users (run 47663822280).
+    # Administrator and Guest stay: someone may really use them.
+    case "${name,,}" in
+        public|default|"default user"|"all users"|defaultaccount|wdagutilityaccount|defaultuser0)
+            continue ;;
     esac
     real_profiles+=("$winprofile")
 
@@ -682,8 +689,14 @@ if [[ "$matched" -eq 0 && "${#real_profiles[@]}" -eq 1 ]]; then
             log "ERROR: sole user $fallback_user has no home directory ($fallback_home) — cannot bridge"
         fi
     else
-        log "no name match and ${#linux_users[@]} Linux users — cannot decide whose data this is; leaving unbridged"
+        log "no name match and ${#linux_users[@]} Linux users (${linux_users[*]}) — cannot decide whose data this is; leaving unbridged"
     fi
+elif [[ "$matched" -eq 0 ]]; then
+    # Say which profiles were seen: this branch used to end in silence, and
+    # "0 matching user(s)" alone could not tell a wrong name from no profile.
+    _names=()
+    for _p in "${real_profiles[@]}"; do _names+=("$(basename "$_p")"); done
+    log "no name match and ${#real_profiles[@]} Windows profiles (${_names[*]:-none}) — cannot decide whose data this is; leaving unbridged"
 fi
 shopt -u nullglob
 # Always leave a verdict in the journal: "Finished" alone cannot distinguish
