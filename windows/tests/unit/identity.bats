@@ -106,3 +106,14 @@ teardown() {
     [[ "${STUBS:-}" == "$HOME/.cache/"* ]] && rm -rf "$STUBS"
     return 0
 }
+
+@test "scan reads slurp.json from the install volume when the profile is on BitLocker C:" {
+    # Run 47550326867: the profile is on the unlocked C:, the installer's
+    # records on the unencrypted volume that holds Linux.
+    export WOOTC_INSTALL_ROOT="$BATS_TEST_TMPDIR/install"
+    mkdir -p "$WOOTC_INSTALL_ROOT/wootc/install/slurp"
+    mv "$WOOTC_HOST/wootc/install/slurp/slurp.json" "$WOOTC_INSTALL_ROOT/wootc/install/slurp/slurp.json"
+    run bash -c "'$ID' scan 'John Smith'"
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c 'import sys,json,os; d=json.load(sys.stdin); assert d["email"]=="john.smith@outlook.com" and os.path.basename(d["avatar"])=="tile.png", d'
+}

@@ -336,6 +336,18 @@ detect_with() {
     [ "$(grep -c 'DISPLAYNAME_TO_APP' "$DETECT")" -eq 0 ]
 }
 
+@test "detect-apps reads the installer's program list from the install volume when the profile is on BitLocker C:" {
+    # Run 47550326867: the profile is on the unlocked C:, the installer's
+    # records on the unencrypted volume that holds Linux.
+    detect_with '[]'
+    mkdir -p "$TMP/install/wootc/install"
+    printf '{"apps":[{"displayName":"GIMP 2.10.36"}]}\n' >"$TMP/install/wootc/install/programs.json"
+    run env PATH="$STUBDIR:$PATH" WOOTC_HOST="$HOST" WOOTC_INSTALL_ROOT="$TMP/install" bash "$DETECT" alice alice
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [ "$(jq -c '[.apps[] | select(.app == "gimp") | .installed]' "$HOMEDIR/.config/wootc/bridge-apps.json")" = '[true]' ]
+}
+
 @test "detect-apps without the app map still records AppData apps and says why registry apps are missing" {
     mkdir -p "$TMP/host/Users/alice/AppData/Roaming/audacity"
     # A copy with its safety library beside it but no app map anywhere it looks.
