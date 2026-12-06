@@ -73,9 +73,20 @@ STATE_DIR="${WOOTC_WIFI_STATE:-/var/lib/wootc}"
 
 [[ -d "$SRC" ]] || { log "no Wi-Fi export at $SRC — nothing to import"; exit 0; }
 
+# The person doing the migration: the first account with a UID of 1000 or
+# more that can log in. Images ship system accounts in that range too
+# (gdm-greeter, rpm-ostree, with nologin shells), and the first of those
+# would otherwise stand in for the person.
+first_person_account() {
+    # awk reads to the end (no early exit) so getent never dies of SIGPIPE
+    # under pipefail.
+    { getent passwd 2>/dev/null || true; } |
+        awk -F: '!found && $3 >= 1000 && $3 < 65534 && $7 !~ /\/(nologin|false)$/ {print $1; found = 1}'
+}
+
 # Respect the migration chooser. This runs as a system service, so consult the
-# first real (uid>=1000) user's selection — the person doing the migration.
-_u=$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd 2>/dev/null || true)
+# selection of the person doing the migration.
+_u=$(first_person_account || true)
 if [[ -n "$_u" ]] && ! chooser "$_u" wifi; then
     log "wifi: skipped (turned off in the migration chooser)"
     # Opting out of the import is not consent to keep the keys on disk.
