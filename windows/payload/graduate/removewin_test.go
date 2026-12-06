@@ -111,6 +111,12 @@ func newRWFixture(t *testing.T) *rwFixture {
 	writeFile(t, fx.path("esp/EFI/almalinux/grub.cfg"), []byte("# wootc Phase 2\n"))
 	writeFile(t, fx.path("esp/EFI/wootc/phase2-vmlinuz"), []byte("k"))
 	writeFile(t, fx.path("esp/EFI/wootc/native-vmlinuz"), []byte("k"))
+	// The deployer installs the bridge units as files in /etc (deploy.sh).
+	for unit, target := range map[string]string{"wootc-passthrough.service": "multi-user.target", "wootc-host-bind.service": "local-fs.target"} {
+		writeFile(t, fx.path("etc/systemd/system/"+unit), []byte("[Unit]\n"))
+		os.MkdirAll(fx.path("etc/systemd/system/"+target+".wants"), 0o755)
+		os.Symlink("../"+unit, fx.path("etc/systemd/system/"+target+".wants/"+unit))
+	}
 	t.Setenv("WOOTC_ESP_DIR", "/esp")
 	fx.sys = &fakeRW{fx: fx}
 	fx.r = &removeWindows{Root: fx.root, Sys: fx.sys, Now: func() time.Time { return fx.now }, Out: &bytes.Buffer{}}
@@ -186,6 +192,19 @@ func (f *fakeRW) RunInput(input, name string, args ...string) (string, error) {
 		}
 	case "blkid":
 		return f.varUUID + "\n", nil
+	case "systemctl":
+		// Like systemd: mask refuses to replace a unit file in /etc.
+		if len(args) == 2 && args[0] == "mask" {
+			unit := fx.path("etc/systemd/system/" + args[1])
+			if fi, err := os.Lstat(unit); err == nil && fi.Mode().IsRegular() {
+				return "", fmt.Errorf("Failed to mask unit: File '/etc/systemd/system/%s' already exists", args[1])
+			}
+			os.MkdirAll(filepath.Dir(unit), 0o755)
+			os.Remove(unit)
+			if err := os.Symlink("/dev/null", unit); err != nil {
+				return "", err
+			}
+		}
 	}
 	return "", nil
 }
@@ -464,5 +483,25 @@ func TestFirmwareEntryIsTheOneLinuxShim(t *testing.T) {
 	}
 	if got := windowsEntries("Boot0001* Windows Boot Manager\tFile(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\nBoot0003* wootc\tFile(\\EFI\\fedora\\shimx64.efi)\n"); strings.Join(got, ",") != "0001" {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("first run: %v", err)
+	}
+	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
+		if dst, err := os.Readlink(fx.path("etc/systemd/system/" + unit)); err != nil || dst != "/dev/null" {
+			t.Fatalf("%s not masked: %q %v", unit, dst, err)
+		}
+	}
+	if links, _ := filepath.Glob(fx.path("etc/systemd/system/*.wants/wootc-*")); len(links) != 0 {
+		t.Fatalf("wants links left: %v", links)
+	}
+	// Retiring again (a retried run) is harmless.
+	if err := fx.r.retireUnit("wootc-passthrough.service"); err != nil {
+		t.Fatal(err)
 	}
 }
