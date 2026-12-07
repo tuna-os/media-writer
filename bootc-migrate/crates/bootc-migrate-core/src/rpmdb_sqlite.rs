@@ -259,7 +259,7 @@ fn committed_wal_pages(wal: &[u8], page_size: usize) -> Result<HashMap<u32, Vec<
 }
 
 fn wal_checksum(data: &[u8], (mut s0, mut s1): (u32, u32), big_endian: bool) -> (u32, u32) {
-    for pair in data.chunks_exact(8) {
+    for pair in data.as_chunks::<8>().0 {
         let word = |b: &[u8]| {
             let b: [u8; 4] = b.try_into().expect("4 bytes");
             if big_endian {
