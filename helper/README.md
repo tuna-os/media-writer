@@ -49,12 +49,13 @@ No tacklebox file is modified. Upstreaming that file to tacklebox removes the
 shim.
 
 - `tunaos-media-write-medium[.exe]` — tacklebox's full CLI, which carries the
-  `write-medium` subcommand the helper's `medium` step drives
-  (tuna-os/tacklebox#512). It is built from that branch, never from the pin:
-  `go run ./cmd/build-engine -pkg ./cmd/tacklebox -mod <tacklebox checkout>
-  -shim=false -o DIR/tunaos-media-write-medium`. After that PR merges, both
-  pins move together and this override goes away. That merge also wires this
-  binary into the release jobs.
+  `write-medium` subcommand the helper's `medium` step drives. It is built
+  from a checkout at the same pin: `go run ./cmd/build-engine -pkg
+  ./cmd/tacklebox -mod <tacklebox checkout> -shim=false -o
+  DIR/tunaos-media-write-medium`. The pinned module in the module cache
+  cannot build it (macos/scripts/build-media-helper.sh says why). The pin
+  must carry the signer checks of tuna-os/tacklebox#556, which `medium`
+  passes.
 
 `helper.yml` uploads both binaries for darwin/arm64,
 darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as

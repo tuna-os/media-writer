@@ -21,9 +21,8 @@ import (
 )
 
 // WriteMediumBinaryName is the cell-fetch engine's name beside the helper.
-// It is built from the tacklebox feat/write-medium branch (tuna-os/tacklebox
-// #512) with `go run ./cmd/build-engine -pkg ./cmd/tacklebox` until that PR
-// merges and both pins move together.
+// It is tacklebox's full CLI at the helper's tacklebox pin, built with
+// `go run ./cmd/build-engine -pkg ./cmd/tacklebox -mod <checkout>`.
 const WriteMediumBinaryName = "tunaos-media-write-medium"
 
 // EnvWriteMedium overrides the write-medium engine location (tests,
@@ -59,11 +58,12 @@ type MediumResult struct {
 
 var mediumProgressRE = regexp.MustCompile(`(\d+)% \((\d+) / (\d+) MiB\)`)
 
-// FetchMedium fetches the installer cell to Out, verifies every chunk, the
-// whole stream and the read-back, and returns the digests the GUI shows
-// before the user picks a stick. Signature verification is a stub in the
-// engine (tuna-os/tacklebox#511): it runs with --insecure-skip-verify and
-// the engine's warning is forwarded as a warn log.
+// FetchMedium fetches the installer cell to Out and returns the digests the
+// GUI shows before the user picks a stick. Before a byte is written the
+// engine checks the image's keyless signature against the signer its
+// repository must have (signers.go) and the qualification receipt; then it
+// verifies every chunk, the whole stream and the read-back. A cell from a
+// repository with no known signer is refused here.
 func FetchMedium(ctx context.Context, o MediumOptions) (MediumResult, error) {
 	out, err := filepath.Abs(o.Out)
 	if err != nil {
@@ -72,7 +72,16 @@ func FetchMedium(ctx context.Context, o MediumOptions) (MediumResult, error) {
 	if st, err := os.Stat(filepath.Dir(out)); err != nil || !st.IsDir() {
 		return MediumResult{}, protocol.Errorf(protocol.KindStorage, "The folder %s does not exist.", filepath.Dir(out))
 	}
-	args := []string{"write-medium", o.Cell, out, "--insecure-skip-verify"}
+	signer, err := signerFor(o.Cell)
+	if err != nil {
+		return MediumResult{}, protocol.Wrap(protocol.KindVerifyMismatch, err, "This installer image does not come from TunaOS, so Escape Hatch will not write it.")
+	}
+	trustRoot, cleanup, err := writeTrustRoot(filepath.Dir(out))
+	if err != nil {
+		return MediumResult{}, protocol.Wrap(protocol.KindStorage, err, "Could not write in the image folder.")
+	}
+	defer cleanup()
+	args := append([]string{"write-medium", o.Cell, out}, verifyArgs(signer, trustRoot)...)
 	if o.Resume {
 		args = append(args, "--resume")
 	}
@@ -215,6 +224,14 @@ func classifyMediumFailure(last string, err error) *protocol.Error {
 	}
 	if netMsg || httpStatusRE.MatchString(l) {
 		return &protocol.Error{Kind: protocol.KindNetwork, Message: "Could not reach the image registry. Check the network and try again.", Err: err}
+	}
+	// write-medium names the check that failed: the signature, the receipt
+	// attestation, or the receipt the manifest carries. A network failure
+	// while fetching a bundle is reported as a network failure above.
+	for _, s := range []string{"signature", "receipt", "trust root"} {
+		if strings.Contains(l, s) {
+			return &protocol.Error{Kind: protocol.KindVerifyMismatch, Message: "This installer image failed its signature check, so Escape Hatch will not write it.", Err: err}
+		}
 	}
 	return &protocol.Error{Kind: protocol.KindEngine, Message: "Fetching the installer image failed. Details hold the engine output.", Err: err}
 }
