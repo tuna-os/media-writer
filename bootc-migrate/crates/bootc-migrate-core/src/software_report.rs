@@ -5,7 +5,7 @@
 //! and classification. Registry scanning supplies [`TargetInventory`] from the
 //! package database extracted out of the image.
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -618,12 +618,20 @@ fn read_rpm_packages(root: &Path) -> Result<Vec<InstalledPackage>> {
     } else {
         "/var/lib/rpm"
     };
-    let output = Command::new("rpm")
+    let output = match Command::new("rpm")
         .arg("--root")
         .arg(root)
         .args(["--dbpath", database, "-qa", "--qf", RPM_QUERY_FORMAT])
         .output()
-        .context("executing rpm query")?;
+    {
+        Ok(output) => output,
+        // An Ubuntu or Arch host has no rpm: read the target's SQLite
+        // database directly.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return read_rpm_sqlite(root, database);
+        }
+        Err(e) => return Err(e).context("executing rpm query"),
+    };
     if !output.status.success() {
         bail!(
             "rpm query failed: {}",
@@ -631,6 +639,24 @@ fn read_rpm_packages(root: &Path) -> Result<Vec<InstalledPackage>> {
         );
     }
     parse_rpm_query(&String::from_utf8(output.stdout).context("rpm emitted non-UTF-8 output")?)
+}
+
+/// The packages in `database`'s `rpmdb.sqlite` under `root`, read without
+/// rpm. The database must resolve inside `root`: an absolute link in the
+/// image would otherwise point at the host's own database.
+fn read_rpm_sqlite(root: &Path, database: &str) -> Result<Vec<InstalledPackage>> {
+    let file = root
+        .join(database.trim_start_matches('/'))
+        .join("rpmdb.sqlite");
+    let resolved = fs::canonicalize(&file)
+        .with_context(|| format!("no rpm binary, and no SQLite rpm database at {database}"))?;
+    let inside = fs::canonicalize(root)?;
+    ensure!(
+        resolved.starts_with(&inside),
+        "the rpm database at {database} resolves outside the target image"
+    );
+    crate::rpmdb_sqlite::read_packages(&resolved)
+        .with_context(|| format!("reading {database}/rpmdb.sqlite without rpm"))
 }
 
 fn parse_rpm_query(output: &str) -> Result<Vec<InstalledPackage>> {
@@ -1568,6 +1594,43 @@ mod tests {
             fs::metadata(markdown).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn rpm_database_is_read_without_rpm_inside_the_image_only() {
+        // Ubuntu Cloud -> fedora-bootc (job 145671211564): no rpm on the
+        // host, so the comparison was suppressed and cowsay went unlisted.
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/rpmdb-sqlite");
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("usr/share/rpm")).unwrap();
+        for name in ["rpmdb.sqlite", "rpmdb.sqlite-wal"] {
+            fs::copy(
+                fixture.join(name),
+                root.path().join("usr/share/rpm").join(name),
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(root.path().join("usr/lib/sysimage")).unwrap();
+        std::os::unix::fs::symlink("../../share/rpm", root.path().join("usr/lib/sysimage/rpm"))
+            .unwrap();
+        let packages = read_rpm_sqlite(root.path(), "/usr/lib/sysimage/rpm").unwrap();
+        assert!(packages.iter().any(|p| p.name == "cowsay"));
+
+        // An absolute link names the host's database, not the image's.
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::create_dir_all(elsewhere.path().join("rpm")).unwrap();
+        fs::copy(
+            fixture.join("rpmdb.sqlite"),
+            elsewhere.path().join("rpm/rpmdb.sqlite"),
+        )
+        .unwrap();
+        fs::remove_file(root.path().join("usr/lib/sysimage/rpm")).unwrap();
+        std::os::unix::fs::symlink(
+            elsewhere.path().join("rpm"),
+            root.path().join("usr/lib/sysimage/rpm"),
+        )
+        .unwrap();
+        assert!(read_rpm_sqlite(root.path(), "/usr/lib/sysimage/rpm").is_err());
     }
 
     #[test]
