@@ -117,13 +117,15 @@ jobs:
 
   # The shipped `medium` path end to end: the helper and write-medium at the
   # pin fetch a published installer image from GHCR, check its keyless
-  # signature and qualification receipt, and stage it. A pass needs a run id.
+  # signature and qualification receipt, and stage it. The pinned digest must
+  # name a published image that carries both; a new cell needs its
+  # attestation (tuna-os/tunaOS publishes it with image-installer.yml).
   medium-ghcr:
     name: medium (Brussels installer from GHCR)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      CELL: ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6
+      CELL: ghcr.io/tuna-os/brussels-installer@sha256:7283c41bc751cc385f0887e9efe9924470b3cd70707c164212698df369548507
     steps:
       - uses: actions/checkout@v7.0.1
         with:

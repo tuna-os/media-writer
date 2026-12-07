@@ -242,7 +242,7 @@ func TestSignerFor(t *testing.T) {
 		cell, repo string
 	}{
 		{brusselsCell, "https://github.com/tuna-os/brussels"},
-		{"ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6", "https://github.com/tuna-os/brussels"},
+		{"ghcr.io/tuna-os/brussels-installer@sha256:7283c41bc751cc385f0887e9efe9924470b3cd70707c164212698df369548507", "https://github.com/tuna-os/brussels"},
 		{"GHCR.io/tuna-os/Tromso-Installer:tromso-kde-20261207", "https://github.com/tuna-os/tromso"},
 		{"ghcr.io/tuna-os/installer:albacore-gnome-20261207", "https://github.com/tuna-os/tunaOS"},
 		{layout, "https://github.com/tuna-os/tunaOS"},
