@@ -1,0 +1,35 @@
+# Temporary probe: does tacklebox write-medium verify the Brussels installer
+# from GHCR? Deleted with its branch.
+name: probe brussels verify
+on:
+  push:
+    branches: [claude/probe-brussels-verify]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+      - name: build write-medium at tacklebox 6c77538
+        run: |
+          git clone -q https://github.com/tuna-os/tacklebox.git tb
+          git -C tb checkout -q 6c77538bc970fc38104e236f80d6c678d115eb2d
+          (cd tb && CGO_ENABLED=0 go build -trimpath -o ../wm ./cmd/tacklebox)
+          curl -fsSL -o tr.json https://raw.githubusercontent.com/sigstore/root-signing/main/targets/trusted_root.json
+      - name: default policy
+        continue-on-error: true
+        run: ./wm write-medium ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6 out1.img --trust-root tr.json 2>&1 | tr '\r' '\n' | grep -v '% (' | tail -20
+      - name: brussels policy
+        continue-on-error: true
+        run: |
+          ./wm write-medium ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6 out2.img --trust-root tr.json \
+            --identity-regexp '^https://github\.com/tuna-os/tunaOS/\.github/workflows/image-installer\.yml@[0-9a-f]{40}$' \
+            --source-repository https://github.com/tuna-os/brussels --source-ref refs/heads/main 2>&1 | tr '\r' '\n' | grep -v '% (' | tail -20
+      - name: skip verify, write and read back
+        run: |
+          ./wm write-medium ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6 out3.img --insecure-skip-verify 2>&1 | tr '\r' '\n' | grep -v '% (' | tail -20
+          ls -l out3.img; file out3.img; sha256sum out3.img
