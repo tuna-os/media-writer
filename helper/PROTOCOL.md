@@ -119,9 +119,13 @@ Error kinds with extra fields:
    The engine checks every chunk, the whole stream, and the read-back.
    `verified` covers the staged file; `write` checks the stick again. Pass
    the staged file to `write --iso` as the image. `--resume` keeps the target
-   and skips chunks that already match. Signature checks are stubs upstream
-   (tuna-os/tacklebox#511): the helper passes `--insecure-skip-verify`, and
-   forwards the engine warning as a `log` event.
+   and skips chunks that already match. Before a byte is written, the engine
+   checks the image's keyless Sigstore signature and its qualification
+   receipt. The helper sets who must have signed it from the cell's
+   repository (`helper/internal/engine/signers.go`) and passes the Sigstore
+   trusted root it embeds. A cell from any other repository, or one whose
+   signature or receipt does not check, fails with `verify-mismatch` and
+   writes nothing.
 
 5. `drives [--exclude PATH]` →
    `{"event":"drives","drives":[{"id":"stable id (disk serial/by-id path or Windows disk number+serial)","path":"/dev/sdb | /dev/disk4 | \\\\.\\PhysicalDrive2","name":"SanDisk Ultra","sizeBytes":N,"bus":"usb|sd|other","removable":true,"mounted":["/media/..."],"systemDisk":false}]}`.

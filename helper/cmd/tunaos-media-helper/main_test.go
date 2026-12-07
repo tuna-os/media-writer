@@ -228,7 +228,7 @@ func TestMediumStagesCell(t *testing.T) {
 	fakeWriteMediumExe(t)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "cell.img")
-	code, evs := call(t, "medium", "--cell", "/tmp/fake-cell", "--out", out)
+	code, evs := call(t, "medium", "--cell", "ghcr.io/tuna-os/brussels-installer:brussels-xfce-20261207", "--out", out)
 	done := last(evs)
 	sum := sha256.Sum256([]byte("CELL"))
 	if code != 0 || done["event"] != "done" || done["path"] != out || done["bytes"] != float64(4) ||
@@ -244,7 +244,7 @@ func TestBuildRequestWithCellStagesInsteadOfBuilding(t *testing.T) {
 	seen := fakeEngine(t)
 	dir := t.TempDir()
 	reqPath := filepath.Join(dir, "build-request.json")
-	withCell := `{"schemaVersion":1,"kind":"build-request","customImage":true,"image":"ghcr.io/tuna-os/flounder:xfce","registry":"https://relay.tunaos.org","options":{"label":"TUNAOS","packages":[],"flatpaks":[],"extraRun":[],"outputFilename":"x.iso"},"catalogVersion":"","cell":"/tmp/fake-cell"}`
+	withCell := `{"schemaVersion":1,"kind":"build-request","customImage":true,"image":"ghcr.io/tuna-os/flounder:xfce","registry":"https://relay.tunaos.org","options":{"label":"TUNAOS","packages":[],"flatpaks":[],"extraRun":[],"outputFilename":"x.iso"},"catalogVersion":"","cell":"ghcr.io/tuna-os/brussels-installer:brussels-xfce-20261207"}`
 	if err := os.WriteFile(reqPath, []byte(withCell), 0o644); err != nil {
 		t.Fatal(err)
 	}

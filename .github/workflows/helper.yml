@@ -115,6 +115,57 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The shipped `medium` path end to end: the helper and write-medium at the
+  # pin fetch a published installer image from GHCR, check its keyless
+  # signature and qualification receipt, and stage it. A pass needs a run id.
+  medium-ghcr:
+    name: medium (Brussels installer from GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CELL: ghcr.io/tuna-os/brussels-installer@sha256:5eda67605a1aa6bc1c473a698971182fad9dd457f616ad5541a6dec0a8ff0bd6
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+
+      - name: build the helper and write-medium at the pin
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          CGO_ENABLED=0 go build -trimpath -o "$bin/tunaos-media-helper" ./cmd/tunaos-media-helper
+          version="$(go list -m -f '{{.Version}}' github.com/tuna-os/tacklebox)"
+          rev="${version##*-}"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/tuna-os/tacklebox.git "$RUNNER_TEMP/tacklebox"
+          git -C "$RUNNER_TEMP/tacklebox" checkout --quiet "$rev"
+          go run ./cmd/build-engine -pkg ./cmd/tacklebox -mod "$RUNNER_TEMP/tacklebox" -shim=false \
+            -o "$bin/tunaos-media-write-medium"
+
+      - name: medium stages a verified image
+        run: |
+          out="$RUNNER_TEMP/stage"; mkdir -p "$out"
+          rc=0
+          TUNAOS_MEDIA_WRITE_MEDIUM="$RUNNER_TEMP/bin/tunaos-media-write-medium" \
+            "$RUNNER_TEMP/bin/tunaos-media-helper" medium --cell "$CELL" --out "$out/brussels.img" \
+            > "$RUNNER_TEMP/events.jsonl" || rc=$?
+          grep -v '"event":"progress"' "$RUNNER_TEMP/events.jsonl" || true
+          [ "$rc" = 0 ] || { echo "::error::medium exited $rc"; exit 1; }
+          done_ev="$(jq -c 'select(.event == "done")' "$RUNNER_TEMP/events.jsonl")"
+          jq -e '.verified == true and .bytes > 0' <<<"$done_ev"
+          jq -e --arg m "${CELL#*@}" '.manifest == $m' <<<"$done_ev"
+          sum="$(sha256sum "$out/brussels.img" | cut -d' ' -f1)"
+          jq -e --arg s "$sum" '.sha256 == $s or .sha256 == ("sha256:" + $s)' <<<"$done_ev"
+          {
+            echo "### medium: $CELL"
+            echo '```'
+            echo "$done_ev"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
     strategy:

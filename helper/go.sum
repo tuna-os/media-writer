@@ -1,6 +1,6 @@
 github.com/jessevdk/go-flags v1.4.0/go.mod h1:4FA24M0QyGHXBuZZK/XkWh8h0e1EYbRYJSGM75WSRxI=
-github.com/tuna-os/tacklebox v0.1.2-0.20261129044052-f38e8e43f972 h1:ZcmT5NP5I1sWrwJcpOiIneDV0a7zgzYoGh3IUrCU70A=
-github.com/tuna-os/tacklebox v0.1.2-0.20261129044052-f38e8e43f972/go.mod h1:DH6eMGaX2tpkY/03PeG7e6XCQRjotN1zAfCjjZbKoSE=
+github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970 h1:Sp/ZaYEmgBr3qaTc+7oz+r0tDB6etlI8iDS0u8K5Wp4=
+github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970/go.mod h1:WTVuAMazH46OGtcklTYGMn2nah0ArBNejnf9cKMPIkQ=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
 golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=

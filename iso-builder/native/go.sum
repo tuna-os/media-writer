@@ -63,8 +63,8 @@ github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef h1:Ch6Q+AZUxDBCVqd
 github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef/go.mod h1:nXTWP6+gD5+LUJ8krVhhoeHjvHTutPxMYl5SvkcnJNE=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/tuna-os/tacklebox v0.1.2-0.20261129044052-f38e8e43f972 h1:ZcmT5NP5I1sWrwJcpOiIneDV0a7zgzYoGh3IUrCU70A=
-github.com/tuna-os/tacklebox v0.1.2-0.20261129044052-f38e8e43f972/go.mod h1:DH6eMGaX2tpkY/03PeG7e6XCQRjotN1zAfCjjZbKoSE=
+github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970 h1:Sp/ZaYEmgBr3qaTc+7oz+r0tDB6etlI8iDS0u8K5Wp4=
+github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970/go.mod h1:WTVuAMazH46OGtcklTYGMn2nah0ArBNejnf9cKMPIkQ=
 github.com/yuin/goldmark v1.8.2 h1:kEGpgqJXdgbkhcOgBxkC0X0PmoPG1ZyoZ117rDVp4zE=
 github.com/yuin/goldmark v1.8.2/go.mod h1:ip/1k0VRfGynBgxOz0yCqHrbZXhcjxyuS66Brc7iBKg=
 golang.org/x/crypto v0.59.0 h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
