@@ -684,10 +684,15 @@ pub fn prune_dangling_usr_symlinks(etc_dir: &Path, target_root: &Path) -> Result
 /// system: `target` itself when absolute, else `target` applied to the
 /// link's directory with `.` and `..` folded. Pure so it is table-tested.
 pub fn logical_symlink_target(link_rel: &Path, target: &Path) -> PathBuf {
+    fold_symlink(&Path::new("/etc").join(link_rel), target)
+}
+
+/// The absolute path a symlink at absolute `link` with `target` names.
+fn fold_symlink(link: &Path, target: &Path) -> PathBuf {
     let base = if target.is_absolute() {
         PathBuf::from("/")
     } else {
-        Path::new("/etc").join(link_rel.parent().unwrap_or(Path::new("")))
+        link.parent().unwrap_or(Path::new("/")).to_path_buf()
     };
     let mut out: Vec<std::ffi::OsString> = Vec::new();
     for comp in base.components().chain(target.components()) {
@@ -720,6 +725,31 @@ fn on_disk_location(logical: &Path, etc_root: &Path, target_root: &Path) -> Opti
     }
 }
 
+/// Whether `logical` exists on the booted system. Each symlink hop is
+/// followed through the deployment (the merged etc and the target's /usr),
+/// never through the running host: Ubuntu's `/etc/vtrgb ->
+/// /etc/alternatives/vtrgb -> /usr/share/console-setup/vtrgb` resolves on
+/// Ubuntu, but `fs::metadata` followed the last hop on the Fedora host and
+/// pruned it, with 121 CA links in /etc/ssl/certs (nightly 47648068625).
+fn present_on_booted_system(logical: &Path, etc_root: &Path, target_root: &Path) -> bool {
+    let mut logical = logical.to_path_buf();
+    // The kernel's own limit on a chain of symlinks.
+    for _ in 0..40 {
+        let Some(on_disk) = on_disk_location(&logical, etc_root, target_root) else {
+            return true;
+        };
+        match fs::symlink_metadata(&on_disk) {
+            Err(_) => return false,
+            Ok(meta) if meta.file_type().is_symlink() => match fs::read_link(&on_disk) {
+                Ok(next) => logical = fold_symlink(&logical, &next),
+                Err(_) => return false,
+            },
+            Ok(_) => return true,
+        }
+    }
+    false
+}
+
 fn prune_recursive(
     dir: &Path,
     etc_root: &Path,
@@ -737,10 +767,7 @@ fn prune_recursive(
             };
             let link_rel = path.strip_prefix(etc_root).unwrap_or(&path);
             let logical = logical_symlink_target(link_rel, &target);
-            let Some(resolved) = on_disk_location(&logical, etc_root, target_root) else {
-                continue;
-            };
-            if fs::metadata(&resolved).is_err() {
+            if !present_on_booted_system(&logical, etc_root, target_root) {
                 eprintln!(
                     "[phase4] pruning dangling /etc symlink: {} -> {} ({} is absent)",
                     path.display(),
@@ -1162,6 +1189,67 @@ mod tests {
             assert!(
                 fs::symlink_metadata(etc.path().join(gone)).is_err(),
                 "{gone}"
+            );
+        }
+    }
+
+    /// Regression (nightly 47648068625, Bluefin to Ubuntu): a chain that ends
+    /// in the target's /usr must be followed through the deployment. The
+    /// host lacks /usr/share/console-setup, so following the last hop on the
+    /// host pruned /etc/vtrgb and setvtrgb.service failed on first boot.
+    #[test]
+    fn prune_follows_each_hop_through_the_deployment() {
+        let etc = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        fs::create_dir_all(target.path().join("usr/share/no-such-host-dir")).unwrap();
+        fs::write(target.path().join("usr/share/no-such-host-dir/vtrgb"), "").unwrap();
+        fs::create_dir_all(target.path().join("usr/share/ca-certificates/mozilla")).unwrap();
+        fs::write(
+            target
+                .path()
+                .join("usr/share/ca-certificates/mozilla/Root.crt"),
+            "",
+        )
+        .unwrap();
+        fs::create_dir_all(etc.path().join("alternatives")).unwrap();
+        fs::create_dir_all(etc.path().join("ssl/certs")).unwrap();
+        // Ubuntu's alternatives chain, all absolute.
+        unix_fs::symlink(
+            "/usr/share/no-such-host-dir/vtrgb",
+            etc.path().join("alternatives/vtrgb"),
+        )
+        .unwrap();
+        unix_fs::symlink("/etc/alternatives/vtrgb", etc.path().join("vtrgb")).unwrap();
+        // Ubuntu's CA links: hash -> pem (relative) -> /usr (absolute).
+        unix_fs::symlink(
+            "/usr/share/ca-certificates/mozilla/Root.crt",
+            etc.path().join("ssl/certs/Root.pem"),
+        )
+        .unwrap();
+        unix_fs::symlink("Root.pem", etc.path().join("ssl/certs/0123abcd.0")).unwrap();
+        // A chain whose end the target lacks is still pruned.
+        unix_fs::symlink("/usr/share/missing", etc.path().join("alternatives/gone")).unwrap();
+        unix_fs::symlink("/etc/alternatives/gone", etc.path().join("gone")).unwrap();
+        // A loop never resolves.
+        unix_fs::symlink("loop-b", etc.path().join("loop-a")).unwrap();
+        unix_fs::symlink("loop-a", etc.path().join("loop-b")).unwrap();
+
+        prune_dangling_symlinks(etc.path(), target.path()).unwrap();
+        for kept in [
+            "vtrgb",
+            "alternatives/vtrgb",
+            "ssl/certs/Root.pem",
+            "ssl/certs/0123abcd.0",
+        ] {
+            assert!(
+                fs::symlink_metadata(etc.path().join(kept)).is_ok(),
+                "{kept} must survive"
+            );
+        }
+        for gone in ["gone", "alternatives/gone", "loop-a", "loop-b"] {
+            assert!(
+                fs::symlink_metadata(etc.path().join(gone)).is_err(),
+                "{gone} must be pruned"
             );
         }
     }
