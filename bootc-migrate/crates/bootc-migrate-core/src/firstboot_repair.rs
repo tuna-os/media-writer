@@ -1386,6 +1386,14 @@ fn run_tool(cmd: &[String]) -> bool {
 /// after `plymouth-start.service`.
 ///
 /// The binary disarms the unit when its pass ends ([`FirstbootRun::finish`]).
+///
+/// It starts through `/usr/bin/env`. The binary sits in `/etc`, labelled
+/// `etc_t`, and systemd started it straight in `init_t`, which SELinux
+/// does not let remove files from `/etc`: the pass ran, then `finish`
+/// failed with "Permission denied" and the unit failed on every package
+/// install to an enforcing target. `env` is `bin_t`, so the service gets
+/// the domain of any service started from `/usr/bin`, and `env` then runs
+/// the binary in it. Without SELinux, `env` only runs the binary.
 /// A pass that a reboot stops runs again on the next boot, at most
 /// [`MAX_REPAIR_ATTEMPTS`] times.
 pub fn render_repair_unit() -> String {
@@ -1403,7 +1411,7 @@ pub fn render_repair_unit() -> String {
          Type=oneshot\n\
          RemainAfterExit=no\n\
          StandardOutput=journal+console\n\
-         ExecStart=/etc/{REPAIR_BIN_REL} repair --firstboot\n\
+         ExecStart=/usr/bin/env /etc/{REPAIR_BIN_REL} repair --firstboot\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
@@ -2265,7 +2273,7 @@ pub(crate) mod tests {
             ),
             "Before=systemd-user-sessions.service display-manager.service".to_string(),
             "StandardOutput=journal+console".to_string(),
-            format!("ExecStart=/etc/{REPAIR_BIN_REL} repair --firstboot"),
+            format!("ExecStart=/usr/bin/env /etc/{REPAIR_BIN_REL} repair --firstboot"),
             "WantedBy=multi-user.target".to_string(),
         ] {
             assert!(unit.contains(&needle), "unit lost {needle}:\n{unit}");
