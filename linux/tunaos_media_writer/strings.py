@@ -170,9 +170,13 @@ MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try 
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
-# image: "TunaOS GNOME" over "Based on Fedora 44 · Bonito". Any other
-# product: "Bluefin" over "GNOME, based on Universal Blue (Fedora)".
+# image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
+# code name in small print. Any other product: "Bluefin" over "GNOME,
+# based on Universal Blue (Fedora)".
 OFFER_TITLE_TUNAOS = _("TunaOS {desktop}")
+# Two TunaOS images with one desktop: the short base tells them apart.
+OFFER_TITLE_TUNAOS_DISTINCT = _("TunaOS {desktop} ({base} base)")
+OFFER_CODE_NAME = _("Code name: {name}")
 OFFER_BASED_ON = _("Based on {base}")
 OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")

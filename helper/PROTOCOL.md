@@ -53,17 +53,22 @@ Error kinds with extra fields:
    and says so with a `log` warn), and emits
 
    ```
-   {"event":"catalog","snapshotDigest":"sha256:...","defaultTarget":"yellowfin:gnome:linux/amd64",
+   {"event":"catalog","snapshotDigest":"sha256:...","defaultTarget":"bonito:gnome:linux/amd64",
     "desktops":[{"id":"gnome","label":"GNOME","description":"..."}],
-    "bases":[{"id":"yellowfin","label":"AlmaLinux Kitten 10 (flagship)"}],
-    "targets":[{"id":"yellowfin:gnome:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64",
-                "edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome",
+    "bases":[{"id":"bonito","label":"Fedora 44"}],
+    "targets":[{"id":"bonito:gnome:linux/amd64","base":"bonito","desktop":"gnome","platform":"linux/amd64",
+                "edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/bonito:gnome",
                 "compressedSize":1625549436,"browserQualified":false}]}
    ```
 
    Only selectable, available targets; ordering of desktops/bases follows
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
+
+   A base `label` names the distribution ("Fedora 44"), never the code name.
+   An app shows the pair as "TunaOS GNOME · based on Fedora 44"
+   (`catalog/README.md`, "Display names"). The `id` is the code name in lower
+   case; apps do not show it as a name.
 
 3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
