@@ -43,9 +43,10 @@ class ConversionSwap(unittest.TestCase):
         path.write_text('#!/bin/sh\n' + body + '\n')
         path.chmod(0o755)
 
-    def run_script(self, script=SCRIPT, path=None):
+    def run_script(self, script=SCRIPT, path=None, extra_env=None):
         env = os.environ.copy()
         env['PATH'] = str(self.bin) + os.pathsep + (path or env['PATH'])
+        env.update(extra_env or {})
         result = subprocess.run(['bash', str(script), 'audit-convert', 'Documents'],
                                 env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual((self.src / 'work.txt').read_bytes(), b'Windows original\n')
@@ -139,6 +140,70 @@ class ConversionSwap(unittest.TestCase):
                         '--exclude', 'System Volume Information', '--exclude', '*:Zone.Identifier',
                         '--quiet', f'{self.src}/', f'{expected}/'], check=True)
         self.assertEqual(self.tree(self.dst), self.tree(expected))
+
+    # A music player with a song open keeps the bind mount busy: umount fails
+    # with "target is busy" (util-linux exit 32). The fake umount fails the
+    # first $fails calls and counts every call.
+    def busy_umount(self, fails, message='target is busy.'):
+        calls = self.base / 'umount-calls'
+        self.command('umount', f'echo x >> {shlex.quote(str(calls))}\n'
+                               f'[ "$(wc -l < {shlex.quote(str(calls))})" -gt {fails} ] && exit 0\n'
+                               f'echo "umount: $1: {message}" >&2; exit 32')
+        return calls
+
+    def fake_proc(self, holders):
+        # holders: {pid: (comm, fd target)}; pid 1 holds something elsewhere.
+        proc = self.base / 'proc'
+        for pid, (comm, target) in {1: ('systemd', '/etc/hostname'), **holders}.items():
+            (proc / str(pid) / 'fd').mkdir(parents=True)
+            (proc / str(pid) / 'comm').write_text(comm + '\n')
+            (proc / str(pid) / 'cwd').symlink_to('/')
+            (proc / str(pid) / 'fd' / '3').symlink_to(target)
+        return str(proc)
+
+    def busy_env(self, proc, tries=3):
+        return {'WOOTC_UMOUNT_TRIES': str(tries), 'WOOTC_UMOUNT_WAIT': '0', 'WOOTC_PROC': proc}
+
+    def test_busy_folder_names_the_apps_and_keeps_everything(self):
+        calls = self.busy_umount(fails=99)
+        real = os.path.realpath(self.dst)
+        proc = self.fake_proc({4242: ('rhythmbox', f'{real}/song.flac'),
+                               4243: ('nautilus', real), 4244: ('rhythmbox', f'{real}/other.flac')})
+        result = self.run_script(extra_env=self.busy_env(proc))
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 3, 'umount was not retried')
+        busy = [l for l in result.stdout.splitlines() if 'BUSY: ' in l]
+        self.assertEqual(len(busy), 1, result.stdout)
+        self.assertIn('nautilus, rhythmbox', busy[0])
+        self.assertNotIn('systemd', busy[0])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual((self.staging / 'work.txt').read_bytes(), b'Windows original\n')
+
+    def test_busy_folder_without_known_holder_gives_a_plain_message(self):
+        self.busy_umount(fails=99)
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({})))
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        busy = [l for l in result.stdout.splitlines() if 'BUSY: ' in l]
+        self.assertEqual(len(busy), 1, result.stdout)
+        self.assertIn('Documents', busy[0])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(self.staging.is_dir())
+
+    def test_busy_folder_that_lets_go_converts_on_a_retry(self):
+        calls = self.busy_umount(fails=2)
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({}), tries=5))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 3)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+
+    def test_other_umount_failure_is_not_retried(self):
+        calls = self.busy_umount(fails=99, message='permission denied.')
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({})))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 1)
+        self.assertNotIn('BUSY', result.stdout)
+        self.assertFalse(self.marker.exists())
 
     def test_move_guard_mutant_reproduces_false_conversion(self):
         self.race_at_move()

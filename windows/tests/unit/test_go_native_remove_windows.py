@@ -59,6 +59,14 @@ class RemoveWindowsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as refused:
             eng.remove_windows(fake.script(run_exit=3, stderr='remove-windows: refused: C: is in use'))
         self.assertIn('C: is in use', str(refused.exception))
+        # A busy folder reaches the person as the plain sentence alone.
+        busy = 'the refusal for the person'
+        with self.assertRaises(RuntimeError) as held:
+            eng.remove_windows(fake.script(run_exit=3, stderr='remove-windows: refused: ' + busy))
+        self.assertEqual(str(held.exception), busy)
+        with self.assertRaises(RuntimeError) as failed:
+            eng.remove_windows(fake.script(run_exit=1, stderr='remove-windows: copy Music of alice: boom'))
+        self.assertIn('copy Music of alice', str(failed.exception))
 
     def test_the_dialog_lists_what_goes_and_what_stays(self):
         text = gui.remove_windows_text({'bridged': ['/var/home/alice/Documents', '/var/home/alice/Pictures']})

@@ -548,6 +548,13 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 			}
 			r.say("copying %s of %s into Linux", folder, user)
 			if out, err := r.Sys.Run("wootc-convert-dir", user, folder); err != nil {
+				if why := convertBusy(out); why != "" {
+					// An app has the folder open. Nothing changed: the bind
+					// mount and the copy so far stay, and the next run (or
+					// the next boot, through wootc-remove-windows.service)
+					// continues from this stage.
+					return "", refuse("%s", why)
+				}
 				if strings.Contains(out, "is empty") {
 					// Nothing to copy: retire the bind mount with an empty folder.
 					if _, uerr := r.Sys.Run("umount", m.Point); uerr != nil {
@@ -567,6 +574,18 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 		return "", refuse("these folders still come from Windows: %s", strings.Join(left, ", "))
 	}
 	return "converted", nil
+}
+
+// convertBusy returns the plain message wootc-convert-dir prints when an app
+// keeps a folder open (its "BUSY: " line, exit 75), or "" for any other
+// output.
+func convertBusy(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if _, why, ok := strings.Cut(line, "BUSY: "); ok {
+			return strings.TrimSpace(why)
+		}
+	}
+	return ""
 }
 
 // detachArm turns off the bridge, lets wootc-esp-sync write a native entry

@@ -175,7 +175,13 @@ class GoNativeEngine:
             return False
         if p.returncode == RW_EXIT_RESTART:
             return True
-        raise RuntimeError(p.stderr.strip() or _("Removing Windows did not start"))
+        msg = p.stderr.strip()
+        if p.returncode == RW_EXIT_REFUSED:
+            # A refusal is written for the person (for example "Music is
+            # open in rhythmbox. Close these apps and try again."); show that
+            # sentence, not the tool's prefix.
+            msg = msg.rsplit("remove-windows: refused:", 1)[-1].strip()
+        raise RuntimeError(msg or _("Removing Windows did not start"))
 
     def reclaim(self):
         """Delete Windows and grow Linux (IRREVERSIBLE). Elevated + gated; the
