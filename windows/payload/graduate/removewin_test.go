@@ -137,6 +137,7 @@ type fakeRW struct {
 	fx       *rwFixture
 	calls    []string
 	failConv bool
+	busyConv bool
 	varUUID  string
 }
 
@@ -152,6 +153,10 @@ func (f *fakeRW) RunInput(input, name string, args ...string) (string, error) {
 	case "wootc-convert-dir":
 		if f.failConv {
 			return "", errors.New("rsync failed")
+		}
+		if f.busyConv {
+			return "PROGRESS 100\n[wootc-convert-dir] BUSY: Music is open in rhythmbox. Close these apps and try again.\n",
+				errors.New("wootc-convert-dir: exit status 75")
 		}
 		var keep []string
 		for _, l := range fx.ms {
@@ -467,6 +472,30 @@ func TestConversionMustLeaveNothingFromWindows(t *testing.T) {
 	var r refusal
 	if !errors.As(err, &r) || !strings.Contains(r.msg, "fonts") {
 		t.Fatalf("a remaining Windows mount passed: %v", err)
+	}
+}
+
+// A music player holding ~/Music open must reach the person as a plain
+// refusal naming the app, and leave the removal where it was so that the
+// next run converts the folder.
+func TestBusyFolderIsARefusalThatResumes(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	fx.sys.busyConv = true
+	err := fx.r.run(true)
+	var r refusal
+	if !errors.As(err, &r) || !strings.Contains(r.msg, "rhythmbox") || strings.Contains(r.msg, "BUSY") || strings.Contains(r.msg, "exit status") {
+		t.Fatalf("a busy folder was not a plain refusal: %v", err)
+	}
+	if s := fx.state(); s.Stage != "confirmed" || !strings.Contains(s.Reason, "rhythmbox") {
+		t.Fatalf("state %+v", s)
+	}
+	fx.sys.busyConv = false
+	if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("the retry did not continue: %v", err)
+	}
+	if s := fx.state(); s.Stage != "detach-armed" {
+		t.Fatalf("stage %s after the retry", s.Stage)
 	}
 }
 
