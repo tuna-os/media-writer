@@ -28,7 +28,7 @@ def entry(launcher, title, state='found', sign_in=True, size=None, anti=(), evid
 
 
 RECORD = {
-    'stage': 'inventory', 'status': 'success', 'saveFolders': [{'path': 'a'}], 'unreadable': [],
+    'stage': 'inventory', 'status': 'success', 'launchers': {}, 'saveFolders': [{'path': 'a'}], 'unreadable': [],
     'games': [
         entry('epic', 'Hades', size=10 * 10**9),
         entry('ea', 'Unravel', size=5 * 10**9),
@@ -60,7 +60,8 @@ class ReportTest(unittest.TestCase):
     def test_every_listed_game_has_a_reason_and_none_is_lost(self):
         built = report.build_report(RECORD, None)
         listed = [g for items in built['groups'].values() for g in items]
-        self.assertEqual(len(listed), built['total'], len(RECORD['games']))
+        self.assertEqual(len(listed), built['total'])
+        self.assertEqual(built['total'], len(RECORD['games']))
         self.assertTrue(all(g['reason'] for g in listed))
 
     def test_copy_size_counts_movable_games_only_and_flags_unknown_sizes(self):
@@ -102,6 +103,13 @@ class CommandTest(unittest.TestCase):
 
     def test_unfinished_inventory_is_an_error_not_an_empty_list(self):
         done = self.run_cli({'stage': 'inventory', 'status': 'failed', 'games': []})
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, '')
+
+    def test_inventory_placeholder_is_an_error_not_an_empty_list(self):
+        # What wootc-games-bridge writes before the scan finishes.
+        done = self.run_cli({'stage': 'inventory', 'status': 'partial',
+                             'note': 'Inventory started; no completed result yet.'})
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, '')
 

@@ -172,7 +172,10 @@ def main(argv):
     except (OSError, ValueError) as error:
         print('wootc-games-report: cannot read %s: %s' % (record, error), file=sys.stderr)
         return 1
-    if data.get('status') == 'failed' or data.get('stage') != 'inventory':
+    # The bridge first writes a placeholder (status partial, a note, no `launchers`) and
+    # replaces it only when the scan finishes. A finished record always has `launchers`.
+    if (data.get('status') == 'failed' or data.get('stage') != 'inventory'
+            or not isinstance(data.get('launchers'), dict)):
         print('wootc-games-report: the game inventory did not finish', file=sys.stderr)
         return 1
     if free is None:
