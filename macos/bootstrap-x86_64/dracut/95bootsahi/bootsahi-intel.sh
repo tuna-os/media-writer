@@ -1,0 +1,209 @@
+#!/bin/bash
+# bootsahi-intel — the x86_64 bootstrap's first and only job (Intel Macs).
+#
+# GRUB on TUNAESP starts this initramfs with bootsahi.esp=PARTUUID=<TUNAESP>.
+# This script mounts TUNAESP at /boot/efi, where bootsahi-agent looks for
+# bootsahi/install-config.json and bootsahi/stub_info.json, runs the agent, and
+# restarts into the installed system. The agent does every safety check and
+# every disk change; this script adds only what an initramfs needs around it.
+#
+# Each step writes a "bootsahi-intel:" line to the kernel log, so the VM E2E
+# can follow the steps on the serial console.
+#
+# Exit: 0 never returns (the machine restarts), 1 = install failed,
+# 2 = nothing to do.
+set -uo pipefail
+
+ESP_MNT=/boot/efi
+RUN_DIR=/run/bootsahi
+export BOOTSAHI_RUN_DIR="$RUN_DIR"
+
+mark() {
+    echo "bootsahi-intel: $*" >/dev/kmsg 2>/dev/null || true
+    echo "bootsahi-intel: $*"
+}
+
+cmdline_value() { # key
+    local word
+    for word in $(cat /proc/cmdline); do
+        case "$word" in "$1"=*) printf '%s\n' "${word#*=}"; return 0 ;; esac
+    done
+    return 1
+}
+
+force_reboot() {
+    sync
+    umount -R "$ESP_MNT" 2>/dev/null || true
+    # reboot -f goes through the systemd manager, which can hang in the
+    # initramfs; -ff calls the syscall (wootc deployer, deploy-hook.sh).
+    reboot -ff 2>/dev/null || true
+    echo 1 >/proc/sys/kernel/sysrq 2>/dev/null || true
+    echo b >/proc/sysrq-trigger 2>/dev/null || true
+}
+
+# find_ldso and dso_closure follow the wootc deployer
+# (windows/payload/deployer/initramfs-lib.sh): copy a binary with each library
+# it loads and its loader, so it runs on a system with other libraries.
+find_ldso() {
+    local c
+    for c in /lib64/ld-linux-x86-64.so.2 /usr/lib64/ld-linux-x86-64.so.2; do
+        [ -x "$c" ] && { printf '%s\n' "$c"; return 0; }
+    done
+    return 1
+}
+
+dso_closure() { # binary
+    local bin="$1" ldso raw word saw_ldso=0 found=0
+    ldso=$(find_ldso || true)
+    [ -n "$ldso" ] && raw=$("$ldso" --list "$bin" 2>/dev/null || true)
+    [ -z "${raw:-}" ] && raw=$(ldd "$bin" 2>/dev/null || true)
+    [ -n "$raw" ] || return 1
+    for word in $raw; do
+        case "$word" in
+            /*)
+                [ -f "$word" ] || continue
+                printf '%s\n' "$word"
+                found=1
+                case "$word" in */ld-linux*) saw_ldso=1 ;; esac
+                ;;
+        esac
+    done
+    [ "$found" = 1 ] || return 1
+    [ "$saw_ldso" = 1 ] || [ -z "$ldso" ] || printf '%s\n' "$ldso"
+    return 0
+}
+
+# deployment_dirs prints the ostree deployment directory and the stateroot's
+# var directory of the installed system on the mounted target, or nothing.
+deployment_dirs() { # target-mount
+    local dep stateroot
+    dep=$(find "$1/ostree/deploy" -mindepth 3 -maxdepth 3 -type d -path '*/deploy/*.0' 2>/dev/null | sort | head -1)
+    [ -n "$dep" ] || return 1
+    stateroot=$(dirname "$(dirname "$dep")")
+    printf '%s %s\n' "$dep" "$stateroot/var"
+}
+
+# stage_e2e_guest_agent gives the installed system a QEMU guest agent, for the
+# VM E2E only (<ESP>/bootsahi/e2e exists). The harness probes the installed
+# Linux over QGA, as the Windows E2E does. Files go to /etc and /var, which are
+# the real ones at run time; the unit never starts when the image has its own
+# qemu-ga. This follows stage_qemu_ga_into_target in
+# windows/payload/deployer/phase2-overlay.sh.
+stage_e2e_guest_agent() { # deploy-dir var-dir
+    local dep="$1" var="$2" src pdir lib ldso=""
+    src=$(command -v qemu-ga) || { mark "[WARN] no qemu-ga in the bootstrap"; return 1; }
+    pdir="$var/usrlocal/lib/bootsahi-qga"
+    rm -rf "$pdir"
+    install -D -m0755 "$src" "$pdir/qemu-ga"
+    while IFS= read -r lib; do
+        install -D -m0755 "$lib" "$pdir/${lib##*/}"
+        case "$lib" in */ld-linux*) ldso="${lib##*/}" ;; esac
+    done < <(dso_closure "$src")
+    if [ -z "$ldso" ] || ! "$pdir/$ldso" --library-path "$pdir" "$pdir/qemu-ga" --version >/dev/null 2>&1; then
+        mark "[WARN] the staged qemu-ga does not run with its own libraries"
+        rm -rf "$pdir"
+        return 1
+    fi
+    install -d -m0755 "$var/usrlocal/bin" "$dep/etc/systemd/system/multi-user.target.wants"
+    printf '#!/bin/sh\nexec /var/usrlocal/lib/bootsahi-qga/%s --library-path /var/usrlocal/lib/bootsahi-qga /var/usrlocal/lib/bootsahi-qga/qemu-ga "$@"\n' \
+        "$ldso" >"$var/usrlocal/bin/bootsahi-qemu-ga"
+    chmod 0755 "$var/usrlocal/bin/bootsahi-qemu-ga"
+    cat >"$dep/etc/systemd/system/bootsahi-qemu-ga.service" <<'UNIT'
+[Unit]
+Description=QEMU guest agent for the Escape Hatch VM E2E (staged by the bootstrap)
+ConditionPathExists=!/usr/bin/qemu-ga
+ConditionPathExists=/var/usrlocal/bin/bootsahi-qemu-ga
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStartPre=/bin/sh -c 'echo "bootsahi: starting the staged qemu-ga" > /dev/kmsg'
+ExecStart=/var/usrlocal/bin/bootsahi-qemu-ga --method=virtio-serial --path=/dev/virtio-ports/org.qemu.guest_agent.0
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    ln -sf ../bootsahi-qemu-ga.service \
+        "$dep/etc/systemd/system/multi-user.target.wants/bootsahi-qemu-ga.service"
+    mark "staged qemu-ga for the VM E2E"
+    return 0
+}
+
+# post_install runs after a good install, with the target mounted read-write.
+post_install() {
+    local stub uuid dev tmnt dirs
+    [ -f "$ESP_MNT/bootsahi/e2e" ] || return 0
+    stub="$ESP_MNT/bootsahi/stub_info.json"
+    uuid=$(jq -r '.partitions[]? | select(.role == "target") | .uuid' "$stub" 2>/dev/null | head -1)
+    dev=$(readlink -f "/dev/disk/by-partuuid/$uuid" 2>/dev/null || true)
+    [ -b "$dev" ] || { mark "[WARN] post-install: no target device"; return 1; }
+    tmnt="$RUN_DIR/target"
+    mkdir -p "$tmnt"
+    mount "$dev" "$tmnt" || { mark "[WARN] post-install: cannot mount $dev"; return 1; }
+    if dirs=$(deployment_dirs "$tmnt"); then
+        # shellcheck disable=SC2086
+        stage_e2e_guest_agent $dirs || true
+    else
+        mark "[WARN] post-install: no ostree deployment on $dev"
+    fi
+    umount "$tmnt" || true
+}
+
+main() {
+    local esp uuid dev rc
+    mark "start $(tr '\n' ' ' </usr/share/bootsahi/bootstrap-release 2>/dev/null)"
+
+    esp=$(cmdline_value bootsahi.esp || true)
+    case "$esp" in
+        PARTUUID=*) uuid="${esp#PARTUUID=}" ;;
+        *) mark "[FAIL] no bootsahi.esp=PARTUUID=... on the kernel command line"; return 1 ;;
+    esac
+    uuid=${uuid,,}
+    dev=""
+    for _ in $(seq 1 60); do
+        udevadm settle --timeout=5 >/dev/null 2>&1 || true
+        dev=$(readlink -f "/dev/disk/by-partuuid/$uuid" 2>/dev/null || true)
+        [ -b "$dev" ] && break
+        dev=""
+        sleep 1
+    done
+    [ -n "$dev" ] || { mark "[FAIL] TUNAESP (PARTUUID $uuid) did not appear"; return 1; }
+    mkdir -p "$ESP_MNT"
+    if ! mount -t vfat "$dev" "$ESP_MNT"; then
+        mark "[FAIL] cannot mount TUNAESP ($dev)"
+        return 1
+    fi
+    mark "TUNAESP is $dev"
+
+    # A guest agent in the initramfs, for the VM E2E: the harness can read the
+    # agent's log while the install runs.
+    if [ -f "$ESP_MNT/bootsahi/e2e" ] && [ -e /dev/virtio-ports/org.qemu.guest_agent.0 ]; then
+        qemu-ga --daemonize -m virtio-serial -p /dev/virtio-ports/org.qemu.guest_agent.0 2>/dev/null &&
+            mark "qemu-ga started in the initramfs"
+    fi
+
+    mark "agent start"
+    rc=0
+    BOOTSAHI_NO_REBOOT=1 /usr/libexec/bootsahi-agent || rc=$?
+    case "$rc" in
+        0)
+            mark "agent done: install complete"
+            post_install || true
+            mark "INSTALL-OK; restarting into the installed system"
+            force_reboot
+            ;;
+        2)
+            mark "agent done: nothing to do (exit 2)"
+            return 2
+            ;;
+        *)
+            mark "[FAIL] agent exit $rc"
+            tail -n 40 "$RUN_DIR/install.log" 2>/dev/null | while IFS= read -r line; do mark "log: $line"; done
+            return 1
+            ;;
+    esac
+}
+
+main "$@"

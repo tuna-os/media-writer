@@ -1,0 +1,106 @@
+name: Intel bootstrap (build and boot)
+
+# The x86_64 bootsahi bootstrap for Intel Macs (D4 on #141): build the kernel,
+# the initramfs and the GRUB that the app copies onto TUNAESP, then boot them in
+# QEMU on an Intel-Mac-shaped disk and install a real signed tunaOS image.
+# scripts/test-bootstrap-x86_64-boot.sh lists what the boot proves.
+#
+# Hosted ubuntu runners have /dev/kvm, as the Windows E2E uses. The build
+# artifact is the input of the Intel VM E2E (dockur/macos).
+
+on:
+  pull_request:
+    paths:
+      - "macos/bootstrap-x86_64/**"
+      - "macos/components/bootsahi-agent/**"
+      - "macos/bootstrap-image/fisherman.rev"
+      - "macos/scripts/build-bootstrap-x86_64.sh"
+      - "macos/scripts/test-bootstrap-x86_64-boot.sh"
+      - "macos/scripts/fisherman-rev.sh"
+      - ".github/workflows/macos-bootstrap-x86_64.yml"
+  push:
+    branches: [main]
+    paths:
+      - "macos/bootstrap-x86_64/**"
+      - "macos/components/bootsahi-agent/**"
+      - "macos/bootstrap-image/fisherman.rev"
+      - "macos/scripts/build-bootstrap-x86_64.sh"
+      - "macos/scripts/test-bootstrap-x86_64-boot.sh"
+      - "macos/scripts/fisherman-rev.sh"
+      - ".github/workflows/macos-bootstrap-x86_64.yml"
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "Signed tunaOS x86_64 image to install"
+        default: "ghcr.io/tuna-os/yellowfin:gnome"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: macos
+
+jobs:
+  build-and-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.0.0
+        with:
+          go-version: "1.27"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf grub-efi-amd64-bin \
+            grub-common dosfstools exfatprogs mtools gdisk jq shellcheck
+          ls -l /dev/kvm
+          sudo chmod 0666 /dev/kvm
+
+      - name: Reclaim disk (the image build and the install need room)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo mkdir -p /mnt/bootsahi && sudo chown "$USER" /mnt/bootsahi
+          df -h / /mnt
+
+      - uses: $/windows/.github/actions/podman-runtime
+
+      - name: shellcheck
+        run: shellcheck -S warning bootstrap-x86_64/dracut/95bootsahi/*.sh scripts/build-bootstrap-x86_64.sh scripts/test-bootstrap-x86_64-boot.sh
+
+      - name: Build the Intel bootstrap
+        run: ./scripts/build-bootstrap-x86_64.sh /mnt/bootsahi/tunaesp
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bootsahi-bootstrap-x86_64
+          path: /mnt/bootsahi/tunaesp
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Boot it on an Intel-Mac-shaped disk and install
+        env:
+          IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+        run: |
+          sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
+            /mnt/bootsahi/tunaesp /mnt/bootsahi/boot
+
+      - name: Keep the serial log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: bootsahi-bootstrap-x86_64-serial
+          path: /mnt/bootsahi/boot/serial.log
+          if-no-files-found: ignore
+          retention-days: 14
