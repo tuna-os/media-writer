@@ -166,7 +166,6 @@ final class SpacePlannerTests: XCTestCase {
                          PlannedPartition(role: .root, name: nil, bytes: 40 * gb)])
         XCTAssertEqual(command, ["/usr/sbin/diskutil", "apfs", "resizeContainer", "disk1", "100000000000B",
                                  "MS-DOS FAT32", "TUNAESP", "600000000B",
-                                 "ExFAT", "TUNABOX", "5000000000B",
-                                 "free", "%noformat%", "0"])
+                                 "ExFAT", "TUNABOX", "5000000000B"])
     }
 }

@@ -190,7 +190,8 @@ public enum SpacePlanner {
     }
 
     /// `diskutil apfs resizeContainer <c> <size> <format> <name> <size> ...`.
-    /// The root stays free space; the Intel install engine makes it.
+    /// The root stays free space after the triplets; the Intel install
+    /// engine makes it.
     public static func intelResizeCommand(container: String, newContainerBytes: Int64,
                                           partitions: [PlannedPartition]) -> [String] {
         var command = ["/usr/sbin/diskutil", "apfs", "resizeContainer", container, "\(newContainerBytes)B"]
@@ -201,7 +202,11 @@ public enum SpacePlanner {
             case .box:
                 command += ["ExFAT", partition.name ?? "TUNABOX", "\(partition.bytes)B"]
             case .root:
-                command += ["free", "%noformat%", "0"]
+                // No triplet: diskutil leaves what the triplets do not use as
+                // free space. It refuses a "free %noformat%" triplet here
+                // ("The %noformat% option is not supported for this
+                // operation", hosted macos-15-intel, PR #144).
+                break
             case .stub:
                 break
             }
