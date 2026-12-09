@@ -1,0 +1,11 @@
+{
+  "": {
+    "swift-dependencies": "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.build/master.swiftdeps"
+  },
+  "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.derived/runner.swift": {
+    "dependencies": "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.build/runner.d",
+    "object": "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.build/runner.swift.o",
+    "swiftmodule": "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.build/runner~partial.swiftmodule",
+    "swift-dependencies": "/src/.build/x86_64-unknown-linux-gnu/debug/MacMovePackageTests.build/runner.swiftdeps"
+  }
+}
