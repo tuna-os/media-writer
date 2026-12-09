@@ -110,7 +110,7 @@ stage_e2e_guest_agent() { # deploy-dir var-dir
     chmod 0755 "$var/usrlocal/bin/bootsahi-qemu-ga"
     cat >"$dep/etc/systemd/system/bootsahi-qemu-ga.service" <<'UNIT'
 [Unit]
-Description=QEMU guest agent for the Escape Hatch VM E2E (staged by the bootstrap)
+Description=QEMU guest agent for the Intel VM E2E (staged by the bootstrap)
 ConditionPathExists=!/usr/bin/qemu-ga
 ConditionPathExists=/var/usrlocal/bin/bootsahi-qemu-ga
 After=local-fs.target
