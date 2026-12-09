@@ -116,6 +116,23 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       T2, Apple silicon, virtual). The class comes from `SPiBridgeDataType`
       and `kern.hv_vmm_present`, never from `hw.model` alone. The app refuses
       a virtual Mac outside Drive mode.
+- [x] The space planner with a dry run. Copy-in is the default. Bridge mode
+      comes only when the space is too small (D2). macOS keeps 38 GB free.
+      If even bridge mode does not fit, the planner refuses and gives the
+      shortfall.
+- [x] The rehearsal on a disk image. The app runs the real
+      `diskutil apfs resizeContainer` with TUNAESP and TUNABOX on an APFS
+      image. A shrink refuses a container that is not on the named disk.
+- [x] Exporter v1 into the box, in the Windows layout with a
+      `source: macos` manifest (D3): the user folders, Firefox, Chrome
+      bookmarks and history, the fonts that the person added, the wallpaper
+      that the person added (D14), dark mode and accent, the current Wi-Fi
+      network (D8), the account details and the app bundle IDs.
+- [x] The Linux import job. It mounts the box image from each runner and
+      runs the wootc importers against it, with no change to them.
+- [ ] The UI. The first screen for each generation is in Drive mode
+      (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
+      the Apple steps with pictures are not done.
 
 ## Catalog currency contract
 
