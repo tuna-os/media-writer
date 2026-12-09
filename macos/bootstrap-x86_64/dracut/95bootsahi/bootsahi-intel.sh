@@ -141,8 +141,13 @@ UNIT
 # kernel forgets each other ESP partition of this disk (partx -d). This
 # changes the kernel's partition list only. The GPT on the disk stays the
 # same, and unhide_other_esps (or the next start) brings the partitions back.
-HIDDEN_ESPS=""
-HIDDEN_DISK=""
+#
+# This runs as the agent's pre-fisherman hook (BOOTSAHI_PRE_FISHERMAN_HOOK), not
+# before the agent starts: the agent's own type change (sgdisk, then partx -u)
+# makes the kernel read the table again and would bring the partitions back
+# (run 48311559167). The state lives in a file, because the hook is a separate
+# process.
+HIDDEN_STATE="$RUN_DIR/hidden-esps"
 hide_other_esps() { # tunaesp-device
     local esp="$1" base disk part num type
     base=$(basename "$(readlink -f "$esp")")
@@ -155,22 +160,22 @@ hide_other_esps() { # tunaesp-device
         [ "${type,,}" = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ] || continue
         num=$(cat "$part/partition")
         if partx -d --nr "$num" "/dev/$disk" 2>/dev/null; then
-            HIDDEN_ESPS="$HIDDEN_ESPS $num"
+            echo "$disk $num" >>"$HIDDEN_STATE"
             mark "hid the other ESP /dev/$(basename "$part") from the install (kernel view only)"
         else
             mark "[WARN] could not hide the other ESP /dev/$(basename "$part")"
         fi
     done
-    HIDDEN_DISK="$disk"
     udevadm settle >/dev/null 2>&1 || true
 }
 
 unhide_other_esps() {
-    local num
-    for num in $HIDDEN_ESPS; do
-        partx -a --nr "$num" "/dev/$HIDDEN_DISK" 2>/dev/null || true
-    done
-    HIDDEN_ESPS=""
+    local disk num
+    [ -f "$HIDDEN_STATE" ] || return 0
+    while read -r disk num; do
+        partx -a --nr "$num" "/dev/$disk" 2>/dev/null || true
+    done <"$HIDDEN_STATE"
+    rm -f "$HIDDEN_STATE"
 }
 
 # post_install runs after a good install, with the target mounted read-write.
@@ -226,10 +231,10 @@ main() {
             mark "qemu-ga started in the initramfs"
     fi
 
-    hide_other_esps "$dev"
     mark "agent start"
     rc=0
-    BOOTSAHI_NO_REBOOT=1 /usr/libexec/bootsahi-agent || rc=$?
+    BOOTSAHI_PRE_FISHERMAN_HOOK="/usr/libexec/bootsahi-intel hide-esps" \
+        BOOTSAHI_NO_REBOOT=1 /usr/libexec/bootsahi-agent || rc=$?
     unhide_other_esps
     # VM E2E only: keep the install log on TUNAESP for the harness. Never on
     # a real Mac, because the ESP is world-readable.
@@ -257,4 +262,9 @@ main() {
     esac
 }
 
+if [ "${1:-}" = hide-esps ]; then
+    mkdir -p "$RUN_DIR"
+    hide_other_esps "${2:?usage: hide-esps TUNAESP-DEVICE}"
+    exit 0
+fi
 main "$@"
