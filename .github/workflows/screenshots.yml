@@ -44,6 +44,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the collector
+        run: python3 -m pip install --quiet pytest && python3 -m pytest -q .github/scripts
+
       - name: Collect the newest screenshots from main
         env:
           GH_TOKEN: ${{ github.token }}
