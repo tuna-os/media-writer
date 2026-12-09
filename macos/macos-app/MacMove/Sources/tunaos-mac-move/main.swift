@@ -8,7 +8,8 @@ import MacMoveCore
 //   classify FILE                 a saved profile: eligibility
 //   plan FILE|--live --export-bytes N [--linux-bytes N]
 //                                 the space plan (a dry run: reads only)
-//   shrink --export-bytes N --whole-disk DISK [--linux-bytes N]
+//   shrink --export-bytes N --whole-disk DISK [--linux-bytes N] [--stub-info FILE]
+//                                 FILE gets stub_info.json (roles, PARTUUIDs)
 //                                 plan, then run the resize. CHANGES THE DISK.
 //                                 The container must be on DISK.
 //   measure REQUEST.json          sizes of the selected categories
@@ -49,6 +50,7 @@ struct Options {
     var wholeDisk: String?
     var box: String?
     var profileJSON: String?
+    var stubInfo: String?
 
     static func parse(_ arguments: [String]) -> Options {
         var options = Options()
@@ -66,6 +68,7 @@ struct Options {
             case "--whole-disk": options.wholeDisk = iterator.next()
             case "--box": options.box = iterator.next()
             case "--profile-json": options.profileJSON = iterator.next()
+            case "--stub-info": options.stubInfo = iterator.next()
             default: options.positional.append(arg)
             }
         }
@@ -155,6 +158,14 @@ case "shrink":
         .shrink(plan: plan, profile: profile, wholeDisk: wholeDisk, volume: options.volume)
     struct ShrinkOutput: Encodable { var plan: PlanReport; var shrink: ShrinkReport }
     printJSON(ShrinkOutput(plan: report, shrink: shrink))
+    if let path = options.stubInfo, let stub = shrink.stubInfo {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(stub),
+              FileManager.default.createFile(atPath: path, contents: data) else {
+            fail("cannot write \(path)")
+        }
+    }
     exit(shrink.outcome == .done ? 0 : 1)
 
 case "measure", "export":
