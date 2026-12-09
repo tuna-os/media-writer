@@ -11,7 +11,13 @@ import MacMoveCore
 //   shrink --export-bytes N --whole-disk DISK [--linux-bytes N]
 //                                 plan, then run the resize. CHANGES THE DISK.
 //                                 The container must be on DISK.
+//   measure REQUEST.json          sizes of the selected categories
+//   export REQUEST.json --box DIR [--profile-json FILE]
+//                                 write the moving box and tunaos-move.json
 //   raw DIR                       raw probe output, for fixtures
+//
+// REQUEST.json: {"home", "userName", "categories": [...], "look",
+// "identity", "wifi", "applicationFolders", "mode"} (ExportRequest below).
 //
 // --image-rehearsal accepts a container on a disk image (an external disk);
 // only mac-move-rehearsal.sh uses it.
@@ -41,6 +47,8 @@ struct Options {
     var exportBytes: Int64?
     var linuxBytes: Int64?
     var wholeDisk: String?
+    var box: String?
+    var profileJSON: String?
 
     static func parse(_ arguments: [String]) -> Options {
         var options = Options()
@@ -56,6 +64,8 @@ struct Options {
             case "--export-bytes": options.exportBytes = iterator.next().flatMap { Int64($0) }
             case "--linux-bytes": options.linuxBytes = iterator.next().flatMap { Int64($0) }
             case "--whole-disk": options.wholeDisk = iterator.next()
+            case "--box": options.box = iterator.next()
+            case "--profile-json": options.profileJSON = iterator.next()
             default: options.positional.append(arg)
             }
         }
@@ -95,6 +105,24 @@ func planReport(_ profile: MacProfile, _ options: Options) -> (PlanReport, Space
     }
 }
 
+/// The JSON form of ExportSource, for the CLI.
+struct ExportRequest: Decodable {
+    var home: String
+    var userName: String
+    var categories: [ExportCategory]
+    var look: LookSettings?
+    var identity: IdentitySettings?
+    var wifi: WifiNetwork?
+    var applicationFolders: [String]?
+    var mode: ImportMode?
+
+    var source: ExportSource {
+        ExportSource(home: URL(fileURLWithPath: home, isDirectory: true), userName: userName,
+                     categories: Set(categories), look: look, identity: identity, wifi: wifi,
+                     applicationFolders: (applicationFolders ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) })
+    }
+}
+
 let options = Options.parse(Array(CommandLine.arguments.dropFirst()))
 
 switch options.command {
@@ -129,6 +157,39 @@ case "shrink":
     printJSON(ShrinkOutput(plan: report, shrink: shrink))
     exit(shrink.outcome == .done ? 0 : 1)
 
+case "measure", "export":
+    guard options.positional.count == 1,
+          let data = FileManager.default.contents(atPath: options.positional[0]) else {
+        fail("usage: \(options.command) REQUEST.json")
+    }
+    let request: ExportRequest
+    do { request = try JSONDecoder().decode(ExportRequest.self, from: data) } catch { fail("bad request: \(error)") }
+    let exporter = BoxExporter()
+    if options.command == "measure" {
+        let totals = exporter.measure(request.source)
+        printJSON(Dictionary(uniqueKeysWithValues: totals.map { ($0.key.rawValue, $0.value) }))
+        exit(0)
+    }
+    guard let box = options.box else { fail("export needs --box DIR") }
+    var profile: MacProfile?
+    if let path = options.profileJSON {
+        guard let data = FileManager.default.contents(atPath: path) else { fail("cannot read \(path)") }
+        struct Wrapped: Decodable { var profile: MacProfile }
+        profile = (try? JSONDecoder().decode(Wrapped.self, from: data))?.profile ?? (try? MacProfile.decode(data))
+    }
+    do {
+        let manifest = try exporter.export(request.source, to: URL(fileURLWithPath: box, isDirectory: true),
+                                           mode: request.mode, profile: profile)
+        struct ExportSummary: Encodable {
+            var totals: [String: BoxManifest.Total]
+            var files: Int
+            var skipped: [BoxManifest.Skipped]
+        }
+        printJSON(ExportSummary(totals: manifest.totals, files: manifest.files.count, skipped: manifest.skipped))
+    } catch {
+        fail("export failed: \(error)")
+    }
+
 case "raw":
     guard options.positional.count == 1 else { fail("usage: raw DIR") }
     let directory = URL(fileURLWithPath: options.positional[0], isDirectory: true)
@@ -157,5 +218,5 @@ case "raw":
     printJSON(Raw(statuses: statuses, sysctl: values))
 
 default:
-    fail("usage: tunaos-mac-move profile|classify|plan|shrink|raw [options]")
+    fail("usage: tunaos-mac-move profile|classify|plan|shrink|measure|export|raw [options]")
 }
