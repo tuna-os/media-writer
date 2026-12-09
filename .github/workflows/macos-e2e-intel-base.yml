@@ -137,3 +137,4 @@ jobs:
             /var/tmp/macbase/base.json
             /var/tmp/macbase/serial.log
             /var/tmp/macbase/screens/
+            /var/tmp/macbase/installstate/
