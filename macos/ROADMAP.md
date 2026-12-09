@@ -120,6 +120,9 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       comes only when the space is too small (D2). macOS keeps 38 GB free.
       If even bridge mode does not fit, the planner refuses and gives the
       shortfall.
+- [x] The rehearsal on a disk image. The app runs the real
+      `diskutil apfs resizeContainer` with TUNAESP and TUNABOX on an APFS
+      image. A shrink refuses a container that is not on the named disk.
 
 ## Catalog currency contract
 
