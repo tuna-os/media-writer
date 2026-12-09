@@ -463,8 +463,11 @@ def run(args, session: Session) -> str:
 
     def offer_row(node) -> bool:
         return any(
-            name_of(child) in (offer.subtitle, f"{offer.subtitle}\n{offer.description}")
+            # The label is the subtitle, then the description, then (for a
+            # named edition) "Code name: X": match on the leading subtitle.
+            name_of(child).startswith(offer.subtitle)
             for child in walk(node, showing_only=False)
+            if role_of(child) == "label"
         )
 
     target = person.tab_to(
