@@ -19,6 +19,8 @@ import MacMoveCore
 // REQUEST.json: {"home", "userName", "categories": [...], "look",
 // "identity", "wifi", "applicationFolders", "mode"} (ExportRequest below).
 //
+// --image-rehearsal accepts a container on a disk image (an external disk);
+// only mac-move-rehearsal.sh uses it.
 // Options for all: --drive-mode (accept a virtual Mac), --volume PATH (the
 // volume whose container to read; "/" by default, a disk image in the
 // rehearsal).
@@ -40,6 +42,7 @@ struct Options {
     var command = ""
     var positional: [String] = []
     var driveMode = false
+    var imageRehearsal = false
     var volume = "/"
     var exportBytes: Int64?
     var linuxBytes: Int64?
@@ -54,6 +57,7 @@ struct Options {
         while let arg = iterator.next() {
             switch arg {
             case "--drive-mode": options.driveMode = true
+            case "--image-rehearsal": options.imageRehearsal = true
             case "--volume":
                 guard let path = iterator.next() else { fail("--volume needs a path") }
                 options.volume = path
@@ -91,7 +95,8 @@ func loadProfile(_ source: String, volume: String) -> MacProfile {
 func planReport(_ profile: MacProfile, _ options: Options) -> (PlanReport, SpacePlan?) {
     guard let exportBytes = options.exportBytes else { fail("--export-bytes N is required") }
     let request = PlanRequest(exportBytes: exportBytes, linuxSpaceBytes: options.linuxBytes)
-    switch SpacePlanner.plan(profile, request, driveMode: options.driveMode) {
+    switch SpacePlanner.plan(profile, request, driveMode: options.driveMode,
+                             imageRehearsal: options.imageRehearsal) {
     case .plan(let plan):
         return (PlanReport(request: request, decision: "plan", plan: plan, limits: profile.disk.resizeLimits), plan)
     case .refused(let refusal):
@@ -124,13 +129,15 @@ switch options.command {
 case "profile":
     let profile = MacProfileCollector.live(volume: options.volume).collect()
     printJSON(ProfileReport(profile: profile,
-                            eligibility: MoveEligibility.evaluate(profile, driveMode: options.driveMode)))
+                            eligibility: MoveEligibility.evaluate(profile, driveMode: options.driveMode,
+                                                                 imageRehearsal: options.imageRehearsal)))
 
 case "classify":
     guard options.positional.count == 1 else { fail("usage: classify FILE [--drive-mode]") }
     let profile = loadProfile(options.positional[0], volume: options.volume)
     printJSON(ProfileReport(profile: profile,
-                            eligibility: MoveEligibility.evaluate(profile, driveMode: options.driveMode)))
+                            eligibility: MoveEligibility.evaluate(profile, driveMode: options.driveMode,
+                                                                 imageRehearsal: options.imageRehearsal)))
 
 case "plan":
     guard options.positional.count == 1 else { fail("usage: plan FILE|--live --export-bytes N") }
