@@ -178,6 +178,19 @@ unhide_other_esps() {
     rm -f "$HIDDEN_STATE"
 }
 
+# serial_console_for_e2e adds a serial console to the installed system's boot
+# entries, VM E2E only. The installed kernel prints to the screen alone, and
+# the VM has no screen, so a system that fails to start was silent in CI
+# (run 48342080378: 15 minutes of nothing after the reboot).
+serial_console_for_e2e() { # target-mount
+    local conf n=0
+    while IFS= read -r conf; do
+        grep -q 'console=ttyS0' "$conf" && continue
+        sed -i '/^options /s/$/ console=ttyS0,115200 systemd.journald.forward_to_console=1/' "$conf" && n=$((n + 1))
+    done < <(find "$1/boot" -maxdepth 3 -path '*/loader*/entries/*.conf' -type f 2>/dev/null)
+    mark "serial console added to $n boot entries (VM E2E)"
+}
+
 # post_install runs after a good install, with the target mounted read-write.
 post_install() {
     local stub uuid dev tmnt dirs
@@ -189,6 +202,7 @@ post_install() {
     tmnt="$RUN_DIR/target"
     mkdir -p "$tmnt"
     mount "$dev" "$tmnt" || { mark "[WARN] post-install: cannot mount $dev"; return 1; }
+    serial_console_for_e2e "$tmnt"
     if dirs=$(deployment_dirs "$tmnt"); then
         # shellcheck disable=SC2086
         stage_e2e_guest_agent $dirs || true
