@@ -10,13 +10,14 @@
 #   E2E_DIR         macos/tests/e2e-intel
 #   MAC_VERSION     dockur VERSION (15, 13, ...)
 #   MAC_MODEL       dockur MODEL (default iMacPro1,1, dockur's own default)
-#   MAC_DISK_SIZE   dockur DISK_SIZE (default 80G)
+#   MAC_DISK_SIZE   dockur DISK_SIZE (default 128G: the 38 GB macOS floor, macOS itself,
+#                   TUNAESP, TUNABOX and a 30 GB Linux root must all fit)
 #   MAC_RAM_SIZE    dockur RAM_SIZE (default 10G)
 #   MAC_STORAGE     host folder for /storage
 #   MAC_CONTAINER   container name (default escape-hatch-macos)
 
 : "${MAC_MODEL:=iMacPro1,1}"
-: "${MAC_DISK_SIZE:=80G}"
+: "${MAC_DISK_SIZE:=128G}"
 : "${MAC_RAM_SIZE:=10G}"
 : "${MAC_CONTAINER:=escape-hatch-macos}"
 : "${MAC_SSH_PORT:=2222}"
