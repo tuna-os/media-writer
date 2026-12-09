@@ -160,6 +160,7 @@ qemu-system-x86_64 "${accel[@]}" -machine q35 -smp 4 -m 8G \
 	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
 	-chardev socket,id=qga0,path="$QGA_SOCK",server=on,wait=off \
 	-device virtio-serial -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
+	-monitor unix:"$WORK/monitor.sock",server=on,wait=off \
 	-serial file:"$SERIAL" -display none &
 QEMU_PID=$!
 
@@ -192,6 +193,16 @@ fi
 # ── 4. The installed system ─────────────────────────────────────────────────
 echo "==> Waiting for the installed system's guest agent (${BOOT_TIMEOUT}s)"
 qx() { timeout 120 python3 "$QGA" --socket "$QGA_SOCK" --exec-timeout 60 exec "$@"; }
+# The installed system writes nothing to the serial port (its kernel command
+# line has no console=ttyS0), so keep pictures of the screen as evidence.
+shot() { # name
+	python3 -I - "$WORK/monitor.sock" "$WORK/screen-$1.ppm" <<'PY2' || true
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(("screendump " + sys.argv[2] + "\n").encode()); time.sleep(2); s.close()
+PY2
+}
+shots=0
 deadline=$((SECONDS + BOOT_TIMEOUT))
 up=0
 while [ "$SECONDS" -lt "$deadline" ]; do
@@ -201,6 +212,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 		uuid=$(qx /usr/sbin/blkid -s PARTUUID -o value "$(printf '%s' "$src" | sed 's/\[.*//' | tr -d '\n')" 2>/dev/null | tr -d '\n' || true)
 		if [ "${uuid,,}" = "${ROOT_UUID,,}" ]; then up=1; break; fi
 	fi
+	shots=$((shots + 1)); [ $((shots % 8)) -eq 1 ] && shot "boot-$shots"
 	sleep 15
 done
 check "installed system answers over QGA with / on TUNAROOT" 1 "$up"

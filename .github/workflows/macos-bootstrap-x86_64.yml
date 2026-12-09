@@ -105,5 +105,6 @@ jobs:
             /mnt/bootsahi/boot/serial.log
             /mnt/bootsahi/boot/install.log
             /mnt/bootsahi/boot/lsblk.txt
+            /mnt/bootsahi/boot/screen-*.ppm
           if-no-files-found: ignore
           retention-days: 14
