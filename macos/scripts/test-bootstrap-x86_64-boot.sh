@@ -4,9 +4,9 @@
 # installed system starts.
 #
 # No macOS here: the disk has the layout that the Mac app makes (Apple ESP,
-# APFS stand-in, TUNAESP, TUNABOX, TUNAROOT, the last three as basic data). A
-# small "firmware" disk starts TUNAESP/EFI/BOOT/BOOTX64.EFI (found by its files), which
-# is what the Mac firmware or OpenCore does after bless. The VM has the Apple
+# APFS stand-in, TUNAESP, TUNABOX, TUNAROOT, the last three as basic data). OVMF
+# starts TUNAESP/EFI/BOOT/BOOTX64.EFI, as the Mac firmware or OpenCore does
+# after bless. The VM has the Apple
 # SMBIOS vendor, so the agent's Intel hardware check runs for real.
 #
 # Proves (each one a check below):
@@ -123,22 +123,12 @@ BOX_BEFORE=$(hash_of "${LOOP}p4" 1024)
 losetup -d "$LOOP"
 LOOP=""
 
-# ── 2. The "firmware" disk: start the loader on TUNAESP ──────────────────
-echo "==> Building the firmware stand-in (GRUB chainloads TUNAESP by its bootstrap files)"
-cat >"$WORK/fw-grub.cfg" <<EOF
-set timeout=0
-search --no-floppy --file --set=tuna /bootsahi/vmlinuz
-chainloader (\$tuna)/EFI/BOOT/BOOTX64.EFI
-boot
-EOF
-grub-mkstandalone --format=x86_64-efi --output="$WORK/fw-BOOTX64.EFI" \
-	--modules="part_gpt fat search search_fs_file chain" --locales="" --fonts="" \
-	"boot/grub/grub.cfg=$WORK/fw-grub.cfg"
-rm -f "$WORK/fw.img"
-truncate -s 64M "$WORK/fw.img"
-mkfs.vfat -F 32 -n FW "$WORK/fw.img" >/dev/null
-mmd -i "$WORK/fw.img" ::/EFI ::/EFI/BOOT
-mcopy -i "$WORK/fw.img" "$WORK/fw-BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+# ── 2. Firmware: OVMF starts EFI/BOOT/BOOTX64.EFI from the disk ───────────
+# Apple's ESP has no BOOTX64.EFI, so OVMF takes the one on TUNAESP, as the Mac
+# firmware or OpenCore does after bless. Before the install that is the
+# bootstrap GRUB; after it, the shim that bootupd put there. (A GRUB that
+# chainloaded TUNAESP stood in here before: shim started that way hung with
+# a blank screen, run 48360769227.)
 
 OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd
 [ -f "$OVMF_CODE" ] || OVMF_CODE=/usr/share/OVMF/OVMF_CODE.fd
@@ -155,8 +145,7 @@ qemu-system-x86_64 "${accel[@]}" -machine q35 -smp 4 -m 8G \
 	-smbios "type=1,manufacturer=Apple Inc.,product=iMacPro1,,1" \
 	-drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
 	-drive if=pflash,format=raw,file="$WORK/OVMF_VARS.fd" \
-	-drive file="$WORK/fw.img",format=raw,if=none,id=fw -device virtio-blk-pci,drive=fw,bootindex=0 \
-	-drive file="$DISK",format=raw,if=none,id=mac,cache=unsafe -device virtio-blk-pci,drive=mac,bootindex=1 \
+	-drive file="$DISK",format=raw,if=none,id=mac,cache=unsafe -device virtio-blk-pci,drive=mac,bootindex=0 \
 	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
 	-chardev socket,id=qga0,path="$QGA_SOCK",server=on,wait=off \
 	-device virtio-serial -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
