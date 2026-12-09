@@ -7,6 +7,9 @@ final class BoxExporterTests: XCTestCase {
     var root: URL!
     var home: URL!
     var box: URL!
+    /// The home is on a case-sensitive file system (Linux), so it can hold
+    /// both Case.txt and case.txt. APFS on macOS usually cannot.
+    var caseSensitive = false
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("boxexporter-\(UUID().uuidString)")
@@ -16,7 +19,8 @@ final class BoxExporterTests: XCTestCase {
         try write("Documents/taxes.txt", "tax-return")
         try write("Documents/Work/plan.md", "the plan")
         try write("Documents/Case.txt", "upper")
-        try write("Documents/case.txt", "lower")
+        caseSensitive = !FileManager.default.fileExists(atPath: home.appendingPathComponent("Documents/case.txt").path)
+        if caseSensitive { try write("Documents/case.txt", "lower") }
         try write("Documents/a:b.txt", "colon")
         try write("Documents/.DS_Store", "finder")
         try write("Movies/clip.mov", "movie")
@@ -114,7 +118,9 @@ final class BoxExporterTests: XCTestCase {
             manifest.skipped.first { $0.source.hasSuffix(suffix) }?.reason
         }
         XCTAssertEqual(reason("Documents/a:b.txt"), .nameNotValid)
-        XCTAssertEqual(reason("Documents/case.txt"), .nameCollision, "Case.txt sorts first and wins")
+        if caseSensitive {
+            XCTAssertEqual(reason("Documents/case.txt"), .nameCollision, "Case.txt sorts first and wins")
+        }
         XCTAssertEqual(reason("Downloads/link"), .symbolicLink, "\(manifest.skipped)")
         XCTAssertEqual(reason("Photos Library.photoslibrary"), .photosLibrary)
         XCTAssertEqual(try boxText("Users/mover/Documents/Case.txt"), "upper")
