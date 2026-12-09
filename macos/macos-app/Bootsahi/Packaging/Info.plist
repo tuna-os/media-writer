@@ -5,9 +5,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleName</key>
-	<string>TunaOS Media Writer</string>
+	<string>Escape Hatch</string>
 	<key>CFBundleDisplayName</key>
-	<string>TunaOS Media Writer</string>
+	<string>Escape Hatch</string>
 	<key>CFBundleIdentifier</key>
 	<string>org.tunaos.MediaWriter</string>
 	<!-- The Swift product keeps its name; only what the user sees changes. -->

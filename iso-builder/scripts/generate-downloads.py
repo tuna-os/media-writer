@@ -4,7 +4,7 @@
 Read at deploy time so the page never carries a hand-copied list. `prebuilt`
 stays in the schema and is always empty: R2 holds no ISOs, and the page builds
 each one from its GHCR image or hands it to Media Writer.
-  - TunaOS Media Writer: the newest non-draft, non-prerelease GitHub release
+  - Escape Hatch: the newest non-draft, non-prerelease GitHub release
     tagged media-writer-v*, keyed by platform. tuna-os/media-writer is asked
     first; until it has published one, the releases tuna-os/iso-builder made
     before the move are used, so the page never loses its app route.

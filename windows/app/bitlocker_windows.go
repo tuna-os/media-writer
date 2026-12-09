@@ -74,30 +74,25 @@ func writeBitLockerKey(key string) error {
 
 // bitlockerState classifies a volume's encryption using
 // Get-BitLockerVolume: "off" | "on" | "encrypting" | "decrypting".
-// Falls back to manage-bde parsing when the cmdlet is unavailable.
+// classifyBitLockerVolume holds the rule. Falls back to manage-bde parsing
+// when the cmdlet is unavailable.
 func bitlockerState(vol string) string {
 	out, err := runPowerShellOutput(fmt.Sprintf(
-		`$v = Get-BitLockerVolume -MountPoint '%s' -ErrorAction SilentlyContinue; `+
-			`if (-not $v) { 'off' } `+
-			`elseif ($v.VolumeStatus -eq 'EncryptionInProgress') { 'encrypting' } `+
-			`elseif ($v.VolumeStatus -eq 'DecryptionInProgress') { 'decrypting' } `+
-			`elseif ($v.ProtectionStatus -eq 'On') { 'on' } `+
-			`else { 'off' }`, vol))
+		`if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) { 'no-cmdlet'; exit 0 }; `+
+			`$v = Get-BitLockerVolume -MountPoint '%s' -ErrorAction SilentlyContinue; `+
+			`if (-not $v) { 'none' } else { '{0}|{1}' -f $v.VolumeStatus, $v.ProtectionStatus }`, vol))
 	if err == nil {
-		if s := strings.TrimSpace(out); s != "" {
-			return s
+		switch s := strings.TrimSpace(out); s {
+		case "none":
+			return "off"
+		case "no-cmdlet", "":
+		default:
+			if status, protection, ok := strings.Cut(s, "|"); ok {
+				return classifyBitLockerVolume(status, protection)
+			}
 		}
 	}
 	// Fallback: manage-bde text.
 	mb, _ := runCmd("manage-bde", "-status", vol)
-	switch {
-	case strings.Contains(mb, "Encryption in Progress"):
-		return "encrypting"
-	case strings.Contains(mb, "Decryption in Progress"):
-		return "decrypting"
-	case strings.Contains(mb, "Protection On"):
-		return "on"
-	default:
-		return "off"
-	}
+	return classifyManageBdeStatus(mb)
 }

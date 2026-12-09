@@ -108,6 +108,11 @@ FIRMWARE_DB="${WOOTC_E2E_FIRMWARE_DB:-}"
 GUI_FRONTEND="${WOOTC_E2E_GUI_FRONTEND:-native}"
 GUI_FRONTEND_EXPLICIT="${WOOTC_E2E_GUI_FRONTEND:+1}"
 OFFLINE=false
+# "Replace Windows" stage 1 proof (media-writer#35): see linux_room_made_check.
+REPLACE_WINDOWS=false
+[ "${WOOTC_E2E_REPLACE_WINDOWS:-0}" = 1 ] && REPLACE_WINDOWS=true
+# "Remove Windows" stage 4 (media-writer#35): see lib/remove-windows.sh.
+REMOVE_WINDOWS=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -116,6 +121,8 @@ for arg in "$@"; do
         --phase3)       RUN_PHASE3=true ;;   # rung-3: graduate to a native disk
         --gui-install)  GUI_INSTALL=true ;;  # arm via the REAL native shell
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
+        --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
+        --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -136,6 +143,35 @@ IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
 # target and aborted immediately after the safe status probe. 64G: fisherman
 # refuses a disk under 50 GiB (disk_too_small), and a 40G spare failed probe
 # 44807218628 that way after the whole image pull.
+# "Replace Windows" (media-writer#35, stage 1). The drive directive sets
+# replaceWindows, so the engine shrinks C: and leaves the two Linux partitions
+# through the same plan check as a person's choice. The proof needs:
+#   - the GUI path: only the engine makes the room, never setup-wootc.ps1;
+#   - a full Windows install on a larger sparse disk: the engine needs room
+#     plus root.disk plus working space plus 15 GiB for Windows on C:, about
+#     100 GiB for the 30 GB directive disk, and a restored 80G base image
+#     keeps its small C: even when the disk grows;
+#   - the uninstall stage, which gives the space back (-remove-partition).
+if [ "$REMOVE_WINDOWS" = true ] && [ "$REPLACE_WINDOWS" != true ]; then
+    echo "[FAIL] --remove-windows needs --replace-windows: stage 4 removes the Windows of stage 3" >&2
+    exit 2
+fi
+if [ "$REPLACE_WINDOWS" = true ]; then
+    if [ "$GUI_INSTALL" != true ]; then
+        echo "[FAIL] --replace-windows needs --gui-install: only the engine makes the room" >&2
+        exit 2
+    fi
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        echo "[FAIL] --replace-windows needs a full Windows install, not a restored base image" >&2
+        exit 2
+    fi
+    export WOOTC_E2E_REPLACE_WINDOWS=1 WOOTC_E2E_UNINSTALL=1
+    # After stage 4 there is no Windows to uninstall from.
+    if [ "$REMOVE_WINDOWS" = true ]; then export WOOTC_E2E_UNINSTALL=0; fi
+    # The migration suite stays advisory here: see migration_record.
+    export WOOTC_E2E_MIGRATION_ADVISORY=1
+    export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
+fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
     # Only phase3 wants a second disk. See compose.yml: dockur keys off the
@@ -232,6 +268,20 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # would read exactly like an elevated-shell one.
     if [ "$GUI_FRONTEND" = native ] && [ "$NATIVE_UNELEVATED" = 1 ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,native-shell-unelevated,native-engine-elevated"
+    fi
+    # The "Replace Windows" proof must observe both halves, or a run that
+    # skipped them would read as green.
+    # Stage 3 rides on the same run: the move into the partitions, the way
+    # back, the native boot and the refused give-back (linux-graduation.sh).
+    if [ "$REPLACE_WINDOWS" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-made"
+        RESULT_REQUIRED="$RESULT_REQUIRED,linux-graduated,linux-graduated-windows-return,linux-native-boot,linux-room-kept,linux-uninstall-kept"
+        # Stage 4 ends in Linux: no give-back, but the removal's own proof.
+        if [ "$REMOVE_WINDOWS" = true ]; then
+            RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
+        else
+            RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
+        fi
     fi
 fi
 # The BitLocker cell boots Phase 2 twice: the bridge unlocks C: on every boot,
@@ -659,6 +709,10 @@ source "$SCRIPT_DIR/lib/gui-session.sh"
 source "$SCRIPT_DIR/lib/mok.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh
 source "$SCRIPT_DIR/lib/phase2-second-boot.sh"
+# shellcheck source=tests/e2e/lib/linux-graduation.sh
+source "$SCRIPT_DIR/lib/linux-graduation.sh"
+# shellcheck source=tests/e2e/lib/remove-windows.sh
+source "$SCRIPT_DIR/lib/remove-windows.sh"
 # shellcheck source=tests/e2e/lib/phase2-units.sh
 source "$SCRIPT_DIR/lib/phase2-units.sh"
 
@@ -702,107 +756,16 @@ bitlocker_documents_second_boot() {
 }
 wootc_gui_configure "$SCRIPT_DIR" qga_powershell qga_windows_probe qga_restart_windows
 
-# Observe actual Wails-rendered DOM after the installed Linux boot returns.
-# Expected facts come from the live Linux observer, never from a UI model.
-verify_installed_boot_gui() {
-    local directive receipt deadline launch_file
-    directive="$ARTIFACT_DIR/control-panel-ui-directive.json"
-    receipt="$ARTIFACT_DIR/control-panel-ui-state.json"
-    launch_file="$ARTIFACT_DIR/launch-control-panel-proof.ps1"
-    qga_windows_probe || { fail "Control-panel UI proof requires positive Windows identity"; return 1; }
-    # The app binds every report to schemaVersion, runId and a 32-hex
-    # directiveId (app/e2e_drive_receipt.go); the nonce scopes the UI receipt.
-    local directive_id
-    directive_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)') || { fail "Control-panel proof: no directive ID"; return 1; }
-    jq -e --arg run "$RUN_ID" --arg id "$directive_id" --arg nonce "$RUN_ID-ui-$RANDOM-$RANDOM" '
-      .current as $c | {schemaVersion:1,runId:$run,directiveId:$id,action:"verify-installed-boot",nonce:$nonce,
-        expected:{kernel:$c.kernel,sourceImageRef:$c.image.sourceRef,
-          boundFolders:$c.bridge.boundFolders,matchedUsers:$c.bridge.matchedUsers}} |
-      select((.expected.kernel|type)=="string" and (.expected.kernel|length)>0 and
-        (.expected.sourceImageRef|type)=="string" and (.expected.sourceImageRef|length)>0 and
-        (.expected.boundFolders|type)=="number" and (.expected.matchedUsers|type)=="number")
-    ' "$FIRSTBOOT_RECORD_FILE" > "$directive" || { fail "Independent first-boot UI facts unavailable"; return 1; }
-    # Every exit below names its cause: a bare `return 1` here once ended a
-    # run with no [FAIL] line at all (E2E 39961283836, failureCount 0).
-    gui_prepare_account || { fail "Control-panel proof: the Windows UI fixture account could not be prepared"; return 1; }
-    if [ "$GUI_ACCOUNT_RESTART" = true ]; then
-        # One observed restart: boot baseline, a single request, then a new
-        # boot (qga_restart_windows). A bare shutdown plus qga_wait_reboot
-        # has no baseline and is refused (E2E 39931657846).
-        qga_restart_windows "Windows UI fixture account repair" 600 || { fail "Control-panel proof: the account-repair restart was not observed"; return 1; }
-        qga_wait_windows 120 || { fail "Control-panel proof: Windows did not answer after the account-repair restart"; return 1; }
-    fi
-    gui_wait_interactive_session || { fail "Control-panel proof: no interactive Windows session"; return 1; }
-    # PS5.1 consumes only BOM/CRLF fixture scripts. Stage after Windows identity.
-    printf '\xEF\xBB\xBF' > "$launch_file"
-    sed 's/$/\r/' "$SCRIPT_DIR/launch-control-panel-proof.ps1" >> "$launch_file"
-    $DOCKER cp "$launch_file" "$CONTAINER_NAME:/tmp/control-proof.ps1" &&
-        qga_call write /tmp/control-proof.ps1 'C:\OEM\launch-control-panel-proof.ps1' ||
-        { fail "Control-panel proof: could not stage the launch script in the guest"; return 1; }
-    qga_powershell '& C:\OEM\launch-control-panel-proof.ps1' > "$ARTIFACT_DIR/control-panel-ui-launch.log" 2>&1 || {
-        fail "Actual Windows control-panel launch failed (see launch evidence)"; return 1;
-    }
-    # Readiness is e2e-ready.json, which the drive loop writes once the app
-    # renders with no directive. e2e-drive-state.json is written only for a
-    # bound directive (#474), so waiting for it before the directive always
-    # timed out (E2E 39961283836 waited its full 90 s for it).
-    deadline=$(deadline_in 90)
-    while ! past_deadline "$deadline"; do
-        if qga_read 'C:\wootc\e2e-ready.json' > /dev/null 2>&1; then break; fi
-        sleep 3
-    done
-    qga_read 'C:\wootc\e2e-ready.json' > /dev/null 2>&1 || {
-        fail "Control-panel proof: wootc.exe did not render within 90 s — e2e-ready.json never appeared"; return 1;
-    }
-    # Remove the launch task and prove exactly one control panel before any
-    # directive exists, with the GUI install launch's markers
-    # (gui_single_instance_proven): absence from a successful task listing,
-    # and one wootc.exe after a settle.
-    local proof_single
-    # shellcheck disable=SC2016
-    proof_single=$(qga_powershell '$ErrorActionPreference = "SilentlyContinue"
-cmd.exe /d /c "schtasks.exe /Delete /TN wootc-control-proof /F >NUL 2>&1" | Out-Null
-cmd.exe /d /c "schtasks.exe /Query /TN wootc-control-proof >NUL 2>&1" | Out-Null
-$named = $LASTEXITCODE
-$tasks = @(schtasks.exe /Query /FO CSV /NH 2>$null)
-$listed = $LASTEXITCODE
-if ($named -eq 0) { Write-Output "TASK-STILL-PRESENT: wootc-control-proof answers /Query after its delete" }
-elseif ($listed -ne 0) { Write-Output ("TASK-STATE-UNKNOWN: schtasks /Query rc=" + $listed) }
-elseif (@($tasks | Where-Object { $_ -match "^.\\wootc-control-proof.," }).Count -gt 0) { Write-Output "TASK-STILL-PRESENT: wootc-control-proof survived its delete" }
-else { Write-Output "task-absent: wootc-control-proof" }
-Start-Sleep -Seconds 4
-$procs = @(Get-Process -Name wootc -ErrorAction SilentlyContinue)
-if ($procs.Count -ne 1) { Write-Output ("SINGLE-INSTANCE-UNPROVEN: " + $procs.Count + " wootc.exe running") }
-else { Write-Output "single-instance: 1 wootc.exe" }' 2>&1) || true
-    printf '%s\n' "$proof_single" >> "$ARTIFACT_DIR/control-panel-ui-launch.log"
-    if ! gui_single_instance_proven "$proof_single" wootc.exe wootc-control-proof; then
-        fail "Control-panel proof: cannot prove one control panel and no launch task ($(printf '%s' "$proof_single" | tr -d '\r' | tr '\n' ' '))"
-        return 1
-    fi
-    $DOCKER cp "$directive" "$CONTAINER_NAME:/tmp/control-proof-directive.json" &&
-        qga_call write /tmp/control-proof-directive.json 'C:\wootc\e2e-drive.json' ||
-        { fail "Control-panel proof: could not write the UI directive"; return 1; }
-    deadline=$(deadline_in 120)
-    while ! past_deadline "$deadline"; do
-        if qga_read 'C:\wootc\e2e-drive-state.json' > "$receipt" 2>/dev/null &&
-            python3 "$SCRIPT_DIR/verify-control-panel-receipt.py" "$directive" "$receipt" 2> "$ARTIFACT_DIR/control-panel-ui-check.stderr"; then
-            # Fresh framebuffer is accompanying evidence, never the verdict.
-            if ! { $DOCKER exec "$CONTAINER_NAME" rm -f /tmp/snap.ppm /tmp/wootc-screen.png &&
-                   $DOCKER cp "$SCRIPT_DIR/screenshot.py" "$CONTAINER_NAME:/tmp/control-proof-screenshot.py" &&
-                   timeout 30 $DOCKER exec "$CONTAINER_NAME" python3 /tmp/control-proof-screenshot.py &&
-                   $DOCKER cp "$CONTAINER_NAME:/tmp/wootc-screen.png" "$ARTIFACT_DIR/control-panel-ui.png" &&
-                   $DOCKER cp "$CONTAINER_NAME:/tmp/snap.ppm" "$ARTIFACT_DIR/control-panel-ui.ppm"; }; then
-                fail "Control-panel proof: the receipt passed but its framebuffer could not be captured"
-                return 1
-            fi
-            pass "Actual Windows control panel renders this boot's kernel, source image and bridge counts"
-            return 0
-        fi
-        sleep 3
-    done
-    fail "Windows control panel did not render this boot's observed facts with a current-run receipt"
-    return 1
-}
+# The OEM cell checks the first-boot summary in the native shell that the
+# production setup installs; the Wails control panel is gone (#817).
+# The native GUI cell sourced gui-native.sh above; the OEM cell needs only
+# its bundle path. Sourcing it twice would reset its proof state.
+if ! declare -F gui_native_bundle_ps > /dev/null; then
+    # shellcheck source=tests/e2e/lib/gui-native.sh
+    source "$SCRIPT_DIR/lib/gui-native.sh"
+fi
+# shellcheck source=tests/e2e/lib/oem-native-summary.sh
+source "$SCRIPT_DIR/lib/oem-native-summary.sh"
 
 # Which drive holds the guest's \wootc tree. NOT always C:.
 #
@@ -1547,6 +1510,10 @@ if [ -n "$NATIVE_SETUP_ASSET" ]; then
     [ -s "$setup_source" ] || { fail "Native setup asset missing: $setup_source"; exit 1; }
     cp "$setup_source" "$OEM_PAYLOAD/$NATIVE_SETUP_ASSET"
     info "Native setup asset staged for OEM setup: $NATIVE_SETUP_ASSET ($NATIVE_SETUP_BRAND)"
+    # The OEM cell observes its first-boot summary in this setup's shell.
+    if [ "$GUI_FRONTEND" != native ]; then
+        oem_native_package_identity || exit 1
+    fi
 fi
 # Convert to CRLF line endings: PowerShell 5.1 on Windows misparses LF-only
 # files (Get-Content -Raw and the internal script parser both corrupt them).
@@ -1936,6 +1903,13 @@ heal_image_name_from_downloaded_iso() {
     info "  image: $derived"
     WIN_IMAGE_NAME="$derived"
     inject_image_name "$RENDERED_ANSWER" "$WIN_IMAGE_NAME"
+    # The stamp must name the answer file Setup ran. A reuse run injects
+    # this name before it hashes, so the stamp written before this heal
+    # refused every --skip-install after a fresh-runner install.
+    ANSWER_SHA=$( { sha256sum < "$RENDERED_ANSWER"; echo "$WIN_VERSION"; } | sha256sum | awk '{print $1}')
+    if [ "${ANSWER_REFRESH:-false}" = true ]; then
+        printf '%s\n' "$ANSWER_SHA" > "$STORAGE_DIR/.wootc-autounattend.sha256"
+    fi
     cache_downloaded_iso "$ISO_CACHE_DIR" "$WINDOWS_ISO_CACHE" "$STORAGE_DIR"
     # Dockur re-reads /custom.xml at start; the downloaded ISO stays in
     # /storage, so this costs a restart and not another multi-GB download.
@@ -2461,16 +2435,103 @@ Write-Output "demo-task-scheduled"' >/dev/null 2>&1 || true
 # should close on the untouched-Windows demo, not on the product removing
 # itself, and the stage adds a full Windows reboot. Every violated claim is
 # a fail() — the ledger collects them all rather than stopping at the first.
+# "Replace Windows" stage 1 (media-writer#35, --replace-windows). The guest
+# prints C:, every partition on its disk, the ProgramData receipt and the copy
+# for Linux; tests/e2e/linux-room-check.py holds them to the claims. Before
+# the install the size of C: is recorded; after the install the room must be
+# there; after the uninstall with -remove-partition it must be gone and C:
+# must have its earlier size.
+LINUX_ROOM_OBSERVE='$ErrorActionPreference = "Stop"
+$c = Get-Partition -DriveLetter C
+$parts = @(Get-Partition -DiskNumber $c.DiskNumber | ForEach-Object {
+    $letter = ""
+    if ([string]$_.DriveLetter -match "^[A-Za-z]$") { $letter = [string]$_.DriveLetter }
+    [pscustomobject]@{ guid = [string]$_.Guid; type = [string]$_.GptType; size = [uint64]$_.Size; offset = [uint64]$_.Offset; letter = $letter }
+})
+$receiptPath = Join-Path $env:ProgramData "wootc-partition-receipts\linux-room.json"
+$copyPath = "C:\wootc\install\linux-room.json"
+$receipt = ""
+if (Test-Path -LiteralPath $receiptPath) { $receipt = [IO.File]::ReadAllText($receiptPath) }
+$copy = ""
+if (Test-Path -LiteralPath $copyPath) { $copy = [IO.File]::ReadAllText($copyPath) }
+[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy } | ConvertTo-Json -Compress -Depth 4'
+
+linux_room_observe() {
+    local raw
+    raw=$(qga_powershell "$LINUX_ROOM_OBSERVE" 2>/dev/null | tr -d '\r' | grep '^{' | tail -1 || true)
+    [ -n "$raw" ] || return 1
+    printf '%s\n' "$raw" > "$1"
+}
+
+linux_room_record_before() {
+    [ "$REPLACE_WINDOWS" = true ] || return 0
+    local size
+    size=$(qga_powershell '[uint64](Get-Partition -DriveLetter C).Size' 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | tail -1 || true)
+    if [ -z "$size" ]; then
+        infra_fail "Replace Windows: could not read the size of C: before the install"
+        return 1
+    fi
+    printf '%s\n' "$size" > "$ARTIFACT_DIR/linux-room-c-before.txt"
+    info "  C: is $size bytes before the install (Replace Windows proof)"
+}
+
+linux_room_made_check() {
+    [ "$REPLACE_WINDOWS" = true ] || return 0
+    step "Replace Windows: asserting the room after C: against linux-room.json..."
+    local before disk_gb out
+    before=$(cat "$ARTIFACT_DIR/linux-room-c-before.txt" 2>/dev/null || true)
+    disk_gb=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --disk-gb 2>/dev/null || true)
+    if [ -z "$before" ] || [ -z "$disk_gb" ] || ! linux_room_observe "$ARTIFACT_DIR/linux-room-made.json"; then
+        product_fail "Replace Windows: the room after C: could not be observed"
+        return 0
+    fi
+    if out=$(python3 "$SCRIPT_DIR/linux-room-check.py" made "$before" "$ARTIFACT_DIR/linux-room-made.json" "$disk_gb" 2>&1); then
+        product_pass linux-room-made "Replace Windows: C: shrank by the room, and both Linux partitions match linux-room.json"
+    else
+        printf '%s\n' "$out" | sed 's/^/    linux-room: /'
+        product_fail "Replace Windows: the room after C: does not match its claims"
+    fi
+}
+
+linux_room_returned_check() {
+    [ "$REPLACE_WINDOWS" = true ] || return 0
+    step "Replace Windows: asserting the room is gone and C: has its earlier size..."
+    local before out
+    before=$(cat "$ARTIFACT_DIR/linux-room-c-before.txt" 2>/dev/null || true)
+    if [ -z "$before" ] || [ ! -s "$ARTIFACT_DIR/linux-room-made.json" ] \
+        || ! linux_room_observe "$ARTIFACT_DIR/linux-room-returned.json"; then
+        product_fail "Replace Windows: the space given back could not be observed"
+        return 0
+    fi
+    if out=$(python3 "$SCRIPT_DIR/linux-room-check.py" returned "$before" "$ARTIFACT_DIR/linux-room-made.json" "$ARTIFACT_DIR/linux-room-returned.json" 2>&1); then
+        product_pass linux-room-returned "Replace Windows: both Linux partitions are gone and C: has its earlier size"
+    else
+        printf '%s\n' "$out" | sed 's/^/    linux-room: /'
+        product_fail "Replace Windows: the uninstall did not give the space back"
+    fi
+}
+
 uninstall_check() {
     [ "${WOOTC_E2E_UNINSTALL:-0}" = "1" ] || return 0
     step "Uninstall: running the documented uninstaller and holding it to its claims..."
     local un_out
-    un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1 || true)
+    if [ "$REPLACE_WINDOWS" = true ]; then
+        # "Give the space back": the Linux room goes, root.disk stays. Linux
+        # moved into the room (stage 3), so the person also chooses to
+        # remove it; without that choice uninstall refuses (linux-room-kept).
+        # Deleting two partitions and extending C: can take minutes: the 60 s
+        # default QGA budget cut this call off while the uninstall went on in
+        # the guest (run 47516625850). The verdict is "uninstalled" anyway.
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1 || true)
+    else
+        un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1 || true)
+    fi
     printf '%s\n' "$un_out" | tail -4 | sed 's/^/    uninstall: /'
     if ! printf '%s' "$un_out" | grep -q 'uninstalled'; then
         fail "Uninstall: wootc.exe uninstall did not report success"
         return 0
     fi
+    linux_room_returned_check
     # Claim 1: no wootc boot entry survives anywhere in the firmware list.
     local fw
     fw=$(qga_powershell 'cmd.exe /d /c "bcdedit /enum firmware"' 2>/dev/null | tr -d '\r' || true)
@@ -2496,13 +2557,30 @@ if (-not $letter) {
     }
 }
 if (-not $letter) { Write-Output "ESP=NOLETTER"; exit 0 }
-Write-Output ("WOOTCDIR=" + (Test-Path "${letter}:\EFI\wootc"))
+$wootcDir = "${letter}:\EFI\wootc"
+Write-Output ("WOOTCDIR=" + (Test-Path $wootcDir))
+if (Test-Path $wootcDir) {
+    $left = @(Get-ChildItem -LiteralPath $wootcDir -Recurse -Force)
+    Write-Output ("WOOTCLEFTCOUNT=" + $left.Count)
+    foreach ($item in ($left | Select-Object -First 50)) {
+        $backslash = [char]92
+        $rel = $item.FullName.Substring($wootcDir.Length).TrimStart($backslash).Replace([string]$backslash, "/")
+        if ($item.PSIsContainer) { Write-Output ("WOOTCLEFT=" + $rel + "/") } else { Write-Output ("WOOTCLEFT=" + $rel + " (" + $item.Length + " bytes)") }
+    }
+}
 $cfg = "${letter}:\EFI\fedora\grub.cfg"
 if (Test-Path $cfg) { Write-Output ("FEDORAOURS=" + ((Get-Content $cfg -Raw) -match "wootc")) } else { Write-Output "FEDORAOURS=False" }' 2>&1 | tr -d '\r' || true)
     if printf '%s' "$esp" | grep -q 'ESP=NOLETTER'; then
         fail "Uninstall: could not reach the ESP to verify the cleanup"
     else
-        printf '%s' "$esp" | grep -q 'WOOTCDIR=True'  && fail "Uninstall: EFI\\wootc survived on the ESP" || pass "Uninstall: EFI\\wootc removed from the ESP"
+        if printf '%s' "$esp" | grep -q 'WOOTCDIR=True'; then
+            fail "Uninstall: EFI\\wootc survived on the ESP"
+            # What remains decides the fix: an unclaimed writer, or a directory.
+            info "  EFI\\wootc still holds $(printf '%s\n' "$esp" | sed -n 's/^WOOTCLEFTCOUNT=//p' | head -1) entries (first 50, relative paths):"
+            printf '%s\n' "$esp" | sed -n 's/^WOOTCLEFT=/    /p' | head -50
+        else
+            pass "Uninstall: EFI\\wootc removed from the ESP"
+        fi
         printf '%s' "$esp" | grep -q 'FEDORAOURS=True' && fail "Uninstall: a wootc-owned EFI\\fedora survived on the ESP" || pass "Uninstall: no wootc-owned EFI\\fedora remains"
     fi
     # Claim 3: install state gone, the user's Linux data PRESERVED (the
@@ -2692,6 +2770,17 @@ fi
 heal_image_name_from_downloaded_iso
 
 qga_wait_windows "${WOOTC_E2E_WINDOWS_QGA_TIMEOUT:-2700}"
+# Dockur starts QEMU with -rtc base=localtime in a UTC container, so the
+# hardware clock starts at UTC. Windows reads it in its own zone, and a
+# reused disk is already in the seed's zone (Tokyo): Windows ran 9 hours
+# slow, the deployer took that clock, and the layer gate rejected its
+# evidence (#24). Set the guest clock from this host. Windows writes the
+# RTC in its zone from it, which the clock handoff then describes.
+if qga_call settime >/dev/null 2>&1; then
+    pass "Windows clock set from the host over QGA"
+else
+    warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
+fi
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
@@ -2726,6 +2815,13 @@ if [ -n "$SNAPSHOT_OUT" ]; then
     [ "$SKIP_INSTALL" = false ] || { infra_fail "WOOTC_E2E_SNAPSHOT_OUT needs a fresh install; do not combine with --skip-install"; exit 1; }
     prime_snapshot || exit 1
     exit 0
+fi
+
+# The BitLocker fixture adds a TPM protector to C: after the deploy. Windows
+# refuses that while the installer ISO is attached, so eject it now. The
+# deployer's reboot supplies the restart Windows asks for.
+if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    bitlocker_eject_installer_media || { capture_vm_diagnostics; exit 1; }
 fi
 
 # ALWAYS reset the OEM attempt — not only on --skip-install. On a fresh
@@ -3157,6 +3253,7 @@ else {
     local c_free_gib
     c_free_gib=$(qga_powershell '[math]::Floor((Get-PSDrive C).Free / 1GB)' 2>/dev/null | tr -d '\r' | tail -1 || true)
     info "  C: has ${c_free_gib:-?} GiB free before the install"
+    linux_room_record_before || { capture_vm_diagnostics; return 1; }
 
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
@@ -3506,6 +3603,7 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
     BCD_FW=$(qga_powershell 'bcdedit /enum "{fwbootmgr}"' 2>/dev/null || true)
     if printf '%s\n' "$BCD_FW" | grep -qi 'bootsequence'; then
         pass "BCD one-shot armed after GUI install (bootsequence present)"
+        linux_room_made_check
     else
         product_fail "GUI install finished but {fwbootmgr} has NO bootsequence — the app's arm never landed"
         printf '%s\n' "$BCD_FW" | head -14
@@ -4925,6 +5023,7 @@ else
          systemctl status wootc-host-bind --no-pager 2>&1 | tail -4; \
          echo "ntfs-src:  $(findmnt -n /run/initramfs/wootc-host 2>/dev/null || echo ABSENT)"; \
          echo "passthru:  enabled=$(systemctl is-enabled wootc-passthrough 2>&1) active=$(systemctl is-active wootc-passthrough 2>&1)"; \
+         journalctl -u wootc-passthrough --no-pager 2>/dev/null | grep -E "files-copy|files/|Documents|BitLocker|bitlk|bridging|no name match|profile map|summary:" | tail -12; \
          journalctl -u wootc-passthrough --no-pager 2>/dev/null | tail -6' 2>/dev/null || true)
         [ -n "$USERDATA_DIAG" ] && break
         sleep 5
@@ -4933,6 +5032,13 @@ else
     printf '%s\n' "$USERDATA_DIAG" | sed 's/^/  /'
     PASSTHROUGH_OK=false
 fi
+
+# The rest of the migration (account, folders, apps, Wi-Fi, look...) against
+# the seeded manifest. A Phase-3 run already did this before graduating.
+# Measure it before the BitLocker proof below edits the imported Documents
+# copy on purpose; afterwards the folders check saw that edit as a difference
+# (run 47686552434).
+migration_check_phase2 || true
 
 if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     # Exercise the destination as the ordinary desktop user, then read it
@@ -4978,10 +5084,6 @@ if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
         info "  encrypted source readback: ${ORIGINAL_DOC:-<empty>}"
     fi
 fi
-
-# The rest of the migration (account, folders, apps, Wi-Fi, look...) against
-# the seeded manifest. A Phase-3 run already did this before graduating.
-migration_check_phase2 || true
 
 # ── HARD GATE: prove Phase 2 actually ran ───────────────────────────────────
 # Everything above passes on the ABSENCE of error strings, and the reboot step
@@ -5277,7 +5379,7 @@ else
     elif [ "$GUI_FRONTEND" = native ]; then
         native_summary_capture || { capture_vm_diagnostics; exit 1; }
     else
-        verify_installed_boot_gui || { capture_vm_diagnostics; exit 1; }
+        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
     fi
 
     # BitLocker cell: the bridge must unlock C: again on the next boot, with
@@ -5298,6 +5400,24 @@ else
     # Windows is verifiably back — put the untouched machine on camera
     # (video-only, best-effort).
     demo_windows_untouched
+    # "Replace Windows" stage 3 (media-writer#35): move Linux into the
+    # partitions of stage 1, boot it natively, come back, and prove that
+    # uninstall keeps those partitions. The uninstall below then gives the
+    # space back with -remove-linux.
+    if [ "$REPLACE_WINDOWS" = true ]; then
+        WOOTC_GUEST_ROOT=""
+        if _grad_root=$(guest_wootc_root); then
+            linux_graduation_check "$PHASE2_GUID" "$_grad_root" phase2_monitor_reset \
+                || { capture_vm_diagnostics; exit 1; }
+            # Stage 4: from here the run ends in Linux.
+            if [ "$REMOVE_WINDOWS" = true ]; then
+                remove_windows_check "$PHASE2_GUID" "$_grad_root" phase2_monitor_reset \
+                    || { capture_vm_diagnostics; exit 1; }
+            fi
+        else
+            infra_fail "Replace Windows: cannot find the unique storage volume holding \\wootc"
+        fi
+    fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
     # after the demo — the timelapse keeps its untouched-Windows ending).
     uninstall_check

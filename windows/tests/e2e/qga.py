@@ -259,21 +259,29 @@ def reconnect(path=SOCKET, attempts=3, settle=3.0, timeout=10.0, log=None):
     return False
 
 
-def powershell(agent, command):
+def powershell(agent, command, exec_timeout=None):
     return agent.exec(
         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
         ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+        exec_timeout=exec_timeout,
     )
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", default=SOCKET)
+    # How long powershell/exec wait for the guest process; the default is the
+    # 60 s socket timeout. qga_call passes its own budget when it is longer
+    # (a give-back uninstall outlasts 60 s: run 47516625850).
+    parser.add_argument("--exec-timeout", type=float, default=None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("ping")
     sub.add_parser("info")
     sub.add_parser("freeze")
     sub.add_parser("thaw")
+    # Set the guest clock to this host's clock (guest-set-time, nanoseconds
+    # since the epoch in UTC). The guest writes its hardware clock from it.
+    sub.add_parser("settime")
     ps = sub.add_parser("powershell")
     ps.add_argument("script")
     execute = sub.add_parser("exec")
@@ -329,6 +337,9 @@ def main():
         if args.command == "thaw":
             print(agent.request("guest-fsfreeze-thaw"))
             return 0
+        if args.command == "settime":
+            agent.request("guest-set-time", {"time": time.time_ns()})
+            return 0
         if args.command == "read":
             sys.stdout.buffer.write(agent.read_file(args.path))
             return 0
@@ -336,12 +347,12 @@ def main():
             agent.write_file(args.local_path, args.guest_path)
             return 0
         if args.command == "powershell":
-            code, stdout, stderr = powershell(agent, args.script)
+            code, stdout, stderr = powershell(agent, args.script, exec_timeout=args.exec_timeout)
             sys.stdout.buffer.write(stdout)
             sys.stderr.buffer.write(stderr)
             return code
         if args.command == "exec":
-            code, stdout, stderr = agent.exec(args.path, args.args)
+            code, stdout, stderr = agent.exec(args.path, args.args, exec_timeout=args.exec_timeout)
             sys.stdout.buffer.write(stdout)
             sys.stderr.buffer.write(stderr)
             return code

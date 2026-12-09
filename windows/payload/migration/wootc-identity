@@ -35,6 +35,9 @@ import sys
 import uuid
 
 HOST = os.environ.get("WOOTC_HOST", "/run/wootc/host")
+# The installer's records live on the volume that holds Linux, which on a
+# BitLocker install is not the C: that holds the profile.
+INSTALL_ROOT = os.environ.get("WOOTC_INSTALL_ROOT") or HOST
 
 
 def _users():
@@ -48,8 +51,8 @@ def _users():
 
 def _slurp():
     for cand in (os.environ.get("WOOTC_SLURP"),
-                 os.path.join(HOST, "wootc", "install", "slurp", "slurp.json"),
-                 os.path.join(HOST, "wootc", "install", "slurp.json")):
+                 os.path.join(INSTALL_ROOT, "wootc", "install", "slurp", "slurp.json"),
+                 os.path.join(INSTALL_ROOT, "wootc", "install", "slurp.json")):
         if cand and os.path.isfile(cand):
             try:
                 return json.load(open(cand))

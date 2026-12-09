@@ -1,6 +1,6 @@
 name: media-writer-release
 
-# Publishes TunaOS Media Writer: on a tag media-writer-vX.Y.Z, builds the
+# Publishes Escape Hatch: on a tag media-writer-vX.Y.Z, builds the
 # three platform apps through their own workflows (workflow_call), collects
 # exactly the stable asset names the website links
 # (releases/latest/download/<name>), writes SHA256SUMS and creates the GitHub
@@ -112,8 +112,18 @@ jobs:
     needs: version
     uses: $/.github/workflows/linux.yml
 
+  # The unsigned MSIX for the Microsoft Store (#82). It is a release asset
+  # only: a person uploads it to Partner Center with the owner's account,
+  # and the Store signs it. Nothing here submits to the Store.
+  msix:
+    needs: version
+    uses: $/.github/workflows/windows-msix-spike.yml
+    with:
+      version: ${{ needs.version.outputs.version || '0.0.0' }}
+      store_package: true
+
   publish:
-    needs: [version, macos, windows-boot, windows, linux]
+    needs: [version, macos, windows-boot, windows, linux, msix]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -166,7 +176,7 @@ jobs:
       - name: check assets and write SHA256SUMS
         working-directory: dist
         run: |
-          required=(TunaOS-Media-Writer-macOS.dmg TunaOS-Media-Writer-Windows-x64.msi TunaOS-Media-Writer-Linux-x86_64.flatpak)
+          required=(TunaOS-Media-Writer-macOS.dmg TunaOS-Media-Writer-Windows-x64.msi TunaOS-Media-Writer-Linux-x86_64.flatpak EscapeHatch.msix)
           optional=(TunaOS-Media-Writer-Linux-aarch64.flatpak)
           assets=()
           for a in "${required[@]}"; do
@@ -197,7 +207,7 @@ jobs:
           cp ../signing.json signing.json
           cat SHA256SUMS
           {
-            echo "### TunaOS Media Writer $VERSION ($([ "$DRY_RUN" = true ] && echo 'dry run, no release' || echo "release $TAG"))"
+            echo "### Escape Hatch $VERSION ($([ "$DRY_RUN" = true ] && echo 'dry run, no release' || echo "release $TAG"))"
             echo '```'
             cat SHA256SUMS
             echo '```'
@@ -221,9 +231,9 @@ jobs:
         run: |
           set -euo pipefail
           # The display name is the first heading of README.md at the tag
-          # (TunaOS Media Writer until the rename to Escape Hatch, #81).
+          # (TunaOS Media Writer at tags before the rename to Escape Hatch, #81).
           name="$(gh api "repos/$GH_REPO/contents/README.md?ref=$TAG" -H 'Accept: application/vnd.github.raw' | sed -n '1s/^# //p')"
-          name="${name:-TunaOS Media Writer}"
+          name="${name:-Escape Hatch}"
           formerly=""
           [ "$name" = "TunaOS Media Writer" ] || formerly=" (formerly TunaOS Media Writer)"
           # The previous media-writer-vX.Y.Z tag: the notes list the PRs merged since it.
@@ -241,6 +251,7 @@ jobs:
           | macOS 13+ (Apple silicon and Intel) | TunaOS-Media-Writer-macOS.dmg |
           | Windows 10/11 x64 | TunaOS-Media-Writer-Windows-x64.msi |
           | Linux x86_64 (Flatpak) | TunaOS-Media-Writer-Linux-x86_64.flatpak |
+          | Microsoft Store package (unsigned, for the Store submission; not for direct install) | EscapeHatch.msix |
 
           Verify downloads with SHA256SUMS. The other files are the boot files that the Windows app downloads. boot-SHA256SUMS lists them, signed with artifact-public-key.hex.
 

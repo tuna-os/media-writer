@@ -922,3 +922,33 @@ Linux checks and Windows cross-builds did not detect them.
 
 Run the actual program on Windows before a release.
 A successful Linux smoke or cross-build does not supply that evidence.
+
+## 38. Protection Off does not mean plaintext
+
+Main nightly run 47529793442 (`bitlocker: on`) died in the deployer:
+"Could not find /wootc/disks/root.disk on any partition" with
+`/dev/sda3=BitLocker(skipped)`. Setup had put root.disk on C:.
+
+The ORAS pull of the base image failed (`PROTOCOL_ERROR`), so the run
+installed Windows from scratch. Device Encryption finished during that
+install. Setup then read C: as `FullyEncrypted` with protection `Off`.
+
+That is a clear-key volume: encrypted, with the key stored in the clear until
+a Microsoft account backs it up. Setup and the app both read only
+`ProtectionStatus`, so they called C: "off". Every earlier BitLocker nightly
+(46271521259 through 47277388285) restored a snapshot taken mid-encryption.
+Setup saw `encrypting` there and carved E:, so the gap never showed.
+
+- **The conversion status decides.** Anything other than `FullyDecrypted` is
+  ciphertext to Linux. `classifyBitLockerVolume` holds the rule for the app;
+  `setup-wootc.ps1` mirrors it.
+- **A cache hit can hide a product path.** The snapshot kept C: in one state.
+  A cache miss exercised the state real new laptops ship in.
+
+The fix run 47544250518 then failed at the next step. The fixture could not add
+a TPM protector to C:: HRESULT 0x80310030, `FVE_E_BOOTABLE_CD_OR_DVD`. A fresh
+install leaves the Windows installer ISO in the drive, and BitLocker refuses
+while bootable media is present. A restored base image boots without it. The
+harness now ejects the ISO through QMP before setup
+(`bitlocker_eject_installer_media`). The deployer's reboot is the restart that
+Windows asks for.

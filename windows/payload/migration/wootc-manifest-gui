@@ -8,12 +8,27 @@
 #
 # Engine/selection logic is isolated in ManifestEngine for headless testing:
 #   wootc-manifest-gui --self-test
+import gettext
 import json
 import os
+import shutil
 import subprocess
 import sys
 
-MANIFEST = os.environ.get("WOOTC_MANIFEST_BIN", "wootc-manifest")
+_translation = gettext.translation("wootc", fallback=True)
+_ = _translation.gettext
+
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+MANIFEST = os.environ.get("WOOTC_MANIFEST_BIN", helper_path("wootc-manifest"))
 SELECTION_PATH = os.environ.get(
     "WOOTC_SELECTION",
     os.path.join(os.path.expanduser("~"), ".config", "wootc", "migration-selection.json"))
@@ -113,32 +128,35 @@ def build_gui():
 
     class Win(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title="Bring over from Windows",
-                             default_width=560, default_height=640)
+            super().__init__(application=app, title=_("Bring Over From Windows"),
+                             default_width=560, default_height=640,
+                             width_request=360, height_request=294)
             self.selection = {}
             self.manifest = {}
             tb = Adw.ToolbarView()
             tb.add_top_bar(Adw.HeaderBar())
             self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                                margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
-            sc = Gtk.ScrolledWindow(vexpand=True)
-            sc.set_child(self.body)
-            tb.set_content(sc)
+                                margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+            sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            sc.set_child(Adw.Clamp(maximum_size=600, child=self.body))
+            self.toasts = Adw.ToastOverlay(child=sc)
+            tb.set_content(self.toasts)
             self.set_content(tb)
             self.render()
 
         def _msg(self, heading, body):
-            d = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
-            d.add_response("ok", "OK")
-            d.present()
+            d = Adw.AlertDialog(heading=heading, body=body)
+            d.add_response("ok", _("OK"))
+            d.present(self)
 
         def render(self):
             while (ch := self.body.get_first_child()):
                 self.body.remove(ch)
-            self.body.append(Gtk.Label(
-                label="<b><big>What should we bring over?</big></b>", use_markup=True, xalign=0))
+            title = Gtk.Label(label=_("What should we bring over?"), xalign=0, wrap=True)
+            title.add_css_class("title-2")
+            self.body.append(title)
             sub = Gtk.Label(
-                label="Everything we found is on. Switch off anything you'd rather leave behind.",
+                label=_("Everything we found is on. Switch off anything you'd rather leave behind."),
                 xalign=0, wrap=True)
             sub.add_css_class("dim-label")
             self.body.append(sub)
@@ -146,37 +164,44 @@ def build_gui():
             try:
                 man = eng.scan()
             except Exception as e:
-                self._msg("Couldn't scan", str(e)); return
+                self._msg(_("Could Not Look at Your Windows Files"),
+                          _("Try again later.") + "\n\n" + str(e))
+                return
             self.manifest = man
             self.selection = ManifestEngine.merge_selection(man, eng.load_selection())
 
             for u in man.get("users", []):
-                if len(man["users"]) > 1:
-                    self.body.append(Gtk.Label(label=f"<b>{u['winUser']}</b>",
-                                               use_markup=True, xalign=0))
                 grp = Adw.PreferencesGroup()
+                if len(man["users"]) > 1:
+                    grp.set_title(GLib.markup_escape_text(u["winUser"]))
                 any_present = False
                 for c in u["categories"]:
                     if not c["present"]:
                         continue
                     any_present = True
-                    exp = Adw.ExpanderRow(title=c["label"], subtitle=c["summary"])
+                    exp = Adw.ExpanderRow(title=GLib.markup_escape_text(c["label"]),
+                                          subtitle=GLib.markup_escape_text(c["summary"]))
                     sw = Gtk.Switch(active=self.selection[u["winUser"]][c["id"]]["on"], valign=Gtk.Align.CENTER)
+                    sw.update_property([Gtk.AccessibleProperty.LABEL], [c["label"]])
                     sw.connect("notify::active", self._on_cat, u["winUser"], c["id"])
                     exp.add_prefix(sw)
                     for it in c.get("items", []):
-                        row = Adw.ActionRow(title=it["label"], subtitle=it.get("detail", ""))
+                        row = Adw.ActionRow(title=GLib.markup_escape_text(it["label"]),
+                                            subtitle=GLib.markup_escape_text(it.get("detail", "")))
                         isw = Gtk.Switch(active=self.selection[u["winUser"]][c["id"]]["items"].get(it["id"], True), valign=Gtk.Align.CENTER)
+                        isw.update_property([Gtk.AccessibleProperty.LABEL], [it["label"]])
                         isw.connect("notify::active", self._on_item,
                                     u["winUser"], c["id"], it["id"])
                         row.add_suffix(isw)
+                        row.set_activatable_widget(isw)
                         exp.add_row(row)
                     grp.add(exp)
                 if not any_present:
-                    grp.add(Adw.ActionRow(title="Nothing to bring over was found"))
+                    grp.add(Adw.ActionRow(title=_("Nothing to Bring Over")))
                 self.body.append(grp)
 
-            apply_btn = Gtk.Button(label="Bring it over")
+            apply_btn = Gtk.Button(label=_("Bring It Over"), halign=Gtk.Align.CENTER, margin_top=12)
+            apply_btn.add_css_class("pill")
             apply_btn.add_css_class("suggested-action")
             apply_btn.connect("clicked", self._apply)
             self.body.append(apply_btn)
@@ -189,13 +214,11 @@ def build_gui():
 
         def _apply(self, _b):
             try:
-                path = eng.write_selection(self.selection)
+                eng.write_selection(self.selection)
             except Exception as e:
-                self._msg("Couldn't save", str(e)); return
-            on = sum(1 for u in self.selection.values() for c in u.values() if c["on"])
-            self._msg("Saved",
-                      f"{on} categor{'y' if on == 1 else 'ies'} will be brought over.\n"
-                      f"Your choices are saved to {path}.")
+                self._msg(_("Could Not Save Your Choices"), str(e))
+                return
+            self.toasts.add_toast(Adw.Toast(title=_("Your choices are saved")))
 
     class App(Adw.Application):
         def __init__(self):

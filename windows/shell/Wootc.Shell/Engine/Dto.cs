@@ -339,6 +339,12 @@ public class SupportPolicy
     public bool CustomImageAllowed { get; set; }
 
     /// <summary>
+    /// offer "Replace Windows" (#35)?
+    /// </summary>
+    [JsonPropertyName("replaceWindowsOffered")]
+    public bool ReplaceWindowsOffered { get; set; }
+
+    /// <summary>
     /// one-liner for the UI
     /// </summary>
     [JsonPropertyName("reason")]
@@ -693,6 +699,13 @@ public class Image
     [JsonPropertyName("desktopName")]
     public string DesktopName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Distinguisher is the short base ("Fedora") that tells two TunaOS
+    /// images with one desktop apart: "TunaOS GNOME (Fedora base)".
+    /// </summary>
+    [JsonPropertyName("distinguisher")]
+    public string? Distinguisher { get; set; }
+
     [JsonPropertyName("imageRef")]
     public string ImageRef { get; set; } = string.Empty;
 
@@ -794,6 +807,16 @@ public class InstallConfig
     /// </summary>
     [JsonPropertyName("windowsLook")]
     public bool WindowsLook { get; set; }
+
+    /// <summary>
+    /// ReplaceWindows is the "Replace Windows" choice (#35, stage 1 of keep,
+    /// then reclaim). Default false: install beside Windows only. When true,
+    /// the install also shrinks C: and leaves two empty Linux partitions after
+    /// it, a 2 GiB /boot and a DiskSizeGB root, for a later move off root.disk
+    /// (linux_room.go). Windows and root.disk stay as before.
+    /// </summary>
+    [JsonPropertyName("replaceWindows")]
+    public bool ReplaceWindows { get; set; }
 
     /// <summary>
     /// Flatpaks are the Flathub IDs of detected Windows apps the person kept
@@ -1052,6 +1075,13 @@ public class NativeInstallGrant
 
     [JsonPropertyName("profileWarnings")]
     public List<string> ProfileWarnings { get; set; } = new();
+
+    /// <summary>
+    /// ReplaceWindows discloses the "Replace Windows" choice: the install also
+    /// sets aside space on C: for Linux. Absent means install beside Windows.
+    /// </summary>
+    [JsonPropertyName("replaceWindows")]
+    public bool ReplaceWindows { get; set; }
 }
 
 /// <summary>
@@ -1111,6 +1141,13 @@ public class NativeMaintenanceGrant
 
     [JsonPropertyName("bootState")]
     public string BootState { get; set; } = string.Empty;
+
+    /// <summary>
+    /// LinuxRoomGB is the "Replace Windows" space an uninstall with
+    /// RemovePartition gives back to C:. Absent when there is none.
+    /// </summary>
+    [JsonPropertyName("linuxRoomGB")]
+    public double LinuxRoomGB { get; set; }
 }
 
 /// <summary>
@@ -1324,6 +1361,27 @@ public class UninstallInfo
     public string? VolumeLabel { get; set; }
 
     /// <summary>
+    /// LinuxRoom: the "Replace Windows" space after C: is verified against its
+    /// receipt (linux_room.go), so "give the space back" may remove it.
+    /// LinuxRoomGB is that space; LinuxRoomReason says why it is kept.
+    /// </summary>
+    [JsonPropertyName("linuxRoom")]
+    public bool LinuxRoom { get; set; }
+
+    [JsonPropertyName("linuxRoomGB")]
+    public double LinuxRoomGB { get; set; }
+
+    [JsonPropertyName("linuxRoomReason")]
+    public string? LinuxRoomReason { get; set; }
+
+    /// <summary>
+    /// LinuxInRoom: Linux was moved into that space (stage 3), so giving it
+    /// back also needs the choice to remove Linux (UninstallOptions.RemoveLinux).
+    /// </summary>
+    [JsonPropertyName("linuxInRoom")]
+    public bool LinuxInRoom { get; set; }
+
+    /// <summary>
     /// Orphaned: no root.disk anywhere, but leftover boot arming (bcd-guid /
     /// state.json) exists — the "user deleted the folder by hand" case, which
     /// previously had NO GUI path to clean up the boot entry.
@@ -1414,10 +1472,17 @@ public class UninstallOptions
     public bool DeleteRootDisk { get; set; }
 
     /// <summary>
-    /// remove the wootc data partition, extend C:
+    /// give space back to C: (the wootc data partition and the "Replace Windows" space)
     /// </summary>
     [JsonPropertyName("removePartition")]
     public bool RemovePartition { get; set; }
+
+    /// <summary>
+    /// RemoveLinux allows giving the "Replace Windows" space back after Linux
+    /// moved into it (stage 3): that deletes the Linux system in it.
+    /// </summary>
+    [JsonPropertyName("removeLinux")]
+    public bool RemoveLinux { get; set; }
 }
 
 /// <summary>

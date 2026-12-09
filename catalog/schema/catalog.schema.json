@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/tuna-os/media-writer-core/schema/catalog.schema.json",
-  "title": "TunaOS Media Writer catalog",
+  "title": "Escape Hatch catalog",
   "description": "One logical image, offered per platform. A platform block is the offer gate: an entry that is `green` (Windows) or `verified` (macOS) MUST carry evidence. Shape only; scripts/validate-catalog.py enforces the cross-field rules a schema cannot (clean pass rate, unique refs, trusted signers).",
   "type": "object",
   "additionalProperties": false,
@@ -114,6 +114,11 @@
         "base": { "type": "string" },
         "desktop": { "type": "string", "minLength": 1 },
         "desktopName": { "type": "string" },
+        "distinguisher": {
+          "description": "Short plain base name (\"Fedora\") for a TunaOS image whose desktopName another TunaOS image shares. The apps title the image \"TunaOS <desktopName> (<distinguisher> base)\". scripts/validate-catalog.py requires it exactly when the desktop is shared.",
+          "type": "string",
+          "minLength": 1
+        },
         "family": { "enum": ["el10", "fedora", "arch", "debian", "custom"] },
         "backend": {
           "description": "bootc storage backend. composefs-native images need different install handling from classic ostree.",

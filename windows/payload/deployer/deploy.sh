@@ -2695,6 +2695,12 @@ QGAEOF
     # every Phase-2 boot by wootc-mount-user-dirs. /var/usrlocal, not /usr:
     # composefs-sealed images hide deployer writes under /usr at runtime.
     mig_opt 755 wootc-developer-bridge "$DEPLOY_ROOT/var/usrlocal/bin/wootc-developer-bridge"
+    # Game inventory (#79, stage 1): read-only report of non-Steam games, run
+    # per user on every Phase-2 boot by wootc-mount-user-dirs.
+    mig_opt 755 wootc-games-bridge "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-bridge"
+    # Every lib/*.py is in the initramfs (module-setup.sh stages the folder).
+    install -D -m644 /usr/lib/wootc/migration/lib/wootc_games.py \
+        "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games.py"
     # Wi-Fi migration (§4.6): the bridge needs python3 + nmcli, so it runs on
     # first boot (oneshot service), not in this minimal initramfs. Stage the
     # exported profiles into the deployment; the bridge imports then shreds them.
@@ -2805,6 +2811,18 @@ QGAEOF
     if ! target_python_imports wootc_firstboot_evidence; then
         err "  [FAIL] target image lacks Python 3 and the stdlib needed for first-boot evidence: $(tail -c 400 "$PROBE_ERR" 2>/dev/null | tr '\n' ' ')"
         exit 1
+    fi
+    # Stage 4 of "Replace Windows" (#35): the engine (the static
+    # wootc-graduate) and the unit that counts native boots and continues a
+    # confirmed removal. Optional: an older deployer image has neither.
+    if [[ -x /usr/lib/wootc/99wootc-boot/wootc-graduate ]]; then
+        install -D -m755 /usr/lib/wootc/99wootc-boot/wootc-graduate \
+            "$DEPLOY_ROOT/var/usrlocal/bin/wootc-graduate"
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows.service \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows.service"
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
+        ln -sf ../wootc-remove-windows.service \
+            "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-remove-windows.service"
     fi
     install -m755 /usr/lib/wootc/migration/wootc-firstboot-evidence \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-firstboot-evidence"
@@ -3407,9 +3425,21 @@ BLSEOF
 # wootc Phase 2 — boot installed system from root.disk
 set default=0
 set timeout=5
+# One-time move to the "Replace Windows" partitions (media-writer#35, the
+# same hook as payload/migration/wootc-esp-sync).
+set wootc_graduate_args=""
+if [ -f /EFI/wootc/grubenv ]; then
+    load_env -f /EFI/wootc/grubenv wootc_graduate
+fi
+if [ -n "\${wootc_graduate}" ]; then
+    set wootc_graduate_args="wootc.graduate=\${wootc_graduate}"
+    set wootc_graduate=""
+    save_env -f /EFI/wootc/grubenv wootc_graduate
+    set default=0
+fi
 
 menuentry "${DISTRO_NAME}" {
-    linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS}
+    linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}
     initrd /EFI/wootc/phase2-initramfs.img
 }
 

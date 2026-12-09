@@ -73,6 +73,16 @@ def write_result(directory, result):
             os.setegid(original_gid)
 
 
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', required=True)
@@ -88,11 +98,11 @@ def main():
     rc = 1
     if args.require_source_user and not os.environ.get('WOOTC_WIN_USER'):
         result['note'] = 'No Windows profile selected; nothing was imported.'
-    elif not args.command or not shutil.which(args.command[0]):
+    elif not args.command or not shutil.which(helper_path(args.command[0])):
         result['note'] = 'The import helper is unavailable; nothing was imported.'
     else:
         try:
-            completed = subprocess.run(args.command, check=False,
+            completed = subprocess.run([helper_path(args.command[0]), *args.command[1:]], check=False,
                                        capture_output=args.result_json, text=args.result_json)
             rc = completed.returncode
             if args.result_json:

@@ -4,7 +4,7 @@
 // Copied from tuna-os/iso-builder desktop/macos/Sources/MediaWriterCore/HelperClient.swift
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
 // the root of this Swift package). Modified in Bootsahi: a run records its last `done` event, and success needs it.
-// Distributed as part of Bootsahi (TunaOS Media Writer for macOS, GPL-3.0).
+// Distributed as part of Bootsahi (Escape Hatch for macOS, GPL-3.0).
 
 import Foundation
 
@@ -30,7 +30,7 @@ public struct HelperResult: Equatable, Sendable {
     /// The last `error` event the helper emitted (or one synthesised by the
     /// app when the helper could not be started at all).
     public var error: ErrorEvent?
-    /// Human log (stderr). Shown behind "Show details".
+    /// Human log (stderr). Shown behind "Show Details".
     public var stderr: String
     /// The user dismissed the macOS password prompt.
     public var authorizationDenied: Bool = false

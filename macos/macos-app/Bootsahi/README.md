@@ -32,7 +32,7 @@ is refused while the Mac install is repartitioning or waiting for recoveryOS.
 The scheme is registered by `CFBundleURLTypes` in
 [`Packaging/Info.plist`](Packaging/Info.plist) and handled by `onOpenURL`.
 
-The bundle is named and displayed "TunaOS Media Writer"
+The bundle is named and displayed "Escape Hatch"
 (`org.tunaos.MediaWriter`); the Swift package, product and executable stay
 `Bootsahi`.
 
@@ -78,7 +78,7 @@ From `macos/`, with Xcode and Go:
 ```sh
 (cd macos-app/Bootsahi && swift test)        # unit tests; the writer's run the fake helper
 scripts/build-media-helper.sh                # macos-app/Bootsahi/build/helper/*
-scripts/build-app.sh                         # macos-app/Bootsahi/build/TunaOS Media Writer.app (ad-hoc signed)
+scripts/build-app.sh                         # macos-app/Bootsahi/build/Escape Hatch.app (ad-hoc signed)
 scripts/make-dmg.sh                          # macos-app/Bootsahi/build/TunaOS-Media-Writer-macOS.dmg
 ```
 

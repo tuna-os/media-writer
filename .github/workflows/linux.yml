@@ -1,6 +1,6 @@
 name: media-writer-linux
 
-# TunaOS Media Writer for Linux (linux/): builds the Flatpak bundle
+# Escape Hatch for Linux (linux/): builds the Flatpak bundle
 # (helper + engine + static bootc-rebase + GTK app) per architecture, then installs that bundle on
 # a clean runner and runs the unit tests and the UI smoke walk inside it, on
 # the GNOME runtime it ships with. See linux/README.md.

@@ -5,7 +5,9 @@ import re
 import sys
 
 HOST = os.environ.get("WOOTC_HOST", "/run/wootc/host")
-src = os.path.join(HOST, "wootc", "install", "wifi")
+# Installer records stay on the host volume when profiles are on BitLocker C:.
+INSTALL_ROOT = os.environ.get("WOOTC_INSTALL_ROOT") or HOST
+src = os.path.join(INSTALL_ROOT, "wootc", "install", "wifi")
 
 items = []
 if os.path.isdir(src):

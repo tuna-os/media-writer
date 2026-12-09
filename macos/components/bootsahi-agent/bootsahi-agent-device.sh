@@ -198,6 +198,72 @@ is_linux_partition_type() {
     [ "$t" = "0FC63DAF-8483-4772-8E79-3D69D8477DE4" ]
 }
 
+# Microsoft basic data (EBD0A0A2-B9E5-4433-87C0-68B6B72699C7). diskutil gives
+# this type to each FAT32 or exFAT partition that it makes.
+BASIC_DATA_TYPE="EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
+ESP_TYPE="C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+LINUX_FS_TYPE="0FC63DAF-8483-4772-8E79-3D69D8477DE4"
+
+# claim_partition_type sets the GPT type of one partition that the Mac app made
+# (Intel only, decision D6 in macos/docs/MIGRATION.md).
+#
+# macOS cannot write an arbitrary GPT type. diskutil marks TUNAESP and the
+# root placeholder as basic data, so this bootstrap sets the real types
+# (EFI System, Linux filesystem) before verify_target checks them. The change
+# is narrow on purpose:
+#   - only a partition resolved from the recorded PARTUUID of its role;
+#   - only from basic data to the one wanted type; any other type stays as it
+#     is, and verify_target then refuses it (an Apple type never changes);
+#   - only a partition with the volume label that the app gives its role
+#     (TUNAESP for the ESP, TUNAROOT for the root placeholder). TUNABOX is
+#     also basic data and holds the export, so a swapped PARTUUID that points
+#     at the box must not turn it into a Linux target;
+#   - the partition table entry changes, the data and the offsets do not.
+# Returns 1 when the label is wrong, sgdisk fails, or the new type does not
+# read back.
+claim_partition_type() { # device wanted-type-guid role
+    local dev="$1" want="$2" role="$3" have base parent num label want_label
+    have=$(gpt_type_of "$dev")
+    [ "$have" = "$want" ] && return 0
+    if [ "$have" != "$BASIC_DATA_TYPE" ]; then
+        # Not ours to change. verify_target gives the refusal.
+        return 0
+    fi
+    case "$role" in
+        esp) want_label=TUNAESP ;;
+        target) want_label=TUNAROOT ;;
+        *) log "no type change is defined for role '$role'"; return 1 ;;
+    esac
+    label=$(blkid -p -s LABEL -o value "$dev" 2>/dev/null || true)
+    if [ "${label^^}" != "$want_label" ]; then
+        log "$dev (role '$role') is basic data with label '${label:-none}', not $want_label; refusing to change its type"
+        return 1
+    fi
+    base=$(basename "$(readlink -f "$dev")")
+    parent=$(parent_disk_of "$dev")
+    num=$(cat "/sys/class/block/$base/partition" 2>/dev/null || true)
+    if [ -z "$parent" ] || [ -z "$num" ]; then
+        log "cannot find the disk and partition number of $dev (role '$role'); refusing to change its type"
+        return 1
+    fi
+    log "setting the GPT type of $dev (role '$role', /dev/$parent partition $num) from basic data to $want"
+    if ! sgdisk --typecode="$num:$want" "/dev/$parent" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+        log "sgdisk could not set the type of /dev/$parent partition $num"
+        return 1
+    fi
+    # The kernel keeps its own partition list. A type change moves no offsets,
+    # so a failed re-read (a busy disk) is not an error. blkid -p reads the
+    # table from the disk itself.
+    partx -u "/dev/$parent" >/dev/null 2>&1 || true
+    udevadm settle >/dev/null 2>&1 || true
+    have=$(gpt_type_of "$dev")
+    if [ "$have" != "$want" ]; then
+        log "the GPT type of $dev reads $have after the change, not $want; refusing"
+        return 1
+    fi
+    return 0
+}
+
 # verify_target verifies a resolved target is safe to hand to a formatter, and
 # prints the evidence. #22's requirement: never format anything whose identity
 # and ownership have not been positively established.
@@ -309,6 +375,19 @@ resolve_install_devices() {
                 log "resolved target $target_dev is the bootstrap partition itself; refusing (swapped PARTUUID)"
                 return 1
             fi
+        fi
+
+        # Intel only (D6): the app could not write the ESP and Linux types
+        # from macOS. Set them here, after the swap check above and before
+        # verify_target, so verify_target still checks the final types.
+        if declare -F bootsahi_platform >/dev/null 2>&1 && [ "$(bootsahi_platform)" = "intel-mac" ]; then
+            # Change no type on a disk that is not the ESP's own disk.
+            if [ "$(parent_disk_of "$target_dev")" != "$(parent_disk_of "$esp_dev")" ]; then
+                log "resolved target $target_dev and ESP $esp_dev are not on the same disk; refusing"
+                return 1
+            fi
+            claim_partition_type "$esp_dev" "$ESP_TYPE" esp || return 1
+            claim_partition_type "$target_dev" "$LINUX_FS_TYPE" target || return 1
         fi
 
         if ! verify_target "$target_dev" "$esp_dev"; then

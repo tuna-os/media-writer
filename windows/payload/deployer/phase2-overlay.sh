@@ -42,6 +42,29 @@ stage_wootc_overlay() {
     ln -sf ../wootc-attach.service \
         "$ovl/usr/lib/systemd/system/initrd-root-device.target.wants/wootc-attach.service"
 
+    # wootc-graduate (media-writer#35 stage 3): the move from root.disk to the
+    # partitions that "Replace Windows" set aside. A static binary, so it
+    # needs nothing from the target's initrd but the UUID tool of its
+    # filesystem (xfs_db for xfs). Optional: without it Phase 2 still boots.
+    if [[ -x /usr/lib/wootc/99wootc-boot/wootc-graduate ]]; then
+        install -D -m0755 /usr/lib/wootc/99wootc-boot/wootc-graduate \
+            "$ovl/usr/lib/wootc/wootc-graduate"
+        install -D -m0644 /usr/lib/wootc/99wootc-boot/wootc-graduate.service \
+            "$ovl/usr/lib/systemd/system/wootc-graduate.service"
+        ln -sf ../wootc-graduate.service \
+            "$ovl/usr/lib/systemd/system/initrd-root-device.target.wants/wootc-graduate.service"
+        # Stage 4 moves /var with the same binary (wootc.varmove=).
+        if [[ -f /usr/lib/wootc/99wootc-boot/wootc-varmove.service ]]; then
+            install -D -m0644 /usr/lib/wootc/99wootc-boot/wootc-varmove.service \
+                "$ovl/usr/lib/systemd/system/wootc-varmove.service"
+            ln -sf ../wootc-varmove.service \
+                "$ovl/usr/lib/systemd/system/initrd-root-device.target.wants/wootc-varmove.service"
+        fi
+        stage_graduate_tools "$ovl"
+    else
+        log "  [WARN] early-cpio: no wootc-graduate in the deployer; this Phase 2 cannot move to its own partitions"
+    fi
+
     # The Phase-2 shutdown pair — the counterpart to this deployer's own
     # "leave the NTFS volume clean before the forced reboot" teardown, which
     # Phase 2 had no equivalent of. Without them Phase 2 reboots with the rw
@@ -58,6 +81,47 @@ stage_wootc_overlay() {
         "$ovl/usr/lib/dracut/hooks/pre-pivot/99-wootc-stage-shutdown.sh"
     install -D -m0755 /usr/lib/wootc/99wootc-boot/wootc-umount-host.sh \
         "$ovl/usr/lib/dracut/hooks/shutdown/50-wootc-umount-host.sh"
+}
+
+# stage_graduate_tools <ovl-dir>
+# wootc-graduate gives each copy a new filesystem UUID with the tool of its
+# filesystem. A target initrd often has no tune2fs (yellowfin has an ext4
+# /boot; runs 47502546559 and 47516625850 refused with "missing tune2fs"), and
+# a bootc image need not ship e2fsprogs at all. So the DEPLOYER's e2fsck and
+# tune2fs go in as a COMPLETE private closure, the way the ntfs-3g fallback
+# does it: the binaries, every library and the loader under
+# /usr/lib/wootc/graduate-tools, run as lib/ld.so --library-path lib <tool>.
+# Nothing lands at a path of the base initrd, and no library of the target is
+# mixed in (agent-lessons §8). The closure is proven by running it.
+# Best-effort: without it wootc-graduate refuses an ext4 copy before it writes.
+stage_graduate_tools() {
+    local ovl="$1" dir="$1/usr/lib/wootc/graduate-tools" tool bin lib ldso="" staged=()
+    for tool in e2fsck tune2fs; do
+        bin=$(command -v "$tool" 2>/dev/null) || continue
+        [[ "$bin" == /* ]] || continue
+        install -D -m0755 "$bin" "$dir/$tool"
+        while IFS= read -r lib; do
+            [[ -f "$lib" ]] || continue
+            install -D -m0755 "$lib" "$dir/lib/${lib##*/}"
+            case "$lib" in
+                */ld-linux*|*/ld64.so*|*/ld.so*) ldso="${lib##*/}" ;;
+            esac
+        done < <(dso_closure "$bin" || true)
+        staged+=("$tool")
+    done
+    if (( ${#staged[@]} == 0 )) || [[ -z "$ldso" ]]; then
+        log "  [WARN] early-cpio: no e2fsprogs closure for wootc-graduate; an ext4 /boot cannot move to its own partition"
+        rm -rf "$dir"
+        return 0
+    fi
+    ln -sf "$ldso" "$dir/lib/ld.so"
+    if ! "$dir/lib/ld.so" --library-path "$dir/lib" "$dir/tune2fs" -l /dev/null >/dev/null 2>&1 &&
+       ! "$dir/lib/ld.so" --library-path "$dir/lib" "$dir/e2fsck" -V >/dev/null 2>&1; then
+        log "  [WARN] early-cpio: the e2fsprogs closure for wootc-graduate does not run; not staged"
+        rm -rf "$dir"
+        return 0
+    fi
+    log "  early-cpio: staged ${staged[*]} with their own libraries for wootc-graduate"
 }
 
 # stage_ntfs3g_closure <ovl-dir>

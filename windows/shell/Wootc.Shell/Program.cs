@@ -17,7 +17,7 @@ public static class Program
         {
             string message = MinimumOs.RefusalMessage(observed);
             Console.Error.WriteLine(message);
-            _ = MessageBoxW(0, message, "Native installer preview", 0x00000010 /* MB_ICONERROR */);
+            _ = MessageBoxW(0, message, ProductName(), 0x00000010 /* MB_ICONERROR */);
             return MinimumOs.RefusalExitCode;
         }
         XamlCheckProcessRequirements();
@@ -28,6 +28,20 @@ public static class Program
             _ = new App();
         });
         return 0;
+    }
+
+    // The message box title is the product name, as for any Windows app.
+    // Branding sits beside the executable; a missing or broken file falls
+    // back to the generic name, because this path must never throw.
+    private static string ProductName()
+    {
+        try
+        {
+            using var brand = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Branding", "brand.json")));
+            if (brand.RootElement.TryGetProperty("productName", out var name) && name.GetString() is { Length: > 0 } product) return product;
+        }
+        catch (Exception) { }
+        return "Setup";
     }
 
     [DllImport("Microsoft.ui.xaml.dll")]

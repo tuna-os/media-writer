@@ -17,6 +17,10 @@ func runRecoverStartup() error {
 		return err
 	}
 
+	if err := ensureRecoveryTasks(); err != nil {
+		return fmt.Errorf("reconciling recovery tasks at startup: %w", err)
+	}
+
 	_, startedErr := os.Stat(deployerStartedPath())
 	startedExists := startedErr == nil
 
@@ -35,6 +39,9 @@ func runRecoverStartup() error {
 }
 
 func runRecoverPrompt() error {
+	if err := ensureRecoveryTasks(); err != nil {
+		return fmt.Errorf("reconciling recovery tasks at logon: %w", err)
+	}
 	v, err := readRecoveryVerdict()
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -49,6 +56,10 @@ func runRecoverPrompt() error {
 }
 
 func registerRecoveryTasks(exePath string) error {
+	return nil
+}
+
+func ensureRecoveryTasks() error {
 	return nil
 }
 

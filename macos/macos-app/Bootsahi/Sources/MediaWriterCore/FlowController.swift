@@ -4,7 +4,7 @@
 // Copied from tuna-os/iso-builder desktop/macos/Sources/MediaWriterCore/FlowController.swift
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
 // the root of this Swift package). Modified in Bootsahi: cells are staged with `medium`; success needs a `done` event.
-// Distributed as part of Bootsahi (TunaOS Media Writer for macOS, GPL-3.0).
+// Distributed as part of Bootsahi (Escape Hatch for macOS, GPL-3.0).
 
 import Foundation
 
@@ -27,7 +27,7 @@ public final class FlowController: ObservableObject {
     /// Set by Cancel; also covers the gaps between helper invocations.
     private var cancelRequested = false
     private var drivePoll: Task<Void, Never>?
-    /// A successfully built ISO kept for "Try again" after a failed write.
+    /// A successfully built ISO kept for "Try Again" after a failed write.
     private var staged: (source: BuildSource, url: URL)?
 
     public init(

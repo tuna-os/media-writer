@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::os::unix::fs as unix_fs;
 use std::path::{Path, PathBuf};
@@ -229,6 +229,7 @@ pub fn merge_etc_files_with_policy(
     all_paths.sort();
     all_paths.dedup();
 
+    let displaced = displaced_target_accounts(current_dir, new_default_dir);
     let mut skipped_under: std::collections::BTreeMap<String, usize> = Default::default();
     for rel_path in &all_paths {
         // Paths sort parents first. When the merged tree already holds a
@@ -323,7 +324,13 @@ pub fn merge_etc_files_with_policy(
                     //   2. The reverse: target's factory file would otherwise drop
                     //      every system user the source had accumulated (e.g. polkitd).
                     // machine-id keeps current verbatim (identity preservation).
-                    merge_identity_db(rel_path, cur.as_deref(), new.as_deref(), policy.identity)
+                    merge_identity_db_displacing(
+                        rel_path,
+                        cur.as_deref(),
+                        new.as_deref(),
+                        policy.identity,
+                        &displaced,
+                    )
                 } else {
                     choose_merged_content(&MergeContext {
                         old_default: old,
@@ -564,12 +571,79 @@ fn is_password_db(rel_path: &str) -> bool {
 /// first field isn't already represented gets appended; `TargetFirst`
 /// swaps the two roles except for the password databases (see
 /// [`is_password_db`]). machine-id is opaque — return current as-is.
+#[cfg(test)]
 pub(crate) fn merge_identity_db(
     rel_path: &str,
     current: Option<&[u8]>,
     new: Option<&[u8]>,
     policy: IdentityMergePolicy,
 ) -> Option<Vec<u8>> {
+    merge_identity_db_displacing(rel_path, current, new, policy, &HashSet::new())
+}
+
+/// The lowest and one past the highest id of a person's account.
+const HUMAN_IDS: std::ops::Range<u32> = 1000..65534;
+
+/// Target-only accounts and groups whose person-range id a source account
+/// or group already holds. ubuntu-bootc ships a `ubuntu` user and group at
+/// 1000, the id Bluefin's first user holds: merged target-first, the image's
+/// line came first, so the user's files showed as `ubuntu`'s and the
+/// first-boot check found no `/home/ubuntu`. The person on the source keeps
+/// the id; the image's account is left out of every identity database.
+pub fn displaced_target_accounts(current_dir: &Path, target_dir: &Path) -> HashSet<String> {
+    let mut displaced = HashSet::new();
+    for file in ["passwd", "group"] {
+        let read = |dir: &Path| fs::read_to_string(dir.join(file)).unwrap_or_default();
+        let (current, target) = (read(current_dir), read(target_dir));
+        let parse = |text: &str| -> Vec<(String, u32)> {
+            text.lines()
+                .filter_map(|line| {
+                    let mut f = line.split(':');
+                    let name = f.next()?.trim();
+                    let id = f.nth(1)?.trim().parse().ok()?;
+                    (!name.is_empty() && !name.starts_with('#')).then(|| (name.to_string(), id))
+                })
+                .collect()
+        };
+        let current = parse(&current);
+        let names: HashSet<&str> = current.iter().map(|(n, _)| n.as_str()).collect();
+        let ids: HashSet<u32> = current
+            .iter()
+            .map(|(_, id)| *id)
+            .filter(|id| HUMAN_IDS.contains(id))
+            .collect();
+        for (name, id) in parse(&target) {
+            if !names.contains(name.as_str()) && ids.contains(&id) {
+                displaced.insert(name);
+            }
+        }
+    }
+    displaced
+}
+
+/// Union-merge an identity database by its first colon-delimited field,
+/// as the policy orders the two sides, leaving out every line of `new`
+/// whose key is in `displaced` (see [`displaced_target_accounts`]).
+pub(crate) fn merge_identity_db_displacing(
+    rel_path: &str,
+    current: Option<&[u8]>,
+    new: Option<&[u8]>,
+    policy: IdentityMergePolicy,
+    displaced: &HashSet<String>,
+) -> Option<Vec<u8>> {
+    let kept;
+    let new = match new {
+        Some(bytes) if !displaced.is_empty() && rel_path != "machine-id" => {
+            let text = std::str::from_utf8(bytes).ok()?;
+            kept = text
+                .lines()
+                .filter(|line| !displaced.contains(line.split(':').next().unwrap_or("")))
+                .map(|line| format!("{line}\n"))
+                .collect::<String>();
+            Some(kept.as_bytes())
+        }
+        other => other,
+    };
     if rel_path == "machine-id" {
         return current
             .map(|s| s.to_vec())
@@ -684,10 +758,15 @@ pub fn prune_dangling_usr_symlinks(etc_dir: &Path, target_root: &Path) -> Result
 /// system: `target` itself when absolute, else `target` applied to the
 /// link's directory with `.` and `..` folded. Pure so it is table-tested.
 pub fn logical_symlink_target(link_rel: &Path, target: &Path) -> PathBuf {
+    fold_symlink(&Path::new("/etc").join(link_rel), target)
+}
+
+/// The absolute path a symlink at absolute `link` with `target` names.
+fn fold_symlink(link: &Path, target: &Path) -> PathBuf {
     let base = if target.is_absolute() {
         PathBuf::from("/")
     } else {
-        Path::new("/etc").join(link_rel.parent().unwrap_or(Path::new("")))
+        link.parent().unwrap_or(Path::new("/")).to_path_buf()
     };
     let mut out: Vec<std::ffi::OsString> = Vec::new();
     for comp in base.components().chain(target.components()) {
@@ -720,6 +799,31 @@ fn on_disk_location(logical: &Path, etc_root: &Path, target_root: &Path) -> Opti
     }
 }
 
+/// Whether `logical` exists on the booted system. Each symlink hop is
+/// followed through the deployment (the merged etc and the target's /usr),
+/// never through the running host: Ubuntu's `/etc/vtrgb ->
+/// /etc/alternatives/vtrgb -> /usr/share/console-setup/vtrgb` resolves on
+/// Ubuntu, but `fs::metadata` followed the last hop on the Fedora host and
+/// pruned it, with 121 CA links in /etc/ssl/certs (nightly 47648068625).
+fn present_on_booted_system(logical: &Path, etc_root: &Path, target_root: &Path) -> bool {
+    let mut logical = logical.to_path_buf();
+    // The kernel's own limit on a chain of symlinks.
+    for _ in 0..40 {
+        let Some(on_disk) = on_disk_location(&logical, etc_root, target_root) else {
+            return true;
+        };
+        match fs::symlink_metadata(&on_disk) {
+            Err(_) => return false,
+            Ok(meta) if meta.file_type().is_symlink() => match fs::read_link(&on_disk) {
+                Ok(next) => logical = fold_symlink(&logical, &next),
+                Err(_) => return false,
+            },
+            Ok(_) => return true,
+        }
+    }
+    false
+}
+
 fn prune_recursive(
     dir: &Path,
     etc_root: &Path,
@@ -737,10 +841,7 @@ fn prune_recursive(
             };
             let link_rel = path.strip_prefix(etc_root).unwrap_or(&path);
             let logical = logical_symlink_target(link_rel, &target);
-            let Some(resolved) = on_disk_location(&logical, etc_root, target_root) else {
-                continue;
-            };
-            if fs::metadata(&resolved).is_err() {
+            if !present_on_booted_system(&logical, etc_root, target_root) {
                 eprintln!(
                     "[phase4] pruning dangling /etc symlink: {} -> {} ({} is absent)",
                     path.display(),
@@ -868,6 +969,69 @@ fn collect_entries_recursive(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn target_account_on_the_persons_id_is_left_out() {
+        // Bluefin -> ubuntu-bootc (run 47730080765): the image's `ubuntu`
+        // user and group sit on 1000, which Bluefin's first user holds.
+        let cur = tempdir().unwrap();
+        let new = tempdir().unwrap();
+        let write = |dir: &Path, name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write(
+            cur.path(),
+            "passwd",
+            "root:x:0:0::/root:/bin/bash\nrealuser:x:1000:1000::/var/home/realuser:/bin/bash\n",
+        );
+        write(cur.path(), "group", "root:x:0:\nrealuser:x:1000:\n");
+        write(
+            cur.path(),
+            "shadow",
+            "root:!::::::\nrealuser:$6$h:1::::::\n",
+        );
+        write(
+            new.path(),
+            "passwd",
+            "root:x:0:0::/root:/bin/bash\nubuntu:x:1000:1000::/home/ubuntu:/bin/bash\nguest:x:1001:1001::/home/guest:/bin/bash\n_apt:x:42:65534::/nonexistent:/usr/sbin/nologin\n",
+        );
+        write(
+            new.path(),
+            "group",
+            "root:x:0:\nubuntu:x:1000:\nguest:x:1001:\n",
+        );
+        write(
+            new.path(),
+            "shadow",
+            "root:*::::::\nubuntu:!::::::\n_apt:*::::::\n",
+        );
+
+        let displaced = displaced_target_accounts(cur.path(), new.path());
+        assert_eq!(displaced, HashSet::from(["ubuntu".to_string()]));
+        for (file, kept) in [
+            ("passwd", vec!["realuser", "guest", "_apt"]),
+            ("group", vec!["realuser", "guest"]),
+            ("shadow", vec!["realuser", "_apt"]),
+        ] {
+            let merged = merge_identity_db_displacing(
+                file,
+                Some(&fs::read(cur.path().join(file)).unwrap()),
+                Some(&fs::read(new.path().join(file)).unwrap()),
+                IdentityMergePolicy::TargetFirst,
+                &displaced,
+            )
+            .unwrap();
+            let merged = String::from_utf8(merged).unwrap();
+            assert!(
+                !merged.lines().any(|l| l.starts_with("ubuntu:")),
+                "{file}: {merged}"
+            );
+            for name in kept {
+                assert!(
+                    merged.lines().any(|l| l.starts_with(&format!("{name}:"))),
+                    "{file} lost {name}: {merged}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn merge_passwd_preserves_current_and_adds_target_only_users() {
@@ -1162,6 +1326,67 @@ mod tests {
             assert!(
                 fs::symlink_metadata(etc.path().join(gone)).is_err(),
                 "{gone}"
+            );
+        }
+    }
+
+    /// Regression (nightly 47648068625, Bluefin to Ubuntu): a chain that ends
+    /// in the target's /usr must be followed through the deployment. The
+    /// host lacks /usr/share/console-setup, so following the last hop on the
+    /// host pruned /etc/vtrgb and setvtrgb.service failed on first boot.
+    #[test]
+    fn prune_follows_each_hop_through_the_deployment() {
+        let etc = tempdir().unwrap();
+        let target = tempdir().unwrap();
+        fs::create_dir_all(target.path().join("usr/share/no-such-host-dir")).unwrap();
+        fs::write(target.path().join("usr/share/no-such-host-dir/vtrgb"), "").unwrap();
+        fs::create_dir_all(target.path().join("usr/share/ca-certificates/mozilla")).unwrap();
+        fs::write(
+            target
+                .path()
+                .join("usr/share/ca-certificates/mozilla/Root.crt"),
+            "",
+        )
+        .unwrap();
+        fs::create_dir_all(etc.path().join("alternatives")).unwrap();
+        fs::create_dir_all(etc.path().join("ssl/certs")).unwrap();
+        // Ubuntu's alternatives chain, all absolute.
+        unix_fs::symlink(
+            "/usr/share/no-such-host-dir/vtrgb",
+            etc.path().join("alternatives/vtrgb"),
+        )
+        .unwrap();
+        unix_fs::symlink("/etc/alternatives/vtrgb", etc.path().join("vtrgb")).unwrap();
+        // Ubuntu's CA links: hash -> pem (relative) -> /usr (absolute).
+        unix_fs::symlink(
+            "/usr/share/ca-certificates/mozilla/Root.crt",
+            etc.path().join("ssl/certs/Root.pem"),
+        )
+        .unwrap();
+        unix_fs::symlink("Root.pem", etc.path().join("ssl/certs/0123abcd.0")).unwrap();
+        // A chain whose end the target lacks is still pruned.
+        unix_fs::symlink("/usr/share/missing", etc.path().join("alternatives/gone")).unwrap();
+        unix_fs::symlink("/etc/alternatives/gone", etc.path().join("gone")).unwrap();
+        // A loop never resolves.
+        unix_fs::symlink("loop-b", etc.path().join("loop-a")).unwrap();
+        unix_fs::symlink("loop-a", etc.path().join("loop-b")).unwrap();
+
+        prune_dangling_symlinks(etc.path(), target.path()).unwrap();
+        for kept in [
+            "vtrgb",
+            "alternatives/vtrgb",
+            "ssl/certs/Root.pem",
+            "ssl/certs/0123abcd.0",
+        ] {
+            assert!(
+                fs::symlink_metadata(etc.path().join(kept)).is_ok(),
+                "{kept} must survive"
+            );
+        }
+        for gone in ["gone", "alternatives/gone", "loop-a", "loop-b"] {
+            assert!(
+                fs::symlink_metadata(etc.path().join(gone)).is_err(),
+                "{gone} must be pruned"
             );
         }
     }

@@ -221,22 +221,33 @@ public static class MaintenanceText
     public static string RestartInto(Branding brand) => $"Restart into {brand.Name} →";
     public static string RestartFailed(Branding brand, string error) => $"Could not arm the {brand.Name} boot: " + error;
     public const string DeleteData = "Also delete my Linux data";
-    public const string DeleteDataDetail = "Removes root.disk. Your Linux files, and the sealed copy of a BitLocker recovery key, are permanently deleted. Leave unchecked to keep them for later.";
-    public static bool OffersPartition(UninstallInfo info) => info.OnDedicatedVol && info.ReclaimGB != 0;
+    public const string DeleteDataDetail = "Your Linux files are permanently deleted, with the saved copy of your BitLocker recovery key. Leave this unchecked to keep them for later.";
+    // The space to give back: a dedicated drive, the space set aside to
+    // replace Windows (media-writer#35), or both.
+    private static bool OffersDrive(UninstallInfo info) => info.OnDedicatedVol && info.ReclaimGB != 0;
+    private static bool OffersRoom(UninstallInfo info) => info.LinuxRoom && info.LinuxRoomGB != 0;
+    public static bool OffersPartition(UninstallInfo info) => OffersDrive(info) || OffersRoom(info);
     private static string Label(string? label) => string.IsNullOrEmpty(label) ? "wootc-data" : label;
-    public static string GiveBack(UninstallInfo info) => $"Give the {Round(info.ReclaimGB)} GB back to Windows";
-    public static string GiveBackDetail(UninstallInfo info) => $"Removes the {Label(info.VolumeLabel)} drive ({info.StorageDrive}:) and extends C: into the freed space.";
+    public static string GiveBack(UninstallInfo info) =>
+        $"Give the {Round((OffersDrive(info) ? info.ReclaimGB : 0) + (OffersRoom(info) ? info.LinuxRoomGB : 0))} GB back to Windows";
+    public static string GiveBackDetail(UninstallInfo info) => string.Join(" ", new[]
+    {
+        OffersDrive(info) ? $"Removes the {Label(info.VolumeLabel)} drive ({info.StorageDrive}:) and extends C: into the freed space." : "",
+        OffersRoom(info) ? "Gives drive C: back the space that was set aside to replace Windows." : "",
+    }.Where(text => text.Length != 0));
     public const string Reinstall = "Reinstall";
     public static string Uninstall(Branding brand) => $"Uninstall {brand.Name}";
     public const string Close = "Close";
 
     // The uninstall confirmation, from the engine's grant: what it observed,
     // not what the form assumed.
-    public static string ConfirmUninstallHead(Branding brand) => $"Remove {brand.Name}?\n\nThis removes the boot entry, the ESP files, and the deployer files.";
-    public const string ConfirmDeleteData = "\n\n⚠ Your Linux data (root.disk) will be permanently deleted.";
-    public const string ConfirmKeepData = "\n\nYour Linux data (root.disk) will be kept.";
+    public static string ConfirmUninstallHead(Branding brand) => $"Remove {brand.Name}?\n\nThis removes {brand.Name} from the startup menu of this PC, with its startup files. Windows stays as it is.";
+    public const string ConfirmDeleteData = "\n\nYour Linux files are permanently deleted.";
+    public const string ConfirmKeepData = "\n\nYour Linux files stay on this PC.";
     public static string ConfirmRemovePartition(NativeMaintenanceGrant grant) =>
-        $"\n⚠ The {Label(grant.VolumeLabel)} drive ({(grant.StorageDrive.Length != 0 ? grant.StorageDrive : "D")}:) will be removed and its space returned to C:.";
+        (grant.LinuxRoomGB > 0 && string.IsNullOrEmpty(grant.VolumeLabel) ? "" :
+            $"\n⚠ The {Label(grant.VolumeLabel)} drive ({(grant.StorageDrive.Length != 0 ? grant.StorageDrive : "D")}:) will be removed and its space returned to C:.") +
+        (grant.LinuxRoomGB > 0 ? $"\n⚠ The {Round(grant.LinuxRoomGB)} GB set aside to replace Windows will be returned to C:." : "");
     public static string ConfirmUninstall(Branding brand, NativeMaintenanceGrant grant) =>
         ConfirmUninstallHead(brand) + (grant.DeleteRootDisk ? ConfirmDeleteData : ConfirmKeepData) + (grant.RemovePartition ? ConfirmRemovePartition(grant) : "");
     public static string Removed(Branding brand) => $"{brand.Name} has been removed. Windows is unchanged.";
@@ -277,8 +288,8 @@ public static class MaintenanceText
     public static string Remove(Branding brand) => $"Remove {brand.Name}";
     public const string KeepWindows = "Keep Windows only";
     public const string RepairBoot = "Repair boot";
-    public const string TryAgain = "Try again →";
-    public static string ConfirmRemove(Branding brand) => $"Remove {brand.Name} files and restore the boot configuration?";
+    public const string TryAgain = "Try again";
+    public static string ConfirmRemove(Branding brand) => $"Remove the {brand.Name} files and make Windows start normally again?";
     public static string RemovalError(string error) => "Removal encountered an error: " + error;
     public const string WindowsRestored = "Windows will start normally. Your setup files are kept, so you can try again later.";
     public static string RestoreFailed(string error) => "Windows boot was not restored: " + error;

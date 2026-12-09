@@ -55,6 +55,15 @@ func runRecoverStartup() error {
 		return nil // nothing armed
 	}
 
+	// Reconcile the recovery tasks with the staged executable before the
+	// verdict table runs. A package update or a moved state directory can
+	// leave a task pointing at a file that is no longer the staged
+	// recovery executable, and nothing else re-checks the tasks after the
+	// arm-time registration.
+	if err := ensureRecoveryTasks(); err != nil {
+		return fmt.Errorf("reconciling recovery tasks at startup: %w", err)
+	}
+
 	if !ok {
 		ls = LifecycleState{State: StateArmed}
 	}
@@ -337,9 +346,93 @@ func unregisterRecoveryTasks() error {
 	return nil
 }
 
+// ensureRecoveryTasks reconciles the recovery scheduled tasks with the
+// staged recovery executable while an install is armed. Arm time is the
+// only moment the tasks are written; afterwards a package update (the
+// MSIX folder changes with every version), a moved state directory, or a
+// deleted task leaves recovery pointing at the wrong file, or at nothing,
+// with no repair. This check runs from both recovery entry points
+// (startup and logon), so the first boot or logon after such a change
+// repairs the tasks before they are needed.
+//
+// The repair is narrow, and recoveryTaskRepairFor draws its lines: a task
+// that matches the expected identity is left alone, a missing task is
+// registered, and a task that differs only in the executable it points
+// at is replaced, because every other field already proves it is this
+// install's task. Any other difference is reported and the task is left
+// in place, exactly as registration treats a foreign same-name task.
+// Nothing happens when no install is armed, and nothing happens when the
+// staged executable is not the one armed.json recorded: which bytes
+// recovery trusts is the arm flow's decision, never a repair's.
+func ensureRecoveryTasks() error {
+	armed, err := readArmedJSON()
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // nothing armed: no tasks are this install's to keep
+		}
+		return fmt.Errorf("reading armed.json: %w", err)
+	}
+	if armed.StorageDrive != "" {
+		setStorageDrive(armed.StorageDrive)
+	}
+	stagedExe := filepath.Join(wootcDir(), "install", stagedEngineName)
+	if _, err := os.Stat(stagedExe); err != nil {
+		return fmt.Errorf("staged recovery executable is unavailable: %w", err)
+	}
+	if armed.ExeHash != "" {
+		h, err := hashFile(stagedExe)
+		if err != nil {
+			return fmt.Errorf("hashing the staged recovery executable: %w", err)
+		}
+		if h != armed.ExeHash {
+			return fmt.Errorf("staged recovery executable hash mismatch: refusing to reconcile recovery tasks")
+		}
+	}
+	var failures []string
+	for _, spec := range recoveryTaskSpecs(stagedExe) {
+		if err := reconcileRecoveryTask(spec); err != nil {
+			failures = append(failures, err.Error())
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("recovery task reconciliation incomplete: %s", strings.Join(failures, "; "))
+	}
+	return nil
+}
+
+// reconcileRecoveryTask applies the recoveryTaskRepairFor decision to one
+// task. Registration re-queries and verifies the identity it created, so
+// a repair reports success only when the scheduler then holds the
+// expected task.
+func reconcileRecoveryTask(spec recoveryTaskIdentity) error {
+	actual, err := queryRecoveryTask(spec.Name)
+	if err != nil {
+		return err
+	}
+	switch recoveryTaskRepairFor(actual, spec) {
+	case recoveryTaskRepairNone:
+		return nil
+	case recoveryTaskRepairRegister:
+		return registerScheduledTask(spec)
+	case recoveryTaskRepairReregister:
+		if err := removeScheduledTask(spec); err != nil {
+			return err
+		}
+		return registerScheduledTask(spec)
+	default:
+		return fmt.Errorf("scheduled task %q exists but is not the expected recovery task; leaving it in place", spec.Name)
+	}
+}
+
 // runRecoverPrompt displays the recovery prompt on user logon when an actionable
 // verdict exists.
 func runRecoverPrompt() error {
+	// The logon entry point reconciles the tasks as well: it can repair a
+	// drifted startup task even when that task can no longer start the
+	// engine itself.
+	if err := ensureRecoveryTasks(); err != nil {
+		return fmt.Errorf("reconciling recovery tasks at logon: %w", err)
+	}
 	v, err := readRecoveryVerdict()
 	if err != nil {
 		if os.IsNotExist(err) {

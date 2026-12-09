@@ -92,19 +92,27 @@ public static class MigrateFlow
 
     private static bool IsTunaOS(ConfigurationImage image) => image.ImageRef.StartsWith(TunaOSRegistry, StringComparison.Ordinal);
 
-    // "TunaOS GNOME", or "Bluefin".
-    public static string ImageTitle(ConfigurationImage image) =>
-        IsTunaOS(image) ? $"TunaOS {(image.DesktopName.Length == 0 ? image.Name : image.DesktopName)}" : image.Name;
+    // "TunaOS GNOME (Fedora base)", or "Bluefin". The code name is never part of it.
+    public static string ImageTitle(ConfigurationImage image)
+    {
+        if (!IsTunaOS(image)) return image.Name;
+        string title = $"TunaOS {(image.DesktopName.Length == 0 ? image.Name : image.DesktopName)}";
+        return image.Distinguisher.Length == 0 ? title : $"{title} ({image.Distinguisher} base)";
+    }
 
-    // "Based on Fedora 44 · Bonito", or "GNOME, based on Universal Blue (Fedora)".
+    // "Based on Fedora 44", or "GNOME, based on Universal Blue (Fedora)".
     public static string ImageSubtitle(ConfigurationImage image)
     {
         string basedOn = image.Base.Length == 0 ? "" : $"Based on {image.Base}";
-        if (IsTunaOS(image))
-            return string.Join(" · ", new[] { basedOn, image.DesktopName.Length == 0 ? "" : image.Name }.Where(part => part.Length != 0));
+        if (IsTunaOS(image)) return basedOn;
         if (image.DesktopName.Length != 0 && image.Base.Length != 0) return $"{image.DesktopName}, based on {image.Base}";
         return image.DesktopName.Length != 0 ? image.DesktopName : basedOn;
     }
+
+    // Small print under a TunaOS entry: "Code name: Bonito", or "" when the
+    // title already shows the name.
+    public static string ImageCodeName(ConfigurationImage image) =>
+        IsTunaOS(image) && image.DesktopName.Length != 0 && image.Name.Length != 0 ? $"Code name: {image.Name}" : "";
 
     // The second line of an entry in the list of systems: the subtitle, then the status.
     public static string ImageDetail(ConfigurationImage image) =>
@@ -134,12 +142,20 @@ public static class MigrateFlow
             _ => "The Linux disk is not encrypted.",
         });
         if (model.WindowsLook) lines.Add("Linux uses a familiar Windows appearance.");
+        if (model.ReplaceWindows) lines.Add(ReplaceWindowsReview(model.DiskSizeGb));
         var apps = model.DetectedApps.Where(app => model.IsAppSelected(app.Flatpak)).Select(app => app.Name).ToArray();
         if (apps.Length == 1) lines.Add($"The app installs 1 app from Flathub: {apps[0]}.");
         else if (apps.Length > 1) lines.Add($"The app installs {apps.Length} apps from Flathub: {string.Join(", ", apps)}.");
         lines.Add("Windows and your files stay on this PC.");
         return lines;
     }
+
+    // "Replace Windows": the choice on the account page and its review line.
+    // Plain words only: Windows stays until the person is sure.
+    public const string ReplaceWindowsChoice = "Get ready to replace Windows later";
+    public const string ReplaceWindowsDetail = "Windows stays until you are sure. The app also sets aside space on drive C: now, so that Linux can move there later. If you uninstall, you can give the space back to Windows.";
+    public static string ReplaceWindowsReview(int diskSizeGb) =>
+        $"The app sets aside {diskSizeGb + 1} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
 
     // The manage page's line for a startup route without its own screen.
     public static string ManageNote(StartupRoute route) => route == StartupRoute.Progress

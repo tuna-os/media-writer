@@ -4,11 +4,13 @@ import os
 import sys
 
 HOST = os.environ.get("WOOTC_HOST", "/run/wootc/host")
+# Installer records stay on the host volume when profiles are on BitLocker C:.
+INSTALL_ROOT = os.environ.get("WOOTC_INSTALL_ROOT") or HOST
 
 slurp = None
 for candidate in (
-    os.path.join(HOST, "wootc", "install", "slurp", "slurp.json"),
-    os.path.join(HOST, "wootc", "install", "slurp.json")
+    os.path.join(INSTALL_ROOT, "wootc", "install", "slurp", "slurp.json"),
+    os.path.join(INSTALL_ROOT, "wootc", "install", "slurp.json")
 ):
     if os.path.exists(candidate):
         slurp = candidate
@@ -17,15 +19,19 @@ for candidate in (
 items = []
 if slurp:
     try:
-        keys = json.load(open(slurp)).keys()
+        data = json.load(open(slurp))
+        keys = data.keys()
     except Exception:
-        keys = ("look",)
+        data, keys = {}, ("look",)
     for key in keys:
+        count = 1
+        if key == "wallpapers" and isinstance(data.get(key), list):
+            count = len(data[key])
         items.append({
             "id": f"look-{key}",
             "label": key.replace("Apps", " apps"),
             "detail": "Windows-style setting",
-            "fileCount": 1,
+            "fileCount": count,
             "sizeBytes": 0
         })
 

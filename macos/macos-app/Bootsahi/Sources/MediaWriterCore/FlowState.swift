@@ -4,7 +4,7 @@
 // Copied from tuna-os/iso-builder desktop/macos/Sources/MediaWriterCore/FlowState.swift
 // (b7774cf) under the Apache License, Version 2.0 (see LICENSE-APACHE-2.0 at
 // the root of this Swift package). Modified in Bootsahi: prepared installer cells from links.
-// Distributed as part of Bootsahi (TunaOS Media Writer for macOS, GPL-3.0).
+// Distributed as part of Bootsahi (Escape Hatch for macOS, GPL-3.0).
 
 import Foundation
 
@@ -207,7 +207,7 @@ public struct FlowState: Equatable, Sendable {
 
     // 4. Done
     public var outcome: Outcome?
-    /// Helper log for "Show details" (stderr + `log` events of the last job).
+    /// Helper log for "Show Details" (stderr + `log` events of the last job).
     public var log = ""
 
     /// macOS cannot boot these images (Apple Silicon) or is the wrong place to

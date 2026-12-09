@@ -100,12 +100,20 @@ gui_native_installer_file() {
 
 # PowerShell that sets $bundle to the package directory. ProgramW6432 is the
 # 64-bit Program Files even when the guest agent runs as a 32-bit process.
+# NATIVE_BUNDLE_PARENT names the installer that put the package there: the
+# preview installer (preview.iss, the GUI cell's default) or the production
+# setup (setup.iss), which the OEM cell installs (lib/oem-native-summary.sh).
 gui_native_bundle_ps() {
     [[ "${NATIVE_BRAND:-}" =~ ^[a-z]+$ ]] || return 1
+    local parent="${NATIVE_BUNDLE_PARENT:-wootc Native Preview}"
+    case "$parent" in
+        'wootc Native Preview'|'wootc Native') ;;
+        *) return 1 ;;
+    esac
     # shellcheck disable=SC2016
     printf '%s\n' '$pf = $env:ProgramW6432' \
         'if (-not $pf) { $pf = $env:ProgramFiles }' \
-        "\$bundle = Join-Path \$pf \"wootc Native Preview\\$NATIVE_BRAND\\bundle\""
+        "\$bundle = Join-Path \$pf \"$parent\\$NATIVE_BRAND\\bundle\""
 }
 
 # robocopy's exit code: 0-7 copied (bits for extra/mismatched files), 8+ failed.

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Set up your account
+Name=Set Up Your Account
 Comment=Carry over your name and picture from Windows, and pick a Linux password
-Exec=wootc-user-gui
-Icon=system-users
+Exec=/var/usrlocal/bin/wootc-user-gui
+Icon=avatar-default
 Terminal=false
 Categories=System;Settings;

@@ -7,6 +7,7 @@ setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     MAN="$REPO_ROOT/payload/migration/wootc-manifest"
     export WOOTC_HOST="$BATS_TEST_TMPDIR/host"
+    export WOOTC_BITLOCKER_ROOT="$BATS_TEST_TMPDIR/no-bitlocker"
     U="$WOOTC_HOST/Users/alice"
     mkdir -p "$U/Documents" "$U/Pictures" "$WOOTC_HOST/Users/Public"
     echo a >"$U/Documents/a.txt"; echo b >"$U/Documents/b.txt"; echo c >"$U/Pictures/c.jpg"
@@ -57,4 +58,19 @@ cat_field() {  # $1=category id  $2=jq-ish python path within that category
     run bash -c "'$MAN' scan bob"
     [ "$status" -eq 0 ]
     echo "$output" | python3 -c "import sys,json; d=json.load(sys.stdin); assert all(not c['present'] for c in d['users'][0]['categories'])"
+}
+
+@test "on a BitLocker install the chooser reads profiles and programs from the unlocked C:" {
+    # wootc-mount-user-dirs unlocks C: read-only; the host volume keeps only
+    # the installer's records (run 47686552434: the chooser listed no Steam).
+    export WOOTC_BITLOCKER_ROOT="$BATS_TEST_TMPDIR/bitlk"
+    mkdir -p "$WOOTC_BITLOCKER_ROOT"
+    mv "$WOOTC_HOST/Users" "$WOOTC_HOST/Program Files (x86)" "$WOOTC_BITLOCKER_ROOT/"
+    run bash -c "'$MAN' scan --all"
+    [ "$status" -eq 0 ]
+    users=$(echo "$output" | python3 -c "import sys,json; print([u['winUser'] for u in json.load(sys.stdin)['users']])")
+    [[ "$users" == "['alice']" ]]
+    for c in files browsers games wifi wsl; do
+        echo "$output" | cat_field "$c" "['present']" | grep -q True
+    done
 }

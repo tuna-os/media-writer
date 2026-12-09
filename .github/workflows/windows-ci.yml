@@ -274,9 +274,10 @@ jobs:
       - name: Validate PowerShell policy and execute mocked storage controls
         shell: powershell
         run: |
-          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1')
+          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1', 'app/partition-policy-linux-room.ps1', 'app/partition-policy-linux-room.tests.ps1')
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell policy lint failed' }
           & ./app/partition-policy.tests.ps1
+          & ./app/partition-policy-linux-room.tests.ps1
 
   lint:
     name: lint (shellcheck + yamllint)
@@ -303,7 +304,7 @@ jobs:
             tests/e2e/steps.sh tests/e2e/e2e-brand.sh \
             tests/e2e/phase-ledger.sh tests/e2e/phase3-snapshot.sh \
             tests/e2e/lib/results.sh \
-            tests/e2e/lib/qga-transport.sh tests/e2e/lib/host-runtime.sh tests/e2e/lib/retention.sh tests/e2e/lib/vm-start.sh tests/e2e/lib/gui-session.sh tests/e2e/lib/gui-observations.sh tests/e2e/lib/gui-native.sh tests/e2e/lib/mok.sh tests/e2e/lib/phase2-second-boot.sh \
+            tests/e2e/lib/qga-transport.sh tests/e2e/lib/host-runtime.sh tests/e2e/lib/retention.sh tests/e2e/lib/vm-start.sh tests/e2e/lib/gui-session.sh tests/e2e/lib/gui-observations.sh tests/e2e/lib/gui-native.sh tests/e2e/lib/oem-native-summary.sh tests/e2e/lib/mok.sh tests/e2e/lib/phase2-second-boot.sh tests/e2e/lib/linux-graduation.sh tests/e2e/lib/remove-windows.sh \
             tests/e2e/lib/result-runner.sh tests/e2e/lib/migration.sh tests/e2e/lib/phase2-units.sh \
             tests/e2e/lib/snapshot-prime.sh tests/e2e/lib/offline-bundle.sh \
             payload/steps.sh
@@ -315,6 +316,7 @@ jobs:
             payload/migration/wootc-wifi-bridge \
             payload/migration/wootc-wsl-bridge \
             payload/migration/wootc-developer-bridge \
+            payload/migration/wootc-games-bridge \
             payload/migration/wootc-apply-look
 
       - name: yamllint

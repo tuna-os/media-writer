@@ -190,8 +190,16 @@ func uninstall(ctx context.Context) error {
 
 // getUninstallInfo locates root.disk across C: and any data volumes, detects
 // partial/staged/armed/failed/orphaned states, and reports whether storage sits
-// on a wootc-created dedicated partition (SPEC §5).
+// on a wootc-created dedicated partition (SPEC §5). It also reports the
+// "Replace Windows" space after C: (fillLinuxRoomInfo), which keeps the
+// uninstall screen reachable until that space is given back.
 func getUninstallInfo() UninstallInfo {
+	info := getInstallationUninstallInfo()
+	fillLinuxRoomInfo(&info)
+	return info
+}
+
+func getInstallationUninstallInfo() UninstallInfo {
 	// 1. Search C: first, then any fixed volume, for wootc\disks\root.{vhdx,disk}.
 	drives := []string{"C"}
 	for _, dp := range listDataPartitions() {
@@ -308,7 +316,8 @@ func hasUninstallRegistryEntry() bool {
 	return err != nil || strings.TrimSpace(out) == "EXISTS"
 }
 
-// cleanupESP deletes only attributable regular files, preserving neighbours.
+// cleanupESP deletes only attributable regular files, preserving neighbours,
+// and then the directories in EFI\wootc that this leaves empty.
 func cleanupESP() error {
 	espPath, err := findESP()
 	if err != nil {
@@ -367,6 +376,30 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 	if info.Found && info.StorageDrive != "" {
 		drive = info.StorageDrive
 	}
+	// Every uninstall, not only the give-back, would stop a Linux that runs
+	// from the "Replace Windows" room from starting: refuse first.
+	if err := guardLinuxInRoom(readLinuxRoomReceipt, func(room LinuxRoomReceipt) error {
+		return checkLinuxRoomGiveBack(room, []string{drive, "C"}, opts.RemoveLinux)
+	}, opts.RemoveLinux); err != nil {
+		return err
+	}
+	// "Give the space back" covers two receipts: the wootc data partition and
+	// the "Replace Windows" space after C: (linux_room.go). Each is removed
+	// only through its own receipt. A missing data receipt is accepted only
+	// when a Linux room receipt exists; any unsafe receipt still refuses.
+	var roomReceipt LinuxRoomReceipt
+	removeRoom, roomDone := false, false
+	if opts.RemovePartition {
+		receipt, err := readLinuxRoomReceipt()
+		if err == nil {
+			roomReceipt, removeRoom = receipt, true
+			if _, dataErr := readStoragePartitionReceipt(); os.IsNotExist(dataErr) {
+				opts.RemovePartition = false
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("giving space back refused; the record of space set aside for Linux is unsafe: %w", err)
+		}
+	}
 	var partitionReceipt StoragePartitionReceipt
 	if opts.RemovePartition {
 		var err error
@@ -408,6 +441,19 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		}
 		if err := markStoragePartitionRemoval(partitionReceipt); err != nil {
 			return fmt.Errorf("record explicit partition removal: %w", err)
+		}
+	}
+	if removeRoom {
+		// Once Linux runs from the room (stage 3), its partitions are the
+		// person's system: refuse before anything changes, unless they chose
+		// to remove Linux too.
+		if err := checkLinuxRoomGiveBack(roomReceipt, []string{drive, "C"}, opts.RemoveLinux); err != nil {
+			return err
+		}
+		// Verified and recorded before any file, boot entry or partition goes.
+		var err error
+		if roomDone, err = prepareLinuxRoomRemoval(roomReceipt); err != nil {
+			return err
 		}
 	}
 	setStorageDrive(drive)
@@ -523,7 +569,14 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		}
 	}
 
-	// 4. Optionally remove a wootc-created data partition and extend C:.
+	// 4. Optionally give the "Replace Windows" space back to C:. It goes
+	// first: its partitions can sit between C: and a data partition.
+	if removeRoom && !roomDone && len(errs) == 0 {
+		if err := removeLinuxRoomAndExtendC(roomReceipt); err != nil {
+			errs = append(errs, fmt.Sprintf("giving the space set aside for Linux back to C:: %v", err))
+		}
+	}
+	// 5. Optionally remove a wootc-created data partition and extend C:.
 	if opts.RemovePartition && len(errs) == 0 {
 		if err := removePartitionAndExtendC(drive, partitionReceipt); err != nil {
 			errs = append(errs, fmt.Sprintf("removing data partition %s: %v", drive, err))
@@ -535,7 +588,7 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		}
 	}
 
-	// 5. Verification pass: ensure all wootc-owned boot artifacts and installer
+	// 6. Verification pass: ensure all wootc-owned boot artifacts and installer
 	// state are gone and report failures if anything remained.
 	if vErrs := verifyUninstallClean(opts, drive); len(vErrs) > 0 {
 		errs = append(errs, vErrs...)
@@ -543,6 +596,11 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 
 	if len(errs) > 0 {
 		return fmt.Errorf("uninstall cleanup incomplete:\n- %s", strings.Join(errs, "\n- "))
+	}
+	if removeRoom {
+		if err := clearCompletedLinuxRoomRemoval(roomReceipt); err != nil {
+			return err
+		}
 	}
 	if opts.RemovePartition {
 		return clearCompletedStoragePartitionRemoval(partitionReceipt)

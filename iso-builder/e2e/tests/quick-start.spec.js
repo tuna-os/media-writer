@@ -112,7 +112,7 @@ test.describe("one-click download view", () => {
       await page.locator("#quick-base").selectOption(QUALIFIED_BASE);
       expect((await route(page)).kind).toBe("app");
       await expect(page.locator("#quick-app-download")).toHaveAttribute("href", WRITER.assets["linux-x86_64"].url);
-      await expect(page.locator("#quick-app-download")).toHaveText("Get TunaOS Media Writer for Linux");
+      await expect(page.locator("#quick-app-download")).toHaveText("Get Escape Hatch for Linux");
       await expect(page.locator("#quick-app-reason")).toContainText(why === "too little memory" ? "memory" : "storage");
       await expect(page.locator("#quick-app-other a")).toHaveText(["macOS", "Windows"]);
       // Stock Ubuntu has no Flatpak: the one-time setup, and no ISO to fall
@@ -145,7 +145,7 @@ test.describe("one-click download view", () => {
     await page.locator("#introspect").click();
     await expect(page.locator("#fallbackcard")).toBeVisible();
     await expect(page.locator("#fallback-app-link")).toHaveAttribute("href", WRITER.assets["linux-x86_64"].url);
-    await expect(page.locator("#fallback-app-link")).toHaveText("TunaOS Media Writer for Linux");
+    await expect(page.locator("#fallback-app-link")).toHaveText("Escape Hatch for Linux");
   });
 
   test("one click builds with each desktop's default apps, never the previous desktop's", async ({ page }) => {
@@ -199,11 +199,11 @@ test("the first-launch hint follows the release's recorded signing, per OS", asy
   signed.assets["windows-x64"].signed = false;
   await open(page, { prebuilt: {}, mediaWriter: signed, platform: "macOS" });
   await settled(page);
-  await expect(page.locator("#quick-app-download")).toHaveText("Get TunaOS Media Writer for macOS");
+  await expect(page.locator("#quick-app-download")).toHaveText("Get Escape Hatch for macOS");
   await expect(page.locator("#quick-app-hint")).toBeHidden();
   await open(page, { prebuilt: {}, mediaWriter: signed, platform: "Windows" });
   await settled(page);
-  await expect(page.locator("#quick-app-hint")).toHaveText("If Windows SmartScreen warns you, choose More info, then Run anyway.");
+  await expect(page.locator("#quick-app-hint")).toHaveText("If Windows SmartScreen warns you, choose More info, then Run anyway. First check the download against the published SHA-256 checksum.");
 });
 
 test("macOS: the unsigned app opens from Privacy & Security, and Apple Silicon is told the stick is for a PC", async ({ page }) => {
@@ -234,7 +234,7 @@ test("macOS: the unsigned app opens from Privacy & Security, and Apple Silicon i
   await expect(note).toBeHidden();
 });
 
-test.describe("TunaOS Media Writer beside every route", () => {
+test.describe("Escape Hatch beside every route", () => {
   test.describe.configure({ timeout: 60_000 });
   const app = page => page.locator("#quick-app");
 
@@ -246,7 +246,7 @@ test.describe("TunaOS Media Writer beside every route", () => {
     await expect(page.locator("#quick-download")).toBeVisible();
     await expect(app(page)).toBeVisible();
     await expect(app(page)).toHaveClass(/is-secondary/);
-    await expect(page.locator("#quick-app-title")).toHaveText("Or skip the ISO file: TunaOS Media Writer downloads TunaOS and writes the USB stick for you.");
+    await expect(page.locator("#quick-app-title")).toHaveText("Or skip the ISO file: Escape Hatch downloads TunaOS and writes the USB stick for you.");
     await expect(page.locator("#quick-app-reason")).toBeHidden();
     await expect(page.locator("#quick-app-download")).toHaveAttribute("href", WRITER.assets["linux-x86_64"].url);
     await expect(page.locator("#quick-app-open")).toHaveAttribute("href", `tunaos-media-writer://build?target=${QUALIFIED_BASE}%3Agnome%3Alinux%2Famd64`);
@@ -351,7 +351,7 @@ test.describe("the USB path, in plain words", () => {
       await open(page, options);
       await settled(page);
       await expect(page.locator("#quick-usb")).toHaveText("You need a USB stick of 16 GB or larger; everything on it is erased.");
-      await expect(page.locator("#quick-erase")).toHaveText("Installing erases the computer’s drive. Want to keep Windows? TunaOS Media Writer can install TunaOS next to it.");
+      await expect(page.locator("#quick-erase")).toHaveText("Installing erases the computer’s drive. Want to keep Windows? Escape Hatch can install TunaOS next to it.");
       await expect(page.locator("#quick-erase a")).toHaveAttribute("href", "https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi");
     }
   });

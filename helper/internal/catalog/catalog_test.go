@@ -151,3 +151,18 @@ func TestValidFlatpakID(t *testing.T) {
 		}
 	}
 }
+
+// One name per system (catalog/README.md "Display names"): the apps show a
+// base label as the distribution ("Fedora 44"). The code name (the base id,
+// "bonito") is never that label.
+func TestBaseLabelsNameTheDistribution(t *testing.T) {
+	ev := embeddedOrFail(t).Model()
+	if len(ev.Bases) == 0 {
+		t.Fatal("no bases")
+	}
+	for _, b := range ev.Bases {
+		if b.Label == "" || strings.Contains(strings.ToLower(b.Label), strings.ToLower(b.ID)) {
+			t.Errorf("base %q: label %q must name the distribution, not the code name", b.ID, b.Label)
+		}
+	}
+}

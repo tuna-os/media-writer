@@ -37,9 +37,8 @@ var punchOther []byte
 const enginePkg = "./cmd/purebuild"
 
 // writeMediumPkg is tacklebox's full CLI, which carries the write-medium
-// subcommand (tuna-os/tacklebox#512). It is built with -pkg from a branch
-// checkout (-mod), never from the pinned module, until that PR merges and
-// both pins move together.
+// subcommand. It is built with -pkg from a checkout at the pin (-mod): the
+// pinned module zip lacks a nested module its go.mod replaces.
 const writeMediumPkg = "./cmd/tacklebox"
 
 func main() {

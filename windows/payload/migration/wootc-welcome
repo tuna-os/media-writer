@@ -11,6 +11,17 @@
 # Over From Windows" dashboard — which explains what came over and offers
 # everything else. A marker file makes every later login silent.
 set -u
+
+# Helpers are installed in /var/usrlocal/bin. /usr/local is not always a link
+# to it (yellowfin ships a real /usr/local directory), so add the directory to
+# PATH. A helper that is already on PATH keeps precedence.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
 marker="$HOME/.config/wootc/welcomed"
 [ -e "$marker" ] && exit 0
 mkdir -p "$HOME/.config/wootc" 2>/dev/null || exit 0
@@ -22,7 +33,7 @@ fi
 # No dashboard on this image: at least say hello and name the tools.
 if command -v notify-send >/dev/null 2>&1; then
     notify-send "Welcome to TunaOS" \
-        "Your Windows files are already in your home folders. Open 'Bring Over From Windows' any time to bring more — and Windows itself is one reboot away." \
+        "Your Windows files are already in your home folders. Open “Bring Over From Windows” to bring more. Windows is one restart away." \
         2>/dev/null || true
 fi
 exit 0

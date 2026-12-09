@@ -11,12 +11,66 @@
 #
 # Engine/parsing logic is isolated in GoNativeEngine so it can be smoke-tested
 # with no display:  wootc-go-native-gui --self-test
+import gettext
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 
-ENGINE = os.environ.get("WOOTC_GN_BIN", "wootc-go-native")
+_ = gettext.translation("wootc", fallback=True).gettext
+
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+ENGINE = os.environ.get("WOOTC_GN_BIN", helper_path("wootc-go-native"))
+# Stage 4 of "Replace Windows" (#35): the static engine, which pkexec runs by
+# its installed path (polkit action org.tunaos.wootc.remove-windows).
+GRADUATE = os.environ.get("WOOTC_GRADUATE_BIN", "/var/usrlocal/bin/wootc-graduate")
+RW_EXIT_RESTART = 10  # a restart continues the removal
+RW_EXIT_REFUSED = 3
+
+
+def remove_windows_text(status):
+    """What the confirmation says: what goes and what stays. Pure, so the
+    wording can be checked without a display."""
+    goes = [_("Windows and every program installed in it"),
+            _("Windows settings and accounts"),
+            _("The copy of Linux on the Windows drive, which is the way back to Windows")]
+    stays = [_("Your files: they are copied into Linux before anything is removed")]
+    folders = status.get("bridged") or []
+    if folders:
+        stays.append(_("Folders still on Windows, copied first: {list}").format(
+            list=", ".join(os.path.basename(f) for f in folders)))
+    stays.append(_("Linux, with all the space Windows used"))
+    body = (_("This cannot be undone.") + "\n\n" + _("Removed:") + "\n" +
+            "\n".join("• " + g for g in goes) + "\n\n" + _("Kept:") + "\n" +
+            "\n".join("• " + s for s in stays) + "\n\n" +
+            _("The computer restarts twice. Keep it plugged in."))
+    return {
+        "heading": _("Remove Windows?"),
+        "body": body,
+        "acknowledge": _("I understand Windows and its programs will be removed for good"),
+        "remove": _("Remove Windows"),
+    }
+
+
+def remove_windows_progress(status):
+    """A line for a removal that has started, or None."""
+    stage = (status or {}).get("stage") or ""
+    if not stage:
+        return None
+    if stage == "done":
+        return _("Windows is removed. Linux has the whole drive.")
+    return _("Removing Windows is under way. Restart the computer to continue it.")
 
 
 class GoNativeEngine:
@@ -80,14 +134,54 @@ class GoNativeEngine:
         for line in out.splitlines():
             parts = line.split(None, 3)
             if len(parts) >= 3 and parts[2] == "disk":
-                disks.append({"path": parts[0], "size": parts[1],
-                              "model": parts[3] if len(parts) > 3 else ""})
+                # lsblk -r writes a space in a model name as "\x20".
+                model = re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)),
+                               parts[3]) if len(parts) > 3 else ""
+                disks.append({"path": parts[0], "size": parts[1], "model": model})
         return disks
 
     def graduate_to_disk(self, device):
         """Install the running OS onto a spare disk (reversible: Windows +
         root.disk untouched). Elevated + gated."""
         return self._run_root(f"migrate --to-disk {device} --execute")
+
+    def remove_windows_status(self, graduate=None):
+        """`wootc-graduate remove-windows status --json`, or None when the
+        engine is not installed or cannot tell."""
+        graduate = graduate or GRADUATE
+        try:
+            p = subprocess.run([graduate, "remove-windows", "status", "--json"],
+                               capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if p.returncode != 0:
+            return None
+        try:
+            data = json.loads(p.stdout or "{}")
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def remove_windows(self, graduate=None):
+        """Start the removal after the person's confirmation. It runs as root
+        through pkexec, with no shell, and restarts the computer when a step
+        needs it. Returns True when a restart was requested."""
+        graduate = graduate or GRADUATE
+        cmd = [graduate, "remove-windows", "run", "--confirm", "--reboot"]
+        if self.pkexec:
+            cmd = ["pkexec"] + cmd
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode == 0:
+            return False
+        if p.returncode == RW_EXIT_RESTART:
+            return True
+        msg = p.stderr.strip()
+        if p.returncode == RW_EXIT_REFUSED:
+            # A refusal is written for the person (for example "Music is
+            # open in rhythmbox. Close these apps and try again."); show that
+            # sentence, not the tool's prefix.
+            msg = msg.rsplit("remove-windows: refused:", 1)[-1].strip()
+        raise RuntimeError(msg or _("Removing Windows did not start"))
 
     def reclaim(self):
         """Delete Windows and grow Linux (IRREVERSIBLE). Elevated + gated; the
@@ -146,11 +240,13 @@ def build_gui():
     GLib.set_prgname("wootc-go-native-gui")
 
     eng = GoNativeEngine()
+    esc = GLib.markup_escape_text
 
     class Win(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title="Move to Linux",
-                             default_width=560, default_height=520)
+            super().__init__(application=app, title=_("Move Fully to Linux"),
+                             default_width=560, default_height=520,
+                             width_request=360, height_request=294)
             self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT)
             tb = Adw.ToolbarView()
             tb.add_top_bar(Adw.HeaderBar())
@@ -161,8 +257,10 @@ def build_gui():
         # ── helpers ──────────────────────────────────────────────────────────
         def _page(self, title, subtitle=None):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                          margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
-            box.append(Gtk.Label(label=f"<b><big>{title}</big></b>", use_markup=True, xalign=0))
+                          margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+            heading = Gtk.Label(label=title, xalign=0, wrap=True)
+            heading.add_css_class("title-2")
+            box.append(heading)
             if subtitle:
                 s = Gtk.Label(label=subtitle, xalign=0, wrap=True)
                 s.add_css_class("dim-label")
@@ -170,100 +268,167 @@ def build_gui():
             return box
 
         def _swap(self, name, widget):
+            page = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                      child=Adw.Clamp(maximum_size=600, child=widget))
             old = self.stack.get_child_by_name(name)
             if old:
                 self.stack.remove(old)
-            self.stack.add_named(widget, name)
+            self.stack.add_named(page, name)
             self.stack.set_visible_child_name(name)
 
-        def _toast(self, text):
-            dlg = Adw.MessageDialog(transient_for=self, heading="Heads up", body=text)
-            dlg.add_response("ok", "OK")
-            dlg.present()
+        def _alert(self, heading, body):
+            dlg = Adw.AlertDialog(heading=heading, body=body)
+            dlg.add_response("ok", _("OK"))
+            dlg.present(self)
 
-        def _chip(self, ok, text):
-            row = Adw.ActionRow(title=text)
-            row.add_prefix(Gtk.Image(icon_name="emblem-ok-symbolic" if ok
-                                     else "dialog-warning-symbolic"))
+        def _chip(self, ok, title, subtitle=""):
+            row = Adw.ActionRow(title=esc(title), subtitle=esc(subtitle))
+            icon = Gtk.Image(icon_name="emblem-ok-symbolic" if ok else "dialog-warning-symbolic")
+            state = _("Ready") if ok else _("Not ready")
+            icon.set_tooltip_text(state)
+            icon.update_property([Gtk.AccessibleProperty.LABEL], [state])
+            row.add_prefix(icon)
             return row
+
+        def _button(self, label, *classes):
+            b = Gtk.Button(label=label, halign=Gtk.Align.CENTER)
+            b.add_css_class("pill")
+            for css in classes:
+                b.add_css_class(css)
+            return b
+
+        def _technical(self, text):
+            label = Gtk.Label(label=text, xalign=0, wrap=True, selectable=True)
+            label.add_css_class("caption")
+            label.add_css_class("monospace")
+            return Gtk.Expander(label=_("Technical Details"), child=label)
 
         # ── status ───────────────────────────────────────────────────────────
         def show_status(self):
             try:
                 st = eng.status()
             except Exception as e:
-                p = self._page("Couldn't read status", str(e))
+                p = self._page(_("Could not check this computer"), str(e))
                 self._swap("status", p)
                 return
 
             if st["onLoopback"]:
                 p = self._page(
-                    "You're running Linux from Windows",
-                    "Linux is booting from a file on your Windows drive. You can "
-                    "graduate to a real native install — your data comes with you "
-                    "and Windows stays until you choose to remove it.")
+                    _("Linux runs inside your Windows drive"),
+                    _("You can move Linux to a drive of its own. Your files come with you, "
+                      "and Windows stays until you choose to remove it."))
             else:
                 p = self._page(
-                    "You're running native Linux",
-                    "Linux is installed on its own partition. If Windows is still "
-                    "here you can reclaim its space once your data is native.")
+                    _("Linux has a drive of its own"),
+                    _("If Windows is still here, you can get its space back once all your "
+                      "folders are moved to Linux."))
 
-            grp = Adw.PreferencesGroup()
+            grp = Adw.PreferencesGroup(title=_("Checks"))
             g = st.get("gates", {})
-            grp.add(self._chip(True, f"Root filesystem: {st.get('rootSource') or 'unknown'}"))
-            grp.add(self._chip(g.get("hostLayoutRecorded"), "Windows disk layout recorded"))
-            grp.add(self._chip(g.get("snapshotCapable"), "Rollback snapshot available"))
+            layout, snapshot = g.get("hostLayoutRecorded"), g.get("snapshotCapable")
+            grp.add(self._chip(layout, _("Windows Drive Layout Saved") if layout
+                               else _("Windows Drive Layout Not Saved")))
+            grp.add(self._chip(snapshot, _("Restore Point Available") if snapshot
+                               else _("No Restore Point Available")))
             # Non-destructive NTFS shrink gate (Phase 3-A): show available space.
             shrink = st.get("shrink", {})
             if st["onLoopback"] and shrink.get("ok"):
-                grp.add(self._chip(True,
-                    f"Windows drive can be shrunk: {shrink.get('safeGib', 0)} GiB free for Linux"))
+                grp.add(self._chip(True, _("Windows Can Make Room"),
+                                   _("About {size} GB free for Linux").format(size=shrink.get("safeGib", 0))))
             elif st["onLoopback"]:
-                diag = shrink.get("diag") or "shrink not available"
-                grp.add(self._chip(False, f"Windows shrink check: {diag}"))
+                grp.add(self._chip(False, _("Windows Cannot Make Room Yet"), shrink.get("diag") or ""))
             folders = st.get("convertedFolders") or []
-            grp.add(self._chip(bool(folders),
-                               f"Folders made native: {', '.join(folders) or 'none yet'}"))
+            if folders:
+                grp.add(self._chip(True, _("Folders Moved to Linux"), ", ".join(folders)))
+            else:
+                grp.add(self._chip(False, _("No Folders Moved to Linux Yet")))
             p.append(grp)
 
             if st.get("canGraduate"):
-                b = Gtk.Button(label="Move to Linux (keep Windows)")
-                b.add_css_class("suggested-action")
-                b.connect("clicked", lambda *_: self.show_graduate())
+                b = self._button(_("Move Linux to Its Own Drive…"), "suggested-action")
+                b.connect("clicked", lambda *_a: self.show_graduate())
                 p.append(b)
-            if st.get("canReclaim"):
-                b = Gtk.Button(label="Remove Windows and reclaim its space…")
-                b.add_css_class("destructive-action")
-                b.connect("clicked", lambda *_: self.show_plan("reclaim"))
+            rw = eng.remove_windows_status()
+            progress = remove_windows_progress(rw)
+            if progress:
+                p.append(self._chip(rw.get("stage") == "done", progress))
+            elif rw and rw.get("offered"):
+                b = self._button(_("Remove Windows…"), "destructive-action")
+                b.connect("clicked", lambda *_a, rw=rw: self.confirm_remove_windows(rw))
                 p.append(b)
+            elif rw and not st["onLoopback"] and rw.get("reasons"):
+                why = Adw.PreferencesGroup(title=_("Removing Windows Is Not Ready Yet"))
+                for reason in rw["reasons"]:
+                    why.add(self._chip(False, reason))
+                p.append(why)
             elif not st["onLoopback"]:
                 note = Gtk.Label(
-                    label="Reclaim becomes available once every folder you use is "
-                          "native (convert your data first).", xalign=0, wrap=True)
+                    label=_("To remove Windows, first move every folder you use to Linux."),
+                    xalign=0, wrap=True)
                 note.add_css_class("dim-label")
                 p.append(note)
+            p.append(self._technical(_("Linux starts from: {source}").format(
+                source=st.get("rootSource") or _("unknown"))))
             self._swap("status", p)
+
+        # ── stage 4: remove Windows ──────────────────────────────────────────
+        # One AdwAlertDialog, as the HIG asks for an irreversible action: it
+        # lists what goes and what stays, and its destructive button stays
+        # off until the person ticks the acknowledgement (#35 decision 2; no
+        # typed word, which breaks in other languages and screen readers).
+        def confirm_remove_windows(self, rw):
+            text = remove_windows_text(rw)
+            dlg = Adw.AlertDialog(heading=text["heading"], body=text["body"])
+            check = Gtk.CheckButton(label=text["acknowledge"])
+            dlg.set_extra_child(check)
+            dlg.add_response("cancel", _("Cancel"))
+            dlg.add_response("remove", text["remove"])
+            dlg.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+            dlg.set_response_enabled("remove", False)
+            dlg.set_default_response("cancel")
+            dlg.set_close_response("cancel")
+            check.connect("toggled", lambda c: dlg.set_response_enabled("remove", c.get_active()))
+            dlg.connect("response", lambda _d, r: r == "remove" and check.get_active() and self.run_remove_windows())
+            dlg.present(self)
+
+        def run_remove_windows(self):
+            p = self._page(_("Removing Windows…"),
+                           _("Your files are copied to Linux first. The computer restarts twice. "
+                             "Keep it plugged in."))
+            p.append(Adw.Spinner(height_request=32))
+            self._swap("run", p)
+
+            def worker():
+                try:
+                    eng.remove_windows()
+                    GLib.idle_add(self.show_status)
+                except Exception as e:
+                    GLib.idle_add(self.done, False, str(e))
+
+            import threading
+            threading.Thread(target=worker, daemon=True).start()
+            return True
 
         # ── graduate: pick a spare disk ──────────────────────────────────────
         def show_graduate(self):
-            p = self._page("Graduate to a native install",
-                           "Pick a disk to install onto. It will be erased; your "
-                           "Windows disk and root.disk are left untouched (reversible).")
+            p = self._page(_("Choose a drive for Linux"),
+                           _("Everything on the drive you pick is erased. "
+                             "Your Windows drive stays as it is."))
             disks = eng.spare_disks()
             grp = Adw.PreferencesGroup()
             if not disks:
-                grp.add(Adw.ActionRow(title="No spare disk found",
-                                      subtitle="Attach a second drive to graduate onto it."))
+                grp.add(Adw.ActionRow(title=_("No Spare Drive Found"),
+                                      subtitle=_("Connect a second drive, then try again")))
             for d in disks:
-                row = Adw.ActionRow(title=d["path"],
-                                    subtitle=f"{d['size']}  {d['model']}".strip())
-                btn = Gtk.Button(label="Use this disk", valign=Gtk.Align.CENTER)
+                row = Adw.ActionRow(title=esc(d.get("model") or _("Drive")),
+                                    subtitle=esc(f"{d['size']} · {d['path']}"))
+                btn = Gtk.Button(label=_("Use This Drive…"), valign=Gtk.Align.CENTER)
                 btn.connect("clicked", lambda _b, dev=d["path"]: self.show_plan("graduate", dev))
                 row.add_suffix(btn)
                 grp.add(row)
             p.append(grp)
-            back = Gtk.Button(label="Back")
-            back.connect("clicked", lambda *_: self.show_status())
+            back = self._button(_("Back"))
+            back.connect("clicked", lambda *_a: self.show_status())
             p.append(back)
             self._swap("graduate", p)
 
@@ -272,31 +437,40 @@ def build_gui():
             try:
                 plan = eng.plan(mode, to_disk)
             except Exception as e:
-                self._toast(str(e)); return
-            title = ("Review: graduate to " + to_disk) if mode == "graduate" \
-                else "Review: remove Windows (irreversible)"
-            p = self._page(title, "These are the exact steps. Nothing has run yet.")
-            tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.NONE)
-            tv.get_buffer().set_text(plan or "(no plan produced)")
-            sc = Gtk.ScrolledWindow(vexpand=True)
+                self._alert(_("Could Not Prepare the Steps"), str(e))
+                return
+            if mode == "graduate":
+                p = self._page(_("Check the steps"),
+                               _("Linux moves to {disk}. These are the exact steps. Nothing has run yet.").format(
+                                   disk=to_disk))
+            else:
+                p = self._page(_("Check the steps"),
+                               _("Removing Windows cannot be undone. These are the exact steps. "
+                                 "Nothing has run yet."))
+            tv = Gtk.TextView(editable=False, cursor_visible=False, monospace=True, wrap_mode=Gtk.WrapMode.NONE,
+                              top_margin=12, bottom_margin=12, left_margin=12, right_margin=12)
+            tv.update_property([Gtk.AccessibleProperty.LABEL], [_("The steps")])
+            tv.get_buffer().set_text(plan or _("No steps were returned."))
+            sc = Gtk.ScrolledWindow(vexpand=True, min_content_height=200)
+            sc.add_css_class("card")
             sc.set_child(tv)
             p.append(sc)
 
-            row = Gtk.Box(spacing=8)
-            back = Gtk.Button(label="Cancel")
-            back.connect("clicked", lambda *_: self.show_status())
+            row = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+            back = self._button(_("Cancel"))
+            back.connect("clicked", lambda *_a: self.show_status())
             row.append(back)
-            go = Gtk.Button(label="Graduate now" if mode == "graduate" else "Remove Windows")
-            go.add_css_class("destructive-action")
-            go.connect("clicked", lambda *_: self.execute(mode, to_disk))
+            go = self._button(_("Move Now") if mode == "graduate" else _("Remove Windows"),
+                              "destructive-action")
+            go.connect("clicked", lambda *_a: self.execute(mode, to_disk))
             row.append(go)
             p.append(row)
             self._swap("plan", p)
 
         def execute(self, mode, to_disk=None):
-            p = self._page("Working…", "This can take a few minutes. Don't power off.")
-            spin = Gtk.Spinner(spinning=True)
-            p.append(spin)
+            p = self._page(_("Moving Linux…") if mode == "graduate" else _("Removing Windows…"),
+                           _("This can take a few minutes. Keep the computer on."))
+            p.append(Adw.Spinner(height_request=32))
             self._swap("run", p)
 
             def worker():
@@ -312,20 +486,18 @@ def build_gui():
 
         def done(self, ok, msg):
             if ok:
-                p = self._page("Done", "Reboot to run from your native install." )
+                p = self._page(_("Restart to finish"),
+                               _("Restart the computer to start Linux from its own drive."))
                 record = firstboot_summary()
                 if record:
-                    summary = Gtk.Label(label=firstboot_summary_text(record),
-                                        xalign=0, wrap=True, selectable=True)
-                    summary.add_css_class("dim-label")
-                    p.append(summary)
-                r = Gtk.Button(label="Close")
-                r.connect("clicked", lambda *_: self.close())
+                    p.append(self._technical(firstboot_summary_text(record)))
+                r = self._button(_("Close"))
+                r.connect("clicked", lambda *_a: self.close())
                 p.append(r)
             else:
-                p = self._page("It didn't complete", msg)
-                r = Gtk.Button(label="Back")
-                r.connect("clicked", lambda *_: self.show_status())
+                p = self._page(_("Could not finish"), msg)
+                r = self._button(_("Back"))
+                r.connect("clicked", lambda *_a: self.show_status())
                 p.append(r)
             self._swap("run", p)
             return False

@@ -3,26 +3,27 @@
   <id>org.tunaos.MediaWriter</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
-  <name>TunaOS Media Writer</name>
-  <summary>Make a bootable TunaOS USB stick</summary>
+  <name>Escape Hatch</name>
+  <summary>Switch to Linux or make a USB stick</summary>
   <developer id="org.tunaos">
     <name>TunaOS</name>
   </developer>
   <description>
     <p>
-      Pick the desktop you want, and TunaOS Media Writer builds the TunaOS
-      live system on your computer and writes it to a USB stick. Restart
-      from the stick to try TunaOS and install it.
+      Escape Hatch moves this computer to TunaOS. Pick a system, and the
+      app checks that it works on this computer. Your files and settings
+      stay. Restart to finish. Your current system stays in the start-up
+      menu, so you can go back to it.
     </p>
     <p>
-      It uses the same builder as iso.tunaos.org. You can also save the
-      installer as an ISO file instead of writing a USB stick, or open a file
-      that you saved on the website.
+      It can also make a USB stick that installs TunaOS on any computer.
+      Pick the desktop you want, plug in a USB stick, and the app writes
+      the installer to it. You can also save the installer as a file.
     </p>
   </description>
   <launchable type="desktop-id">org.tunaos.MediaWriter.desktop</launchable>
   <url type="homepage">https://tunaos.org</url>
-  <url type="help">https://tunaos.org/docs</url>
+  <url type="help">https://tunaos.org/docs/intro</url>
   <url type="bugtracker">https://github.com/tuna-os/iso-builder/issues</url>
   <url type="vcs-browser">https://github.com/tuna-os/iso-builder</url>
   <content_rating type="oars-1.1"/>

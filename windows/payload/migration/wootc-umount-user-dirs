@@ -6,6 +6,16 @@
 
 set -Eeuo pipefail
 
+# Helpers are installed in /var/usrlocal/bin. /usr/local is not always a link
+# to it (yellowfin ships a real /usr/local directory), so add the directory to
+# PATH. A helper that is already on PATH keeps precedence.
+WOOTC_HELPER_DIR="${WOOTC_HELPER_DIR:-/var/usrlocal/bin}"
+case ":${PATH:-}:" in
+    *":$WOOTC_HELPER_DIR:"*) ;;
+    *) PATH="${PATH:+$PATH:}$WOOTC_HELPER_DIR" ;;
+esac
+export PATH
+
 FOLDERS=(Documents Pictures Downloads Music Videos Desktop)
 
 for home in /home/*/; do
@@ -19,8 +29,7 @@ done
 # for this session, while the writable host mount is still there. The record
 # stays on the volume when this fails, and the next boot restores from it.
 HOST="${WOOTC_HOST:-/run/wootc/host}"
-helper=/var/usrlocal/bin/wootc-folder-flags
-if [[ -x "$helper" ]] || helper=$(command -v wootc-folder-flags 2>/dev/null); then
+if helper=$(command -v wootc-folder-flags 2>/dev/null); then
     "$helper" restore "$HOST" >/dev/null ||
         echo "[wootc-passthrough] WARNING: not every Windows folder flag could be restored; the next boot retries" >&2
 fi

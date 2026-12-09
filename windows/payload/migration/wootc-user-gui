@@ -20,13 +20,27 @@
 #   * never passed on a command line (argv is world-readable via /proc);
 #   * handed to `chpasswd` on STDIN only, then dropped.
 # The selection file this screen writes contains identity fields ONLY.
+import gettext
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
-IDENTITY = os.environ.get("WOOTC_IDENTITY_BIN", "wootc-identity")
+_ = gettext.translation("wootc", fallback=True).gettext
+
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+IDENTITY = os.environ.get("WOOTC_IDENTITY_BIN", helper_path("wootc-identity"))
 ACCOUNT_PATH = os.environ.get(
     "WOOTC_ACCOUNT",
     os.path.join(os.path.expanduser("~"), ".config", "wootc", "account.json"))
@@ -88,30 +102,30 @@ class AccountEngine:
         an unexplained mandatory field reads as an obstacle.
         """
         note = (identity.get("password") or {}).get("note")
-        return note or ("Set a new password for Linux — Windows passwords "
-                        "can't be carried over.")
+        return note or _("Set a new password for Linux — Windows passwords "
+                         "can't be carried over.")
 
     # ── validation ──────────────────────────────────────────────────────────
 
     @staticmethod
     def validate_username(name):
         if not name:
-            return "Pick a username."
+            return _("Pick a username.")
         if not USERNAME_RE.match(name):
-            return ("Usernames must start with a lowercase letter and use only "
-                    "lowercase letters, numbers, - or _.")
+            return _("Usernames must start with a lowercase letter and use only "
+                     "lowercase letters, numbers, - or _.")
         if name in RESERVED_NAMES:
-            return f"'{name}' is reserved by the system. Pick another."
+            return _("'{name}' is reserved by the system. Pick another.").format(name=name)
         return None
 
     @staticmethod
     def validate_password(pw, confirm):
         if not pw:
-            return "Set a password."
+            return _("Set a password.")
         if len(pw) < MIN_PASSWORD_LEN:
-            return f"Use at least {MIN_PASSWORD_LEN} characters."
+            return _("Use at least {count} characters.").format(count=MIN_PASSWORD_LEN)
         if confirm != pw:
-            return "The two passwords don't match."
+            return _("The two passwords don't match.")
         return None
 
     @classmethod
@@ -248,23 +262,24 @@ def build_gui():
 
     class Win(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title="Set up your account",
-                             default_width=520, default_height=560)
+            super().__init__(application=app, title=_("Set Up Your Account"),
+                             default_width=520, default_height=560,
+                             width_request=360, height_request=294)
             tb = Adw.ToolbarView()
             tb.add_top_bar(Adw.HeaderBar())
             self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                                 margin_top=18, margin_bottom=18,
-                                margin_start=18, margin_end=18)
-            sc = Gtk.ScrolledWindow(vexpand=True)
-            sc.set_child(self.body)
+                                margin_start=12, margin_end=12)
+            sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            sc.set_child(Adw.Clamp(maximum_size=600, child=self.body))
             tb.set_content(sc)
             self.set_content(tb)
             self.render()
 
         def _msg(self, heading, body):
-            d = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
-            d.add_response("ok", "OK")
-            d.present()
+            d = Adw.AlertDialog(heading=heading, body=body)
+            d.add_response("ok", _("OK"))
+            d.present(self)
 
         def render(self):
             while (ch := self.body.get_first_child()):
@@ -273,44 +288,48 @@ def build_gui():
             try:
                 ident = eng.scan()
             except Exception as e:
-                self._msg("Couldn't read your Windows account", str(e))
+                self._msg(_("Could Not Read Your Windows Account"),
+                          _("Fill in the fields yourself.") + "\n\n" + str(e))
                 ident = {}
             pre = AccountEngine.prefill(ident)
 
-            self.body.append(Gtk.Label(
-                label="<b><big>Set up your account</big></b>",
-                use_markup=True, xalign=0))
+            title = Gtk.Label(label=_("Set up your account"), xalign=0, wrap=True)
+            title.add_css_class("title-2")
+            self.body.append(title)
             sub = Gtk.Label(
-                label="We've carried over what we could. Just pick a password.",
+                label=_("We've carried over what we could. Just pick a password."),
                 xalign=0, wrap=True)
             sub.add_css_class("dim-label")
             self.body.append(sub)
 
             grp = Adw.PreferencesGroup()
             self.rows = {}
-            for key, title in (("fullName", "Full name"),
-                               ("username", "Username"),
-                               ("email", "Email")):
+            for key, title in (("fullName", _("Full name")),
+                               ("username", _("Username")),
+                               ("email", _("Email"))):
                 row = Adw.EntryRow(title=title)
                 row.set_text(pre.get(key, ""))
                 grp.add(row)
                 self.rows[key] = row
             self.body.append(grp)
 
-            pwgrp = Adw.PreferencesGroup(description=AccountEngine.password_note(ident))
-            self.pw = Adw.PasswordEntryRow(title="Password")
-            self.pw2 = Adw.PasswordEntryRow(title="Confirm password")
+            pwgrp = Adw.PreferencesGroup(
+                description=GLib.markup_escape_text(AccountEngine.password_note(ident)))
+            self.pw = Adw.PasswordEntryRow(title=_("Password"))
+            self.pw2 = Adw.PasswordEntryRow(title=_("Confirm password"))
+            self.pw2.connect("entry-activated", self.on_continue)
             pwgrp.add(self.pw)
             pwgrp.add(self.pw2)
             self.body.append(pwgrp)
 
-            btn = Gtk.Button(label="Continue")
+            btn = Gtk.Button(label=_("Continue"), halign=Gtk.Align.CENTER, margin_top=12)
+            btn.add_css_class("pill")
             btn.add_css_class("suggested-action")
             btn.connect("clicked", self.on_continue)
             self.body.append(btn)
             self._prefill = pre
 
-        def on_continue(self, _btn):
+        def on_continue(self, _widget):
             form = dict(self._prefill)
             for key, row in self.rows.items():
                 form[key] = row.get_text().strip()
@@ -319,21 +338,22 @@ def build_gui():
 
             problems = AccountEngine.validate(form)
             if problems:
-                self._msg("Not quite there", "\n".join(problems))
+                self._msg(_("Check the Form"), "\n".join(problems))
                 return
             try:
                 AccountEngine.save_identity(form)
                 AccountEngine.set_password(form["username"], form["password"])
                 AccountEngine.apply_identity(form.get("winUser", ""), form["username"])
             except Exception as e:
-                self._msg("Couldn't finish setting up", str(e))
+                self._msg(_("Could Not Finish Setting Up"), str(e))
                 return
             finally:
                 # Drop the secret from this process as soon as it is applied.
                 form["password"] = form["confirm"] = ""
                 self.pw.set_text("")
                 self.pw2.set_text("")
-            self._msg("You're all set", f"Your account {form['username']} is ready.")
+            self._msg(_("Your Account Is Ready"),
+                      _("You sign in as {username} from now on.").format(username=form["username"]))
 
     class App(Adw.Application):
         def do_activate(self):

@@ -23,6 +23,9 @@
 
 set -Eeuo pipefail
 HOST="${WOOTC_HOST:-/run/wootc/host}"
+# The installer's records (\\wootc\\install) live on the volume that holds
+# Linux. On a BitLocker install that is not the C: that holds the profile.
+INSTALL_ROOT="${WOOTC_INSTALL_ROOT:-$HOST}"
 log() { printf '[wootc-detect-apps] %s\n' "$*"; }
 read_only=false
 if [[ "${1:-}" == "--detect-browsers" ]]; then
@@ -54,7 +57,7 @@ print(json.dumps(dict(app=app, flatpak=flatpak, session=session, copied=copied =
 
 # Source exports describe staging only, never successful target authentication.
 EXPORTS_JSON=""
-for p in "$HOST"/wootc/install/slurp/session/exports.json "$HOST"/install/slurp/session/exports.json; do
+for p in "$INSTALL_ROOT"/wootc/install/slurp/session/exports.json "$INSTALL_ROOT"/install/slurp/session/exports.json; do
     if [[ -f "$p" ]]; then
         EXPORTS_JSON="$p"
         break
@@ -86,7 +89,7 @@ PY
 # Browser detection is shared by this bridge, the browsers plugin, and the
 # manifest fallback. It reads metadata only; wootc-import-browser owns copying.
 detect_browsers() {
-    python3 - "$HOST" "$W" "$(session_state chrome)" "$(session_state edge)" <<'PY'
+    python3 - "$INSTALL_ROOT" "$W" "$(session_state chrome)" "$(session_state edge)" <<'PY'
 import json
 import os
 import sys
@@ -312,7 +315,7 @@ for candidate in "${WOOTC_APP_FLATPAKS:-}" \
     fi
 done
 
-REGJSON="$HOST/wootc/install/programs.json"
+REGJSON="$INSTALL_ROOT/wootc/install/programs.json"
 if [[ -f "$REGJSON" && -z "$APP_MAP" ]]; then
     log "WARNING: app-flatpaks.json is not installed; Windows programs from the registry are not matched"
 elif [[ -f "$REGJSON" ]]; then

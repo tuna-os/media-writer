@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Move Fully to Linux
-GenericName=Graduate to native Linux
-Comment=Move Linux off the Windows-hosted file onto a real disk, then optionally reclaim Windows space
-Exec=wootc-go-native-gui
+GenericName=Move to Linux
+Comment=Move Linux to a drive of its own, then get the Windows space back if you want
+Exec=/var/usrlocal/bin/wootc-go-native-gui
 Icon=drive-harddisk
 Terminal=false
 Categories=System;Utility;

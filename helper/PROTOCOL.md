@@ -53,17 +53,22 @@ Error kinds with extra fields:
    and says so with a `log` warn), and emits
 
    ```
-   {"event":"catalog","snapshotDigest":"sha256:...","defaultTarget":"yellowfin:gnome:linux/amd64",
+   {"event":"catalog","snapshotDigest":"sha256:...","defaultTarget":"bonito:gnome:linux/amd64",
     "desktops":[{"id":"gnome","label":"GNOME","description":"..."}],
-    "bases":[{"id":"yellowfin","label":"AlmaLinux Kitten 10 (flagship)"}],
-    "targets":[{"id":"yellowfin:gnome:linux/amd64","base":"yellowfin","desktop":"gnome","platform":"linux/amd64",
-                "edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/yellowfin:gnome",
+    "bases":[{"id":"bonito","label":"Fedora 44"}],
+    "targets":[{"id":"bonito:gnome:linux/amd64","base":"bonito","desktop":"gnome","platform":"linux/amd64",
+                "edition":"standard","hardware":"generic","image":"ghcr.io/tuna-os/bonito:gnome",
                 "compressedSize":1625549436,"browserQualified":false}]}
    ```
 
    Only selectable, available targets; ordering of desktops/bases follows
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
+
+   A base `label` names the distribution ("Fedora 44"), never the code name.
+   An app shows the pair as "TunaOS GNOME · based on Fedora 44"
+   (`catalog/README.md`, "Display names"). The `id` is the code name in lower
+   case; apps do not show it as a name.
 
 3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
@@ -119,9 +124,13 @@ Error kinds with extra fields:
    The engine checks every chunk, the whole stream, and the read-back.
    `verified` covers the staged file; `write` checks the stick again. Pass
    the staged file to `write --iso` as the image. `--resume` keeps the target
-   and skips chunks that already match. Signature checks are stubs upstream
-   (tuna-os/tacklebox#511): the helper passes `--insecure-skip-verify`, and
-   forwards the engine warning as a `log` event.
+   and skips chunks that already match. Before a byte is written, the engine
+   checks the image's keyless Sigstore signature and its qualification
+   receipt. The helper sets who must have signed it from the cell's
+   repository (`helper/internal/engine/signers.go`) and passes the Sigstore
+   trusted root it embeds. A cell from any other repository, or one whose
+   signature or receipt does not check, fails with `verify-mismatch` and
+   writes nothing.
 
 5. `drives [--exclude PATH]` →
    `{"event":"drives","drives":[{"id":"stable id (disk serial/by-id path or Windows disk number+serial)","path":"/dev/sdb | /dev/disk4 | \\\\.\\PhysicalDrive2","name":"SanDisk Ultra","sizeBytes":N,"bus":"usb|sd|other","removable":true,"mounted":["/media/..."],"systemDisk":false}]}`.
@@ -190,7 +199,9 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 `TunaOS-Media-Writer-macOS.dmg`, `TunaOS-Media-Writer-Windows-x64.msi`,
 `TunaOS-Media-Writer-Linux-x86_64.flatpak`,
 `TunaOS-Media-Writer-Linux-aarch64.flatpak` (when built), `SHA256SUMS` (over
-the app assets) and `signing.json`:
+the app assets) and `signing.json`. The release also holds `EscapeHatch.msix`,
+the unsigned package for the Microsoft Store submission. It is not a website
+download, and `signing.json` does not list it:
 
 ```
 {"schemaVersion":1,"macos":"developer-id-notarized|adhoc","windows-x64":"authenticode|unsigned",
@@ -200,6 +211,7 @@ the app assets) and `signing.json`:
 `linux-aarch64` is present only when that bundle is. The website shows
 "first launch: right-click → Open" (macOS) / "More info → Run anyway"
 (Windows) only for `adhoc` / `unsigned`.
+The site tells users to check the download against the published SHA-256 checksum first.
 
 The values record what the platform jobs actually did, never secret presence:
 `macos-bootsahi-app-build.yml` uploads an artifact named `signing-macos` holding

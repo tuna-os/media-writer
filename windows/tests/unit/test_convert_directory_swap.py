@@ -43,9 +43,10 @@ class ConversionSwap(unittest.TestCase):
         path.write_text('#!/bin/sh\n' + body + '\n')
         path.chmod(0o755)
 
-    def run_script(self, script=SCRIPT):
+    def run_script(self, script=SCRIPT, path=None, extra_env=None):
         env = os.environ.copy()
-        env['PATH'] = str(self.bin) + os.pathsep + env['PATH']
+        env['PATH'] = str(self.bin) + os.pathsep + (path or env['PATH'])
+        env.update(extra_env or {})
         result = subprocess.run(['bash', str(script), 'audit-convert', 'Documents'],
                                 env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual((self.src / 'work.txt').read_bytes(), b'Windows original\n')
@@ -95,6 +96,114 @@ class ConversionSwap(unittest.TestCase):
         self.assertNotEqual(self.run_script().returncode, 0)
         self.assertEqual((self.dst / 'work.txt').read_bytes(), b'New Linux edits\n')
         self.assertEqual(self.marker.read_bytes(), marker)
+
+    def path_without_rsync(self):
+        # Every command on PATH except rsync, as on an image that lacks it.
+        tools = self.base / 'tools'
+        tools.mkdir()
+        for directory in os.environ['PATH'].split(os.pathsep):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                link = tools / name
+                if name != 'rsync' and not os.path.lexists(link):
+                    link.symlink_to(os.path.join(directory, name))
+        return str(tools)
+
+    def seed_profile_cruft(self):
+        (self.src / 'desktop.ini').write_text('[.ShellClassInfo]\n')
+        (self.src / 'album').mkdir()
+        (self.src / 'album' / 'song.flac').write_bytes(b'music\n')
+        (self.src / 'album' / 'Thumbs.db').write_bytes(b'cache')
+        (self.src / 'song.flac:Zone.Identifier').write_text('[ZoneTransfer]\n')
+        (self.src / 'System Volume Information').mkdir()
+        (self.src / 'My Music').symlink_to('../Music')
+        (self.src / 'Absolute').symlink_to('/etc')
+        (self.src / 'album' / 'latest').symlink_to('song.flac')
+
+    def tree(self, root):
+        return sorted(str(p.relative_to(root)) + ('@' + os.readlink(p) if p.is_symlink() else '')
+                      for p in root.rglob('*'))
+
+    def test_conversion_without_rsync_matches_rsync(self):
+        # Hosted run 47711380368: the Fedora image has no rsync, the copy
+        # failed with rc=127 and ~/Music stayed a mount.
+        self.seed_profile_cruft()
+        result = self.run_script(path=self.path_without_rsync())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual(self.tree(self.dst), ['album', 'album/latest@song.flac', 'album/song.flac', 'work.txt'])
+        self.assertEqual((self.dst / 'album' / 'song.flac').read_bytes(), b'music\n')
+        expected = self.base / 'with-rsync'
+        subprocess.run(['rsync', '-a', '--safe-links', '--exclude', 'desktop.ini', '--exclude', 'Thumbs.db',
+                        '--exclude', 'ehthumbs.db', '--exclude', '$RECYCLE.BIN',
+                        '--exclude', 'System Volume Information', '--exclude', '*:Zone.Identifier',
+                        '--quiet', f'{self.src}/', f'{expected}/'], check=True)
+        self.assertEqual(self.tree(self.dst), self.tree(expected))
+
+    # A music player with a song open keeps the bind mount busy: umount fails
+    # with "target is busy" (util-linux exit 32). The fake umount fails the
+    # first $fails calls and counts every call.
+    def busy_umount(self, fails, message='target is busy.'):
+        calls = self.base / 'umount-calls'
+        self.command('umount', f'echo x >> {shlex.quote(str(calls))}\n'
+                               f'[ "$(wc -l < {shlex.quote(str(calls))})" -gt {fails} ] && exit 0\n'
+                               f'echo "umount: $1: {message}" >&2; exit 32')
+        return calls
+
+    def fake_proc(self, holders):
+        # holders: {pid: (comm, fd target)}; pid 1 holds something elsewhere.
+        proc = self.base / 'proc'
+        for pid, (comm, target) in {1: ('systemd', '/etc/hostname'), **holders}.items():
+            (proc / str(pid) / 'fd').mkdir(parents=True)
+            (proc / str(pid) / 'comm').write_text(comm + '\n')
+            (proc / str(pid) / 'cwd').symlink_to('/')
+            (proc / str(pid) / 'fd' / '3').symlink_to(target)
+        return str(proc)
+
+    def busy_env(self, proc, tries=3):
+        return {'WOOTC_UMOUNT_TRIES': str(tries), 'WOOTC_UMOUNT_WAIT': '0', 'WOOTC_PROC': proc}
+
+    def test_busy_folder_names_the_apps_and_keeps_everything(self):
+        calls = self.busy_umount(fails=99)
+        real = os.path.realpath(self.dst)
+        proc = self.fake_proc({4242: ('rhythmbox', f'{real}/song.flac'),
+                               4243: ('nautilus', real), 4244: ('rhythmbox', f'{real}/other.flac')})
+        result = self.run_script(extra_env=self.busy_env(proc))
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 3, 'umount was not retried')
+        busy = [l for l in result.stdout.splitlines() if 'BUSY: ' in l]
+        self.assertEqual(len(busy), 1, result.stdout)
+        self.assertIn('nautilus, rhythmbox', busy[0])
+        self.assertNotIn('systemd', busy[0])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual((self.staging / 'work.txt').read_bytes(), b'Windows original\n')
+
+    def test_busy_folder_without_known_holder_gives_a_plain_message(self):
+        self.busy_umount(fails=99)
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({})))
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        busy = [l for l in result.stdout.splitlines() if 'BUSY: ' in l]
+        self.assertEqual(len(busy), 1, result.stdout)
+        self.assertIn('Documents', busy[0])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(self.staging.is_dir())
+
+    def test_busy_folder_that_lets_go_converts_on_a_retry(self):
+        calls = self.busy_umount(fails=2)
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({}), tries=5))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 3)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+
+    def test_other_umount_failure_is_not_retried(self):
+        calls = self.busy_umount(fails=99, message='permission denied.')
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({})))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 1)
+        self.assertNotIn('BUSY', result.stdout)
+        self.assertFalse(self.marker.exists())
 
     def test_move_guard_mutant_reproduces_false_conversion(self):
         self.race_at_move()

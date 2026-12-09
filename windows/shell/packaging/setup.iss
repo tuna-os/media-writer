@@ -69,7 +69,7 @@ Name: "{group}\{#ProductName}"; Filename: "{app}\bundle\Wootc.Shell.exe"
 ; setup is per-machine; uninstall removes the key while it still names
 ; this package's shell.
 [Registry]
-Root: HKLM; Subkey: "Software\Classes\tunaos-media-writer"; ValueType: string; ValueName: ""; ValueData: "URL:TunaOS Media Writer"
+Root: HKLM; Subkey: "Software\Classes\tunaos-media-writer"; ValueType: string; ValueName: ""; ValueData: "URL:Escape Hatch"
 Root: HKLM; Subkey: "Software\Classes\tunaos-media-writer"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKLM; Subkey: "Software\Classes\tunaos-media-writer\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\bundle\Wootc.Shell.exe"",0"
 Root: HKLM; Subkey: "Software\Classes\tunaos-media-writer\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bundle\Wootc.Shell.exe"" ""%1"""
@@ -84,7 +84,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if DirExists(ExpandConstant('{app}')) then
-    Result := 'This setup destination already exists. Remove the existing shell before installing this release.';
+    Result := '{#ProductName} is already installed. Uninstall it in Settings > Apps > Installed apps, then run this setup again.';
 end;
 
 const

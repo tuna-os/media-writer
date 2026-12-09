@@ -1,6 +1,6 @@
 {
   "name": "TunaOS",
-  "productName": "TunaOS Media Writer",
+  "productName": "Escape Hatch",
   "exeName": "TunaOS-Installer",
   "policyKey": "TunaOS\\MediaWriter",
   "tagline": "Your friendly Linux desktop — your Windows files come along.",
@@ -12,5 +12,5 @@
   "hideCustomImage": true,
   "preloadImage": true,
   "publisher": "TunaOS",
-  "fileDescription": "TunaOS Media Writer"
+  "fileDescription": "Escape Hatch"
 }

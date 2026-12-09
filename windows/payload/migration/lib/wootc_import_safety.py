@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -30,6 +31,17 @@ RENAME_EXCHANGE = 2
 
 class Refusal(ValueError):
     pass
+
+
+def helper_path(name):
+    """Find an installed wootc helper. The deployer installs helpers in
+    /var/usrlocal/bin; /usr/local is not always a link to it (yellowfin ships a
+    real /usr/local directory), so look there after PATH. A helper on PATH
+    keeps precedence. Returns the bare name when nothing is found, so the
+    caller's error names the missing helper."""
+    directory = os.environ.get('WOOTC_HELPER_DIR', '/var/usrlocal/bin')
+    search = os.pathsep.join(part for part in (os.environ.get('PATH', os.defpath), directory) if part)
+    return shutil.which(name, path=search) or name
 
 
 def parts(relative):
@@ -900,6 +912,99 @@ def developer(home, host, winuser):
     return finish(home, '.config/wootc/bridge-developer.json', result)
 
 
+# Windows wallpapers (Windows-Style Mode): the collector bounds the bundle;
+# these bounds hold again here so a hand-made bundle cannot fill a home.
+WALLPAPER_TYPES = {'.jpg': b'\xff\xd8\xff', '.png': b'\x89PNG\r\n\x1a\n', '.bmp': b'BM', '.webp': b'RIFF'}
+WALLPAPER_MAX_FILES = 200
+WALLPAPER_MAX_BYTES = 512 << 20
+WALLPAPER_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*\.(jpg|png|bmp|webp)')
+GNOME_WALLPAPER_DIR = '.local/share/backgrounds/windows'
+GNOME_WALLPAPER_LIST = '.local/share/gnome-background-properties/wootc-windows.xml'
+KDE_WALLPAPER_DIR = '.local/share/wallpapers/Windows'
+
+
+def wallpaper_entries(slurp):
+    """The slurp bundle's user-added wallpapers: [(file, display name)]."""
+    try:
+        look = json.loads(source_bytes(Path(slurp) / 'slurp.json'))
+    except FileNotFoundError:
+        return []
+    entries = look.get('wallpapers') if isinstance(look, dict) else None
+    out = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or not isinstance(entry.get('file'), str):
+            continue
+        name = entry.get('name') if isinstance(entry.get('name'), str) else ''
+        out.append((entry['file'], ' '.join(name.split())[:80] or 'Windows wallpaper'))
+    return out
+
+
+def gnome_wallpaper_list(images):
+    """gnome-background-properties XML (GNOME Settings > Appearance) for [(name, path)]."""
+    from xml.sax.saxutils import escape
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">', '<wallpapers>']
+    for name, path in images:
+        lines += ['  <wallpaper deleted="false">',
+                  '    <name>' + escape(name) + '</name>',
+                  '    <filename>' + escape(str(path)) + '</filename>',
+                  '    <options>zoom</options>',
+                  '    <shade_type>solid</shade_type>',
+                  '    <pcolor>#000000</pcolor>',
+                  '    <scolor>#000000</scolor>',
+                  '  </wallpaper>']
+    lines.append('</wallpapers>')
+    return ('\n'.join(lines) + '\n').encode()
+
+
+def wallpapers(home, slurp, desktop):
+    """Put the Windows wallpapers where the desktop's picker lists them.
+
+    GNOME (and any other desktop): ~/.local/share/backgrounds/windows plus a
+    gnome-background-properties list. KDE Plasma: ~/.local/share/wallpapers/Windows,
+    which Plasma scans. Files are published like every other import: new
+    user-owned files only, never through a link, never over a native file."""
+    result = outcome()
+    result['skipped'] = []
+    kde = desktop in ('kde', 'plasma')
+    target = KDE_WALLPAPER_DIR if kde else GNOME_WALLPAPER_DIR
+    source_dir = Path(slurp) / 'wallpapers'
+    listed, total = [], 0
+    for file, name in wallpaper_entries(slurp):
+        destination = target + '/' + file
+        if not WALLPAPER_NAME.fullmatch(file):
+            result['skipped'].append({'path': file, 'reason': 'unsafe name'})
+            continue
+        if len(listed) >= WALLPAPER_MAX_FILES:
+            result['skipped'].append({'path': file, 'reason': 'file-count cap'})
+            continue
+        try:
+            with source_file(source_dir / file) as stream:
+                size = os.fstat(stream.fileno()).st_size
+                head = stream.read(8)
+            if not head.startswith(WALLPAPER_TYPES[Path(file).suffix]):
+                result['skipped'].append({'path': file, 'reason': 'content does not match the extension'})
+                continue
+            if total + size > WALLPAPER_MAX_BYTES:
+                result['skipped'].append({'path': file, 'reason': 'byte cap'})
+                continue
+            state = home.publish(destination, source=source_dir / file)
+        except (OSError, ValueError) as error:
+            result['failed'].append({'path': destination, 'error': str(error)})
+            continue
+        if state == 'preserved':
+            # A different file of the user's has this name; leave it out.
+            result['preserved'].append(destination)
+            continue
+        result['migrated' if state == 'copied' else 'alreadyPresent'].append(destination)
+        listed.append((name, home.path / target / file))
+        total += size
+    if listed and not kde:
+        data = gnome_wallpaper_list(listed)
+        item(result, GNOME_WALLPAPER_LIST, lambda: home.publish(GNOME_WALLPAPER_LIST, data=data))
+    return finish(home, '.config/wootc/look-wallpapers.json', result)
+
+
 @contextlib.contextmanager
 def target_home(account):
     original_uid, original_gid = os.geteuid(), os.getegid()
@@ -966,7 +1071,7 @@ def external_categories(account, winuser, target, categories):
                             copied = files(home, host, winuser)
                     rc = 1 if copied['status'] == 'failed' else 0
                 else:
-                    completed = subprocess.run([helpers[category], winuser, target],
+                    completed = subprocess.run([helper_path(helpers[category]), winuser, target],
                                                capture_output=True, text=True, check=False)
                     rc = completed.returncode
                     if completed.stderr:
@@ -1011,14 +1116,26 @@ def external_categories(account, winuser, target, categories):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('category', choices=('office', 'steam', 'files', 'wsl', 'developer', 'external'))
+    parser.add_argument('category', choices=('office', 'steam', 'files', 'wsl', 'developer', 'external',
+                                             'wallpapers'))
     parser.add_argument('winuser', nargs='?')
     parser.add_argument('target', nargs='?')
     parser.add_argument('categories', nargs='*')
     parser.add_argument('--rootfs', type=Path)
     parser.add_argument('--brew', nargs='*', default=[])
+    parser.add_argument('--slurp', type=Path, default=Path('/var/lib/wootc/slurp'))
+    parser.add_argument('--desktop', default='')
     args = parser.parse_args()
     host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
+    if args.category == 'wallpapers':
+        # Runs as the signed-in user from wootc-apply-look; root gives up its
+        # authority first, as for every other home mutation.
+        account = pwd.getpwnam(args.target) if args.target else pwd.getpwuid(os.geteuid())
+        with target_home(account) as home:
+            with home.lock('.look-wallpapers.lock'):
+                result = wallpapers(home, args.slurp, args.desktop.lower())
+        print(json.dumps(result))
+        return 1 if result['status'] == 'failed' else 0
     if args.category != 'steam' and (not args.winuser or args.winuser in ('.', '..') or '/' in args.winuser):
         raise Refusal('select one Windows profile name')
     if args.category == 'external':

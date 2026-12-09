@@ -1,6 +1,6 @@
 # Make your own Media Writer
 
-This repository builds TunaOS Media Writer. To ship the same apps under your
+This repository builds Escape Hatch. To ship the same apps under your
 own name, fork the repository and change the brand. The product identity is
 in one file, and a script applies it.
 
@@ -9,7 +9,7 @@ in one file, and a script applies it.
 | Field | TunaOS value | What it controls |
 |---|---|---|
 | `osName` | `TunaOS` | The name of the system in the app text ("Move this computer to TunaOS") |
-| `productName` | `TunaOS Media Writer` | The window titles, the installer names and the release names |
+| `productName` | `Escape Hatch` | The window titles, the installer names and the release names |
 | `appId` | `org.tunaos.MediaWriter` | The Flatpak ID, the macOS bundle ID and the cache folder names |
 | `urlScheme` | `tunaos-media-writer` | The link scheme (`<scheme>://build?target=…`) and the Linux command |
 | `assetPrefix` | `TunaOS-Media-Writer` | The release file names (`<prefix>-macOS.dmg`) |

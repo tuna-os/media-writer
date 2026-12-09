@@ -30,6 +30,21 @@ setup() {
     [[ "$output" == *"accent-color red"* ]]
 }
 
+@test "no pins leave the GNOME dock and the KDE panel alone" {
+    # A Mac moving box (and a Windows PC with no pins) has no taskbarApps.
+    printf '{"darkMode":"true"}\n' >"$SLURP/slurp.json"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"favorite-apps"* ]]
+    rm -f "$MARKER"
+    mkdir -p "$HOME/.config"
+    printf '[Containments][2][Applets][7]\nplugin=org.kde.plasma.icontasks\n' \
+        >"$HOME/.config/plasma-org.kde.plasma.desktop-appletsrc"
+    XDG_CURRENT_DESKTOP=KDE run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"launchers"* ]]
+}
+
 @test "KDE look-apply exits 0 with no pins" {
     printf '{"darkMode":"true"}\n' >"$SLURP/slurp.json"
     XDG_CURRENT_DESKTOP=KDE run bash "$AL"
@@ -145,4 +160,23 @@ CFG
     [ "$status" -eq 0 ]
     [[ "$output" != *"skipped"* ]]
     [[ "$output" == *"prefer-dark"* ]]
+}
+
+@test "Windows wallpapers are handed to the safe import for GNOME and KDE" {
+    printf '{"wallpapers":[{"file":"a-0123456789ab.jpg","name":"a","source":"history"}]}\n' >"$SLURP/slurp.json"
+    mkdir -p "$SLURP/wallpapers"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"DRYRUN: import Windows wallpapers for gnome"* ]]
+    rm -f "$MARKER"
+    XDG_CURRENT_DESKTOP=KDE run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"DRYRUN: import Windows wallpapers for kde"* ]]
+}
+
+@test "no wallpapers folder means no wallpaper import" {
+    printf '{"darkMode":"true"}\n' >"$SLURP/slurp.json"
+    XDG_CURRENT_DESKTOP=GNOME run bash "$AL"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"import Windows wallpapers"* ]]
 }

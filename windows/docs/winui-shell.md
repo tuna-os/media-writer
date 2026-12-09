@@ -207,12 +207,12 @@ Each control keeps its AutomationId.
 
 The first screen offers two modes: "Move this PC to <distribution>" (the
 migration flow above, selected at start) and "Write a USB installer". Every
-brand has both; the TunaOS build is named "TunaOS Media Writer".
+brand has both; the TunaOS build is named "Escape Hatch".
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
 with `--events PATH --cancel-file PATH` in
-`%LOCALAPPDATA%\TunaOS Media Writer\runs`:
+`%LOCALAPPDATA%\Escape Hatch\runs`:
 
 1. `catalog`, then `drives --exclude <cache>` (unelevated).
 2. The person picks an image and a USB stick and confirms the erase.
@@ -284,6 +284,24 @@ Use the distro config from the adoption work, with versioned extensions.
 
 Use standard Windows controls, light/dark themes, and a high-contrast fallback.
 Mica and animation are optional. They cannot be prerequisites on older GPUs.
+
+### Fluent design rules
+
+The shell follows the [design guidance for Windows apps](https://learn.microsoft.com/windows/apps/design/).
+The audit of 2026-12-05 applied these rules. Keep them in new screens.
+
+- Text uses a style of the type ramp, for example `SubtitleTextBlockStyle` for a page title.
+  Do not set `FontSize` or `FontWeight` on a `TextBlock`.
+- Secondary text uses the `TextFillColorSecondaryBrush` theme brush, not an opacity.
+  A list item is the one exception, because a foreground breaks its selected state in high contrast.
+- Each gap is on the 4 epx grid. Buttons in a row are 8 epx apart. Sections are 12 or 16 epx apart.
+- The window uses Mica only where `MicaController.IsSupported()` is true.
+  The card uses the `LayerFillColorDefaultBrush` and `CardStrokeColorDefaultBrush` theme brushes.
+- A notice or a warning is an `InfoBar`. An error in a form stays as text next to the form.
+- A `ContentDialog` made in code uses `DefaultContentDialogStyle`.
+  Its primary button names the action. It never says "OK".
+- Visible text is in sentence case and in plain words.
+  Image names, checksums and engine states go in the Details area or in a tooltip.
 Test keyboard-only use, screen readers, large text, DPI changes, and reduced motion.
 Target 1366×768 and low-memory machines as explicit test cohorts.
 
