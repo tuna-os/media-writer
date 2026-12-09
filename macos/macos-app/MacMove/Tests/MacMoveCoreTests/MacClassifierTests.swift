@@ -54,6 +54,13 @@ final class MacClassifierTests: XCTestCase {
         "virtual-dockur-imacpro1-1": Expectation(
             generation: .intelNoT2, virtual: true, refusals: [.virtualMac], driveRefusals: [],
             notes: [.intelDefaultBoot]),
+        // Recorded on the hosted runners (macos-move.yml, job "profile").
+        "hosted-macos-15-arm64": Expectation(
+            generation: .appleSilicon, chip: .m1, virtual: true, refusals: [.virtualMac], driveRefusals: [],
+            notes: [.recoveryApproval]),
+        "hosted-macos-15-intel": Expectation(
+            generation: .intelNoT2, virtual: true, refusals: [.virtualMac], driveRefusals: [],
+            notes: [.intelDefaultBoot]),
         "virtual-hosted-arm64": Expectation(
             generation: .appleSilicon, chip: .m1, virtual: true, refusals: [.virtualMac], driveRefusals: [],
             notes: [.recoveryApproval]),

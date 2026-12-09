@@ -77,7 +77,7 @@ final class MacProfileCollectorTests: XCTestCase {
     }
 
     private func command(_ name: String) -> String {
-        MacProfileCollector.probeCommands[name]!.joined(separator: " ")
+        MacProfileCollector.probeCommands()[name]!.joined(separator: " ")
     }
 
     private func fakeT2Runner() throws -> FakeRunner {
@@ -130,6 +130,40 @@ final class MacProfileCollectorTests: XCTestCase {
         XCTAssertTrue(gate.refusals.contains(.virtualUnknown))
         XCTAssertTrue(gate.refusals.contains(.generationUnknown))
         XCTAssertTrue(gate.refusals.contains(.bootDiskUnknown))
+    }
+
+    /// The output recorded on each hosted runner, replayed through the
+    /// collector, gives the profile recorded on that runner.
+    func testRecordedRunnerOutputReplays() throws {
+        for runner in ["hosted-macos-15-arm64", "hosted-macos-15-intel"] {
+            let dir = "probes/\(runner)/"
+            var outputs: [String: CommandResult] = [:]
+            for (name, command) in MacProfileCollector.probeCommands() {
+                outputs[command.joined(separator: " ")] = CommandResult(status: 0, output: try Fixtures.data(dir + name))
+            }
+            let want = try Fixtures.profile(runner)
+            let container = try XCTUnwrap(want.disk.containerReference)
+            outputs[MacProfileCollector.resizeLimitsCommand(container: container).joined(separator: " ")] =
+                CommandResult(status: 0, output: try Fixtures.data(dir + "resizeLimits"))
+
+            struct Recorded: Decodable { var sysctl: [String: String] }
+            let recorded = try JSONDecoder().decode(Recorded.self, from: Fixtures.data(dir + "sysctl.json"))
+            var ints: [String: Int] = [:]
+            var strings: [String: String] = [:]
+            for (key, value) in recorded.sysctl where value != "unreadable" {
+                if let number = Int(value) { ints[key] = number } else { strings[key] = value }
+            }
+            let collector = MacProfileCollector(runner: FakeRunner(outputs: outputs),
+                                                sysctl: FakeSysctl(ints: ints, strings: strings),
+                                                productVersion: { want.os.productVersion })
+            var got = collector.collect()
+            // The raw output came a few seconds after the profile, so the
+            // free space moved a little.
+            let free = try XCTUnwrap(got.disk.containerFree)
+            XCTAssertLessThan(abs(free - (want.disk.containerFree ?? 0)), 1_000_000_000, runner)
+            got.disk.containerFree = want.disk.containerFree
+            XCTAssertEqual(got, want, runner)
+        }
     }
 
     /// On a hosted runner the collector reads the real Mac.

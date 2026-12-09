@@ -48,7 +48,7 @@ case "raw":
     let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let runner = ProcessRunner()
-    var commands = MacProfileCollector.probeCommands
+    var commands = MacProfileCollector.probeCommands()
     if let info = try? ProbeParsers.diskInfo(plist: runner.run(commands["diskInfo"]!).output),
        let container = info.containerReference {
         commands["resizeLimits"] = MacProfileCollector.resizeLimitsCommand(container: container)

@@ -33,23 +33,29 @@ public struct MacProfileCollector {
     public var sysctl: SysctlReading
     /// `sw_vers -productVersion`, injected for tests.
     public var productVersion: () -> String
+    /// The volume whose APFS container the move shrinks: "/" on a real Mac.
+    /// The disk-image rehearsal points it at the mounted image.
+    public var volume: String
 
-    public init(runner: CommandRunning, sysctl: SysctlReading, productVersion: @escaping () -> String) {
+    public init(runner: CommandRunning, sysctl: SysctlReading, volume: String = "/",
+                productVersion: @escaping () -> String) {
         self.runner = runner
         self.sysctl = sysctl
+        self.volume = volume
         self.productVersion = productVersion
     }
 
-    /// The probes, in the order the collector runs them. `raw` prints the
-    /// output of each one, for fixtures.
-    public static let probeCommands: [String: [String]] = [
-        "bridge": ["/usr/sbin/system_profiler", "SPiBridgeDataType", "-json"],
-        "wifi": ["/usr/sbin/system_profiler", "SPAirPortDataType", "-json"],
-        "diskInfo": ["/usr/sbin/diskutil", "info", "-plist", "/"],
-        "fileVault": ["/usr/bin/fdesetup", "status"],
-        "sip": ["/usr/bin/csrutil", "status"],
-        "snapshots": ["/usr/bin/tmutil", "listlocalsnapshots", "/"],
-    ]
+    /// The probes by name. `raw` prints the output of each one, for fixtures.
+    public static func probeCommands(volume: String = "/") -> [String: [String]] {
+        [
+            "bridge": ["/usr/sbin/system_profiler", "SPiBridgeDataType", "-json"],
+            "wifi": ["/usr/sbin/system_profiler", "SPAirPortDataType", "-json"],
+            "diskInfo": ["/usr/sbin/diskutil", "info", "-plist", volume],
+            "fileVault": ["/usr/bin/fdesetup", "status"],
+            "sip": ["/usr/bin/csrutil", "status"],
+            "snapshots": ["/usr/bin/tmutil", "listlocalsnapshots", volume],
+        ]
+    }
 
     public static func resizeLimitsCommand(container: String) -> [String] {
         ["/usr/sbin/diskutil", "apfs", "resizeContainer", container, "limits", "-plist"]
@@ -111,7 +117,7 @@ public struct MacProfileCollector {
         }
         // tmutil exits non-zero when there are no snapshots on some
         // releases; the output still has the answer.
-        let snapshots = runner.run(Self.probeCommands["snapshots"]!)
+        let snapshots = runner.run(Self.probeCommands(volume: volume)["snapshots"]!)
         disk.localSnapshots = ProbeParsers.localSnapshotCount(tmutilList: snapshots.text)
 
         // Wi-Fi. A Mac with no Wi-Fi card (a hosted runner) gives nil.
@@ -124,7 +130,7 @@ public struct MacProfileCollector {
     }
 
     private func probe(_ name: String, _ errors: inout [String: String]) -> Data? {
-        let result = runner.run(Self.probeCommands[name]!)
+        let result = runner.run(Self.probeCommands(volume: volume)[name]!)
         guard result.status == 0 else {
             errors[name] = "exit \(result.status)"
             return nil
@@ -190,8 +196,8 @@ public struct LiveSysctl: SysctlReading {
 
 extension MacProfileCollector {
     /// The collector for this Mac.
-    public static func live() -> MacProfileCollector {
-        MacProfileCollector(runner: ProcessRunner(), sysctl: LiveSysctl()) {
+    public static func live(volume: String = "/") -> MacProfileCollector {
+        MacProfileCollector(runner: ProcessRunner(), sysctl: LiveSysctl(), volume: volume) {
             let version = ProcessInfo.processInfo.operatingSystemVersion
             return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         }
