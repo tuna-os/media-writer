@@ -57,8 +57,9 @@ The workflow `macos-e2e-intel.yml` builds the app binary for x86_64 on a
 1. `restore`, `darwin`, `serial-marker`: macOS starts, and the Darwin probe
    passes.
 2. `shrink`, `partitions`: the app (`tunaos-mac-move shrink`) shrinks the
-   APFS container of macOS and makes TUNAESP and TUNABOX. The app leaves the
-   Linux root as free space, so the harness adds TUNAROOT there and says so.
+   APFS container of macOS and makes TUNAESP, TUNABOX and TUNAROOT in one
+   call. Its `stub_info.json` goes onto TUNAESP after a check against
+   diskutil.
 3. `markers`, `export`: one marker only in TUNABOX, one only in macOS. The
    app exporter writes the fixture home into TUNABOX.
 4. `bootstrap-copy`: the bootstrap and its configuration go onto TUNAESP.

@@ -117,25 +117,23 @@ disk=${store%s*}
 mac_ssh "diskutil list $disk" >"$OUT/disk-before.txt"
 # The app's own shrink (tunaos-mac-move, #144) when the app job built it.
 # It plans the room for the export and the Linux root, keeps the 38 GB macOS
-# floor, thins snapshots, and makes TUNAESP and TUNABOX; the Linux root stays
-# free space. The bootstrap installs only into a partition with a recorded
-# PARTUUID, so the harness then makes TUNAROOT in that free space, and says so.
+# floor, thins snapshots, and makes TUNAESP, TUNABOX and TUNAROOT in one
+# resizeContainer call (#160). --stub-info gives the roles and PARTUUIDs that
+# go to <TUNAESP>/bootsahi/stub_info.json.
 LINUX_BYTES=$((30 * 1024 * 1024 * 1024))
 EXPORT_BYTES=$((256 * 1024 * 1024))
 if [ -n "$APP" ] && [ -x "$APP/tunaos-mac-move" ]; then
 	mac_scp_to "$APP/tunaos-mac-move" /tmp/tunaos-mac-move
 	rc=0
-	mac_ssh "sudo /tmp/tunaos-mac-move shrink --drive-mode --whole-disk $disk --export-bytes $EXPORT_BYTES --linux-bytes $LINUX_BYTES" \
+	mac_ssh "sudo /tmp/tunaos-mac-move shrink --drive-mode --whole-disk $disk --export-bytes $EXPORT_BYTES --linux-bytes $LINUX_BYTES --stub-info /tmp/app-stub-info.json" \
 		>"$OUT/shrink.json" 2>"$OUT/shrink.err" || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		stage shrink FAIL "the app shrink exited $rc: $(jq -c '.shrink.reason // .plan.refusal // .' "$OUT/shrink.json" 2>/dev/null | head -c 300) $(head -c 200 "$OUT/shrink.err")"
 	fi
-	box_id=$(mac_ssh "diskutil info -plist /Volumes/TUNABOX | plutil -extract DeviceIdentifier raw -o - -")
-	if ! mac_ssh "sudo diskutil addPartition $box_id ExFAT TUNAROOT 0" >"$OUT/addpartition.txt" 2>&1; then
-		stage shrink FAIL "the app shrink ran, but TUNAROOT could not be added: $(tail -n 2 "$OUT/addpartition.txt" | tr '\n' ' ')"
-	fi
+	mac_ssh "cat /tmp/app-stub-info.json" >"$OUT/app-stub-info.json" ||
+		stage shrink FAIL "the app shrink wrote no stub_info.json"
 	mac_ssh "diskutil list $disk" >"$OUT/disk-after.txt"
-	stage shrink PASS "app shrink (tunaos-mac-move): $(jq -c '{outcome: .shrink.outcome, command: .shrink.command}' "$OUT/shrink.json" 2>/dev/null | head -c 300); TUNAROOT by the harness (the app does not make it yet)"
+	stage shrink PASS "app shrink (tunaos-mac-move): $(jq -c '{outcome: .shrink.outcome, command: .shrink.command}' "$OUT/shrink.json" 2>/dev/null | head -c 300)"
 else
 	used=$(mac_ssh "diskutil apfs list -plist | plutil -convert json -o - -" |
 		python3 -I -c 'import json,sys; c=sys.argv[1]; d=json.load(sys.stdin)
@@ -197,10 +195,19 @@ jq -n --arg img "$IMAGE" --arg id "$identity" --arg iss "$issuer" \
 	encryption: {type: "none"},
 	user: {username: "tuna", fullname: "Tuna E2E", password: $pw, groups: ["wheel"]},
 	cosignIdentity: $id, cosignIssuer: $iss}' >"$WORK/install-config.json"
-jq -n --arg e "$ESP_UUID" --arg b "$BOX_UUID" --arg r "$ROOT_UUID" '{partitions: [
-	{name: "TUNAESP", role: "esp", uuid: $e},
-	{name: "TUNABOX", role: "box", uuid: $b},
-	{name: "TUNAROOT", role: "target", uuid: $r}]}' >"$WORK/stub_info.json"
+if [ -s "$OUT/app-stub-info.json" ]; then
+	# The app's own record, checked against diskutil before it is used.
+	for pair in "esp:$ESP_UUID" "box:$BOX_UUID" "target:$ROOT_UUID"; do
+		got=$(jq -r --arg r "${pair%%:*}" '.partitions[] | select(.role == $r) | .uuid' "$OUT/app-stub-info.json")
+		[ "$got" = "${pair#*:}" ] || stage partitions FAIL "the app's stub_info.json says ${pair%%:*}=$got, diskutil says ${pair#*:}"
+	done
+	cp "$OUT/app-stub-info.json" "$WORK/stub_info.json"
+else
+	jq -n --arg e "$ESP_UUID" --arg b "$BOX_UUID" --arg r "$ROOT_UUID" '{partitions: [
+		{name: "TUNAESP", role: "esp", uuid: $e},
+		{name: "TUNABOX", role: "box", uuid: $b},
+		{name: "TUNAROOT", role: "target", uuid: $r}]}' >"$WORK/stub_info.json"
+fi
 mac_scp_to "$WORK/tunaesp.tar" /tmp/tunaesp.tar &&
 	mac_scp_to "$WORK/install-config.json" /tmp/install-config.json &&
 	mac_scp_to "$WORK/stub_info.json" /tmp/stub_info.json &&
