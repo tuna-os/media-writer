@@ -191,10 +191,53 @@ serial_console_for_e2e() { # target-mount
     mark "serial console added to $n boot entries (VM E2E)"
 }
 
-# post_install runs after a good install, with the target mounted read-write.
+# relabel_installed_files gives the files that fisherman wrote from this
+# initramfs (the account in /etc/passwd, /etc/shadow and /etc/group, the
+# hostname, the home folder) the SELinux labels of the installed image. This
+# initramfs runs with no SELinux policy, so those files had no label, and the
+# installed system (enforcing) refused to read them: dbus-broker stopped with
+# "nss_cache_populate_users: Permission denied", and NetworkManager with it
+# (run 48394311749). setfiles from the installed image, in a chroot, writes the
+# labels even here; restorecon would do nothing with SELinux off (the same
+# finding as the wootc deployer, deploy.sh).
+relabel_installed_files() { # deploy-dir var-dir
+    local dep="$1" var="$2" fc="" path paths=() m
+    for fc in "$dep"/etc/selinux/*/contexts/files/file_contexts; do
+        [ -f "$fc" ] && break
+    done
+    if [ ! -f "$fc" ]; then
+        mark "no SELinux file contexts in the installed image; nothing to relabel"
+        return 0
+    fi
+    fc="${fc#"$dep"}"
+    for m in proc sys dev; do mount --bind "/$m" "$dep/$m" 2>/dev/null || true; done
+    mount --bind "$var" "$dep/var" 2>/dev/null || true
+    for path in /etc /var/home /var/roothome /var/usrlocal; do
+        [ -e "$dep$path" ] && paths+=("$path")
+    done
+    if chroot "$dep" env PATH=/usr/sbin:/usr/bin:/sbin:/bin setfiles -F "$fc" "${paths[@]}" >>"$RUN_DIR/install.log" 2>&1; then
+        mark "relabelled ${paths[*]} with the installed image's SELinux policy"
+    else
+        mark "[WARN] setfiles failed; the installed system may refuse its own account files"
+    fi
+    umount "$dep/var" "$dep/dev" "$dep/sys" "$dep/proc" 2>/dev/null || true
+}
+
+# enable_e2e_guest_exec lets the VM E2E run commands over QGA. RHEL-family
+# images ship qemu-guest-agent with guest-exec blocked (FILTER_RPC_ARGS in
+# /etc/sysconfig/qemu-ga), as the wootc deployer found. VM E2E only.
+enable_e2e_guest_exec() { # deploy-dir
+    mkdir -p "$1/etc/sysconfig"
+    printf '# Intel VM E2E: allow guest-exec and guest-file RPCs.\nFILTER_RPC_ARGS=""\n' \
+        >"$1/etc/sysconfig/qemu-ga"
+    mark "guest-exec allowed for the VM E2E"
+}
+
+# post_install runs after a good install: it mounts the target and finds the
+# installed deployment.
 post_install() {
-    local stub uuid dev tmnt dirs
-    [ -f "$ESP_MNT/bootsahi/e2e" ] || return 0
+    local stub uuid dev tmnt dirs e2e=0
+    [ -f "$ESP_MNT/bootsahi/e2e" ] && e2e=1
     stub="$ESP_MNT/bootsahi/stub_info.json"
     uuid=$(jq -r '.partitions[]? | select(.role == "target") | .uuid' "$stub" 2>/dev/null | head -1)
     dev=$(readlink -f "/dev/disk/by-partuuid/$uuid" 2>/dev/null || true)
@@ -202,10 +245,15 @@ post_install() {
     tmnt="$RUN_DIR/target"
     mkdir -p "$tmnt"
     mount "$dev" "$tmnt" || { mark "[WARN] post-install: cannot mount $dev"; return 1; }
-    serial_console_for_e2e "$tmnt"
+    [ "$e2e" = 1 ] && serial_console_for_e2e "$tmnt"
     if dirs=$(deployment_dirs "$tmnt"); then
+        if [ "$e2e" = 1 ]; then
+            # shellcheck disable=SC2086
+            stage_e2e_guest_agent $dirs || true
+            enable_e2e_guest_exec "${dirs%% *}"
+        fi
         # shellcheck disable=SC2086
-        stage_e2e_guest_agent $dirs || true
+        relabel_installed_files $dirs
     else
         mark "[WARN] post-install: no ostree deployment on $dev"
     fi

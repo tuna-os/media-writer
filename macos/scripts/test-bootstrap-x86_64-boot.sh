@@ -196,17 +196,23 @@ deadline=$((SECONDS + BOOT_TIMEOUT))
 up=0
 while [ "$SECONDS" -lt "$deadline" ]; do
 	# Identity, not liveness: the initramfs also runs a guest agent, so wait
-	# for an answer from a system whose / is on TUNAROOT.
-	if src=$(qx /usr/bin/findmnt -no SOURCE / 2>/dev/null) && [ -n "$src" ]; then
+	# for an answer from a system whose root file system is on TUNAROOT. On a
+	# composefs (sealed) ostree system / is the composefs mount; the disk is
+	# mounted at /sysroot.
+	if src=$(qx /usr/bin/findmnt -no SOURCE /sysroot 2>/dev/null || qx /usr/bin/findmnt -no SOURCE / 2>/dev/null) && [ -n "$src" ]; then
 		uuid=$(qx /usr/sbin/blkid -s PARTUUID -o value "$(printf '%s' "$src" | sed 's/\[.*//' | tr -d '\n')" 2>/dev/null | tr -d '\n' || true)
 		if [ "${uuid,,}" = "${ROOT_UUID,,}" ]; then up=1; break; fi
 	fi
 	shots=$((shots + 1)); [ $((shots % 8)) -eq 1 ] && shot "boot-$shots"
 	sleep 15
 done
-check "installed system answers over QGA with / on TUNAROOT" 1 "$up"
+check "installed system answers over QGA with its root on TUNAROOT" 1 "$up"
 if [ "$up" -eq 1 ]; then
 	check "kernel is Linux" "Linux" "$(qx /usr/bin/uname -s | tr -d '\n')"
+	# The account files that fisherman wrote must carry SELinux labels, or the
+	# system bus stops at start (run 48394311749).
+	check "the system bus runs (account files labelled)" "active" "$(qx /usr/bin/systemctl is-active dbus-broker | tr -d '\n')"
+	check "SELinux is enforcing" "Enforcing" "$(qx /usr/sbin/getenforce | tr -d '\n')"
 	echo "    os-release: $(qx /usr/bin/cat /etc/os-release | grep -E '^(PRETTY_NAME|ID)=' | tr '\n' ' ')"
 	efi_src=$(qx /usr/bin/findmnt -no SOURCE /boot/efi 2>/dev/null | tr -d '\n' || true)
 	if [ -n "$efi_src" ]; then
