@@ -80,7 +80,24 @@ sudo "$BIN" shrink --volume "$volume" --drive-mode --image-rehearsal --export-by
     --whole-disk "$whole" > "$OUT/shrink.json" || shrink_status=$?
 jq . "$OUT/shrink.json"
 diskutil list "$whole" | tee "$OUT/diskutil-list.txt"
-[[ $shrink_status -eq 0 ]] || fail "shrink failed (exit $shrink_status)"
+if [[ $shrink_status -ne 0 ]]; then
+    # Learn from the failure on this disposable image: what diskutil says,
+    # and whether a simpler triplet form works.
+    echo "== diagnostics"
+    container=$(jq -r '.plan.plan.resizeCommand[3]' "$OUT/shrink.json")
+    size=$(jq -r '.plan.plan.resizeCommand[4]' "$OUT/shrink.json")
+    for variant in "free %noformat% R" "free %noformat% 0" "none"; do
+        echo "-- variant: $variant"
+        # shellcheck disable=SC2086
+        if [[ "$variant" == none ]]; then
+            sudo diskutil apfs resizeContainer "$container" "$size" "MS-DOS FAT32" TUNAESP 600M ExFAT TUNABOX 1202M 2>&1 | tail -n 5 || true
+        else
+            sudo diskutil apfs resizeContainer "$container" "$size" "MS-DOS FAT32" TUNAESP 600M ExFAT TUNABOX 1202M $variant 2>&1 | tail -n 5 || true
+        fi
+        diskutil list "$whole" | tail -n 4
+    done
+    fail "shrink failed (exit $shrink_status)"
+fi
 
 echo "== check the result"
 planned=$(jq '.plan.plan.newContainerBytes' "$OUT/shrink.json")
