@@ -55,16 +55,19 @@ public struct ShrinkReport: Codable, Equatable {
     public var thinExit: Int32?
     public var resizeExit: Int32?
     public var resizeOutput: String?
+    public var resizeError: String?
     public var partitionsAfter: [PartitionInfo]
 
     public init(outcome: Outcome, reason: String? = nil, command: [String]? = nil, thinExit: Int32? = nil,
-                resizeExit: Int32? = nil, resizeOutput: String? = nil, partitionsAfter: [PartitionInfo] = []) {
+                resizeExit: Int32? = nil, resizeOutput: String? = nil, resizeError: String? = nil,
+                partitionsAfter: [PartitionInfo] = []) {
         self.outcome = outcome
         self.reason = reason
         self.command = command
         self.thinExit = thinExit
         self.resizeExit = resizeExit
         self.resizeOutput = resizeOutput
+        self.resizeError = resizeError
         self.partitionsAfter = partitionsAfter
     }
 }
@@ -111,6 +114,7 @@ public struct ContainerShrinker {
             disk: wholeDisk)) ?? []
         var report = ShrinkReport(outcome: .done, command: command, thinExit: thinExit,
                                   resizeExit: result.status, resizeOutput: result.text,
+                                  resizeError: String(decoding: result.errorOutput, as: UTF8.self),
                                   partitionsAfter: partitions)
         if result.status != 0 {
             report.outcome = .failed
