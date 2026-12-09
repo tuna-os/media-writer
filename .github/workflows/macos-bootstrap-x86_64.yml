@@ -101,6 +101,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: bootsahi-bootstrap-x86_64-serial
-          path: /mnt/bootsahi/boot/serial.log
+          path: |
+            /mnt/bootsahi/boot/serial.log
+            /mnt/bootsahi/boot/install.log
+            /mnt/bootsahi/boot/lsblk.txt
           if-no-files-found: ignore
           retention-days: 14

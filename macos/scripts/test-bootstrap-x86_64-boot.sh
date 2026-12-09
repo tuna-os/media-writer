@@ -229,6 +229,14 @@ QEMU_PID=""
 echo "==> Checking the partitions that the install must not touch"
 LOOP=$(losetup --find --show -P --read-only "$DISK")
 udevadm settle || sleep 2
+MTOOLS_SKIP_CHECK=1 mcopy -o -i "${LOOP}p3" ::/bootsahi/e2e-install.log "$WORK/install.log" 2>/dev/null || true
+MTOOLS_SKIP_CHECK=1 mcopy -o -i "${LOOP}p3" ::/bootsahi/e2e-lsblk.txt "$WORK/lsblk.txt" 2>/dev/null || true
+echo "---- TUNAESP files ----"
+MTOOLS_SKIP_CHECK=1 mdir -/ -b -i "${LOOP}p3" :: 2>/dev/null | head -40 || true
+echo "---- Apple ESP files ----"
+MTOOLS_SKIP_CHECK=1 mdir -/ -b -i "${LOOP}p1" :: 2>/dev/null | head -40 || true
+echo "---- install log: boot loader lines ----"
+grep -iE 'bootupd|bootupctl|efi|esp|grub|shim' "$WORK/install.log" 2>/dev/null | tail -40 || true
 check "the APFS stand-in is byte-for-byte the same" "$APFS_BEFORE" "$(hash_of "${LOOP}p2")"
 check "the Apple ESP is byte-for-byte the same" "$APPLE_ESP_BEFORE" "$(hash_of "${LOOP}p1" 200)"
 check "TUNABOX is byte-for-byte the same" "$BOX_BEFORE" "$(hash_of "${LOOP}p4" 1024)"

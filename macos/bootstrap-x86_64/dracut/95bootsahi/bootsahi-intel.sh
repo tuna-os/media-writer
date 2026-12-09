@@ -187,6 +187,13 @@ main() {
     mark "agent start"
     rc=0
     BOOTSAHI_NO_REBOOT=1 /usr/libexec/bootsahi-agent || rc=$?
+    # VM E2E only: keep the install log on TUNAESP for the harness. Never on
+    # a real Mac, because the ESP is world-readable.
+    if [ -f "$ESP_MNT/bootsahi/e2e" ]; then
+        cp "$RUN_DIR/install.log" "$ESP_MNT/bootsahi/e2e-install.log" 2>/dev/null || true
+        lsblk -o NAME,PARTTYPE,PARTUUID,FSTYPE,LABEL,MOUNTPOINTS >"$ESP_MNT/bootsahi/e2e-lsblk.txt" 2>&1 || true
+        sync
+    fi
     case "$rc" in
         0)
             mark "agent done: install complete"
