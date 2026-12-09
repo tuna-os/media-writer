@@ -38,5 +38,32 @@ image, and each E2E run restores it from GHCR.
   (`bootsahi-intel:`) and Linux all write there.
 - Linux: QGA, as in the Windows E2E.
 
+## The E2E run
+
+The workflow `macos-e2e-intel.yml` builds the app binary for x86_64 on a
+`macos-15` runner and the Intel bootstrap on an ubuntu runner. Then
+`run-e2e.sh` restores the base image and runs these stages:
+
+1. `restore`, `darwin`, `serial-marker`: macOS starts, and the Darwin probe
+   passes.
+2. `shrink`, `partitions`: the harness shrinks the APFS container of macOS, and TUNAESP,
+   TUNABOX and TUNAROOT come into the free space. Until the app shrink runs
+   in this E2E, the harness runs `diskutil` itself and says so.
+3. `markers`, `export`: one marker only in TUNABOX, one only in macOS.
+   `export` is SKIP until this E2E runs the app exporter.
+4. `bootstrap-copy`: the bootstrap and its configuration go onto TUNAESP.
+5. `startup-disk`: the app (`Bootsahi --make-startup-disk`) makes TUNAESP the
+   startup disk (decision D5).
+6. `snapshot`: a copy of `/storage` before the first restart, for a retry.
+7. `bootstrap-boot`, `install`: the VM starts from TUNAESP, and the bootstrap
+   installs the image.
+8. `linux`, `no-apfs`, `box-marker`, `macos-marker`: Linux runs from
+   TUNAROOT, and the kernel has no `apfs` module. Linux reads the box marker. It does
+   not see the macOS marker. `migration-check` is SKIP until this E2E runs the
+   exporter.
+9. `way-back`: SKIP until we build the way back.
+
+A SKIP is never a pass. The run stops at the first FAIL.
+
 The Mac E2E workflows use the concurrency group `e2e-macos`. They never wait
 on the Windows nightly, and the Windows nightly never waits on them.

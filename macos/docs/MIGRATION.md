@@ -582,7 +582,9 @@ the Intel flow gets one real E2E from start to end:
 
 #### What dockur/macos gives
 
-These facts come from the dockur/macos source at release v3.12:
+These facts come from the dockur/macos source after release v3.12. The
+published image `dockurr/macos` 3.12 has no unattended install, so the E2E
+builds the image from a pinned source commit (`macos/tests/e2e-intel/dockur.env`):
 
 | Item | Value |
 |---|---|
