@@ -120,6 +120,10 @@ public enum SpacePlanner {
             return .refused(.noResizeLimits)
         }
         let generation = eligibility.macClass.generation
+        // The disk-image rehearsal tests diskutil's triplets on both CPUs, so
+        // it always plans the Intel layout. On a real Apple silicon Mac the
+        // asahi backend partitions (D17).
+        let asahiLayout = generation == .appleSilicon && !imageRehearsal
         let snapshots = (profile.disk.localSnapshots ?? 0) > 0
 
         // The smallest container that diskutil accepts and that keeps the
@@ -129,11 +133,11 @@ public enum SpacePlanner {
         let available = max(0, limits.currentSize - floor)
 
         let fixed: [PlannedPartition]
-        switch generation {
-        case .appleSilicon:
+        switch asahiLayout {
+        case true:
             fixed = [PlannedPartition(role: .stub, name: nil, bytes: appleSiliconStubBytes),
                      PlannedPartition(role: .esp, name: nil, bytes: appleSiliconESPBytes)]
-        default:
+        case false:
             fixed = [PlannedPartition(role: .esp, name: "TUNAESP", bytes: intelESPBytes)]
         }
         let fixedBytes = fixed.reduce(0) { $0 + $1.bytes }
@@ -166,7 +170,7 @@ public enum SpacePlanner {
         var partitions = fixed
         // Intel disk order: TUNAESP, TUNABOX, free space. Apple silicon:
         // stub, ESP, root, box (the asahi backend keeps its own order).
-        if generation == .appleSilicon {
+        if asahiLayout {
             partitions.append(PlannedPartition(role: .root, name: nil, bytes: root))
             partitions.append(PlannedPartition(role: .box, name: "TUNABOX", bytes: box))
         } else {
@@ -185,7 +189,7 @@ public enum SpacePlanner {
             partitions: partitions,
             macOSFreeAfterBytes: freeAfter,
             thinSnapshotsFirst: snapshots,
-            resizeCommand: generation == .appleSilicon ? nil
+            resizeCommand: asahiLayout ? nil
                 : intelResizeCommand(container: container, newContainerBytes: newContainer, partitions: partitions)))
     }
 
