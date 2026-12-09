@@ -25,6 +25,7 @@
 #   IMAGE           target image (default ghcr.io/tuna-os/yellowfin:gnome)
 #   INSTALL_TIMEOUT seconds for the install (default 3600)
 #   BOOT_TIMEOUT    seconds for the installed system's guest agent (default 900)
+#   ACCEL           kvm (default) or tcg, for a host with no /dev/kvm (slow)
 set -euo pipefail
 
 BOOTSTRAP="${1:?usage: $0 BOOTSTRAP_DIR WORK_DIR}"
@@ -147,7 +148,8 @@ cp "$OVMF_VARS_SRC" "$WORK/OVMF_VARS.fd"
 echo "==> Booting (install budget ${INSTALL_TIMEOUT}s)"
 : >"$SERIAL"
 rm -f "$QGA_SOCK"
-qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -smp 4 -m 8G \
+if [ "${ACCEL:-kvm}" = tcg ]; then accel=(-accel "tcg,thread=multi" -cpu max); else accel=(-enable-kvm -cpu host); fi
+qemu-system-x86_64 "${accel[@]}" -machine q35 -smp 4 -m 8G \
 	-smbios "type=1,manufacturer=Apple Inc.,product=iMacPro1,,1" \
 	-drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
 	-drive if=pflash,format=raw,file="$WORK/OVMF_VARS.fd" \
