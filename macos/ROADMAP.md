@@ -130,6 +130,9 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       network (D8), the account details and the app bundle IDs.
 - [x] The Linux import job. It mounts the box image from each runner and
       runs the wootc importers against it, with no change to them.
+- [ ] The UI. The first screen for each generation is in Drive mode
+      (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
+      the Apple steps with pictures are not done.
 
 ## Catalog currency contract
 
