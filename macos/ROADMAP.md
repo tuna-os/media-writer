@@ -101,6 +101,13 @@ Stable requires a supportable lifecycle, not only a successful fresh install:
 - [ ] Record release health signals: successful hardware sweeps, confirmed
       installs, installation failures by stage, and time to recovery.
 
+## Later: move this Mac to Linux
+
+A design for a full move to Linux is in [`docs/MIGRATION.md`](docs/MIGRATION.md).
+It covers Intel Macs and Apple silicon, and the export of user data. The
+work starts after this design gets a review. It does not change the Alpha
+gates above.
+
 ## Catalog currency contract
 
 A catalog entry is a recommendation to write a specific image to a user's disk,
