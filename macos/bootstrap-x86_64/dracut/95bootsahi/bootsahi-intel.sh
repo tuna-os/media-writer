@@ -131,6 +131,48 @@ UNIT
     return 0
 }
 
+# hide_other_esps keeps bootupd away from Apple's own ESP.
+#
+# bootc runs bootupd with the whole disk, and bootupd mounts the first
+# partition of that disk with the ESP type (find_partition_of_esp in bootc's
+# blockdev crate, which reads lsblk). On a Mac that is Apple's ESP, partition
+# 1, not TUNAESP. The first run in CI (48302702786) put the installed loader
+# there and left TUNAESP with none. So, for the length of the install, the
+# kernel forgets each other ESP partition of this disk (partx -d). This
+# changes the kernel's partition list only. The GPT on the disk stays the
+# same, and unhide_other_esps (or the next start) brings the partitions back.
+HIDDEN_ESPS=""
+HIDDEN_DISK=""
+hide_other_esps() { # tunaesp-device
+    local esp="$1" base disk part num type
+    base=$(basename "$(readlink -f "$esp")")
+    disk=$(basename "$(dirname "$(readlink -f "/sys/class/block/$base")")")
+    [ -n "$disk" ] && [ -b "/dev/$disk" ] || return 0
+    for part in /sys/class/block/"$disk"/"$disk"*; do
+        [ -e "$part/partition" ] || continue
+        [ "$(basename "$part")" = "$base" ] && continue
+        type=$(blkid -p -s PART_ENTRY_TYPE -o value "/dev/$(basename "$part")" 2>/dev/null)
+        [ "${type,,}" = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ] || continue
+        num=$(cat "$part/partition")
+        if partx -d --nr "$num" "/dev/$disk" 2>/dev/null; then
+            HIDDEN_ESPS="$HIDDEN_ESPS $num"
+            mark "hid the other ESP /dev/$(basename "$part") from the install (kernel view only)"
+        else
+            mark "[WARN] could not hide the other ESP /dev/$(basename "$part")"
+        fi
+    done
+    HIDDEN_DISK="$disk"
+    udevadm settle >/dev/null 2>&1 || true
+}
+
+unhide_other_esps() {
+    local num
+    for num in $HIDDEN_ESPS; do
+        partx -a --nr "$num" "/dev/$HIDDEN_DISK" 2>/dev/null || true
+    done
+    HIDDEN_ESPS=""
+}
+
 # post_install runs after a good install, with the target mounted read-write.
 post_install() {
     local stub uuid dev tmnt dirs
@@ -184,9 +226,11 @@ main() {
             mark "qemu-ga started in the initramfs"
     fi
 
+    hide_other_esps "$dev"
     mark "agent start"
     rc=0
     BOOTSAHI_NO_REBOOT=1 /usr/libexec/bootsahi-agent || rc=$?
+    unhide_other_esps
     # VM E2E only: keep the install log on TUNAESP for the harness. Never on
     # a real Mac, because the ESP is world-readable.
     if [ -f "$ESP_MNT/bootsahi/e2e" ]; then
