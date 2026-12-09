@@ -36,7 +36,8 @@ a block of `rc.cdrom.sh` that the current macOS 15 Recovery image does not
 have ("Expected exactly one rc.cdrom.sh bootstrap, found 0", run
 48228855738). The same patch works on the macOS 13 Recovery image. Thus the
 first cell is `VERSION=13` (decision D19 names 13 as the second cell; the
-newest Macs with no T2 stop at macOS 13). The fix belongs in dockur/macos.
+newest Macs with no T2 stop at macOS 13). The fix belongs in dockur/macos
+([dockur/macos#587](https://github.com/dockur/macos/issues/587)).
 
 ## The control plane
 
