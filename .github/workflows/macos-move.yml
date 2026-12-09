@@ -9,7 +9,8 @@ name: macos-move
 #   profile  The live profile collector on an arm64 and an Intel hosted
 #            runner. Both are VMs: the gate must say "virtual" and refuse.
 #            The raw probe output is uploaded, so fixtures come from real
-#            runners and not from memory.
+#            runners and not from memory. Then the planner's dry run on
+#            the boot disk (read-only resize limits).
 #
 # The dockur/macos VM E2E is a different workflow, with its own
 # concurrency group (D19).
@@ -88,6 +89,25 @@ jobs:
             echo
             echo '```json'
             jq '{class: .eligibility.macClass, refusals: .eligibility.refusals, notes: .eligibility.notes, model: .profile.hardware.model, bridge: .profile.hardware.bridge, probeErrors: .profile.probeErrors}' "$RUNNER_TEMP/profile/profile.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The planner's dry run on the runner's own boot disk. It reads the
+      # resize limits (read-only) and prints a plan or a refusal. The
+      # container must keep its size: nothing ran.
+      - name: plan dry run on the boot disk
+        run: |
+          before=$(jq '.profile.disk.resizeLimits.currentSize // .profile.disk.containerSize' "$RUNNER_TEMP/profile/profile.json")
+          swift run tunaos-mac-move plan --live --export-bytes 5000000000 --drive-mode | tee "$RUNNER_TEMP/profile/plan.json"
+          jq -e '.decision == "plan" or .decision == "refused"' "$RUNNER_TEMP/profile/plan.json"
+          swift run tunaos-mac-move profile > "$RUNNER_TEMP/profile/profile-after.json"
+          after=$(jq '.profile.disk.resizeLimits.currentSize // .profile.disk.containerSize' "$RUNNER_TEMP/profile/profile-after.json")
+          echo "container before=$before after=$after"
+          [ "$before" = "$after" ]
+          {
+            echo "### Plan dry run (5 GB export, Drive mode)"
+            echo
+            echo '```json'
+            jq '{decision, mode: .plan.mode, linuxSpace: (.plan.partitions // [] | map(.bytes) | add), refusal, limits}' "$RUNNER_TEMP/profile/plan.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7.0.2

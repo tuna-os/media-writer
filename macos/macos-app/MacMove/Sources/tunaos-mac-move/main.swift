@@ -43,6 +43,43 @@ case "classify":
     } catch {
         fail("not a Mac profile: \(error)")
     }
+case "plan":
+    // plan (FILE | --live) --export-bytes N [--linux-bytes N] [--drive-mode]
+    // A dry run: it reads the profile (and its read-only resize limits) and
+    // prints the plan. It never runs the resize command.
+    var source: String?
+    var exportBytes: Int64?
+    var linuxBytes: Int64?
+    var iterator = arguments.dropFirst().makeIterator()
+    while let arg = iterator.next() {
+        switch arg {
+        case "--export-bytes": exportBytes = iterator.next().flatMap { Int64($0) }
+        case "--linux-bytes": linuxBytes = iterator.next().flatMap { Int64($0) }
+        default: source = arg
+        }
+    }
+    guard let source, let exportBytes else { fail("usage: plan FILE|--live --export-bytes N [--linux-bytes N]") }
+    let profile: MacProfile
+    if source == "--live" {
+        profile = MacProfileCollector.live().collect()
+    } else {
+        guard let data = FileManager.default.contents(atPath: source) else { fail("cannot read \(source)") }
+        do { profile = try MacProfile.decode(data) } catch { fail("not a Mac profile: \(error)") }
+    }
+    struct PlanReport: Encodable {
+        var request: PlanRequest
+        var decision: String
+        var plan: SpacePlan?
+        var refusal: PlanRefusal?
+        var limits: MacProfile.ResizeLimits?
+    }
+    let request = PlanRequest(exportBytes: exportBytes, linuxSpaceBytes: linuxBytes)
+    switch SpacePlanner.plan(profile, request, driveMode: driveMode) {
+    case .plan(let plan):
+        printJSON(PlanReport(request: request, decision: "plan", plan: plan, limits: profile.disk.resizeLimits))
+    case .refused(let refusal):
+        printJSON(PlanReport(request: request, decision: "refused", refusal: refusal, limits: profile.disk.resizeLimits))
+    }
 case "raw":
     guard arguments.count == 2 else { fail("usage: raw DIR") }
     let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
