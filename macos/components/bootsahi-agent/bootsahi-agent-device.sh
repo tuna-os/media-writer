@@ -261,6 +261,17 @@ claim_partition_type() { # device wanted-type-guid role
         log "the GPT type of $dev reads $have after the change, not $want; refusing"
         return 1
     fi
+    # The root placeholder still carries the FAT or exFAT signature that
+    # diskutil wrote. mkfs.ext4 leaves the FAT boot sector, so a mount with no
+    # -t sees two file systems and fails ("wrong fs type", seen in the Intel
+    # boot test). Clear the placeholder's signatures; fisherman formats it next.
+    if [ "$role" = target ]; then
+        log "clearing the placeholder file system signatures on $dev (label $want_label)"
+        if ! wipefs -a "$dev" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+            log "wipefs failed on $dev; refusing"
+            return 1
+        fi
+    fi
     return 0
 }
 

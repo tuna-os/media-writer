@@ -102,7 +102,7 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
              usr/libexec/bootsahi-agent-device.sh usr/libexec/bootsahi-agent-recipe.sh \
              usr/libexec/bootsahi-intel etc/pki/tls/certs/ca-bundle.crt \
              etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
-             usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh; do \
+             usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE " ${f}( -> .*)?$" || \
             { echo "FATAL: ${f} missing from initramfs"; exit 1; }; \
     done
@@ -113,7 +113,7 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
 # start from a FAT partition. No Secure Boot on a Mac without T2.
 RUN grub2-mkstandalone --format=x86_64-efi --output=/out/EFI/BOOT/BOOTX64.EFI \
         --modules="part_gpt part_msdos fat probe regexp test echo linux normal \
-                   search configfile chain efi_gop efi_uga all_video serial terminal sleep reboot" \
+                   search search_fs_file configfile chain efi_gop efi_uga all_video serial terminal sleep reboot" \
         --locales="" --fonts="" \
         "boot/grub/grub.cfg=/usr/share/bootsahi/grub.cfg" && \
     test -s /out/EFI/BOOT/BOOTX64.EFI

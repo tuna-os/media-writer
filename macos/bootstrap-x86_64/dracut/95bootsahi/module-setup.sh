@@ -53,7 +53,11 @@ install() {
         shred chroot install mv udevadm truncate dd df awk qemu-ga journalctl \
         tee which basename dirname readlink realpath date chown chmod cp ln ls \
         mkdir head wc tail stat sha256sum mktemp rm find sort uname seq
-    inst_multiple -o restorecon ldd systemd-ask-password
+    inst_multiple -o restorecon ldd systemd-ask-password nft iptables
+    # podman refuses to pull with no network helper in its helper directory
+    # (seen: "could not find netavark"), even when the run uses --network host.
+    inst_multiple /usr/libexec/podman/netavark /usr/libexec/podman/aardvark-dns \
+        /usr/libexec/podman/catatonit
     inst_multiple -o /usr/share/containers/policy.json /usr/share/containers/registries.conf \
         /etc/containers/policy.json /etc/containers/registries.conf
     inst_multiple -o /etc/containers/storage.conf /usr/share/containers/storage.conf \
@@ -66,6 +70,8 @@ install() {
     # The CA bundle, and the classic path that points at it. The path is a
     # symbolic link on Fedora, and dracut does not copy the link itself.
     inst_simple /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+    # mkfs.ext4 reads its feature defaults from mke2fs.conf.
+    inst_simple /etc/mke2fs.conf
     mkdir -p "$initdir/etc/pki/tls/certs"
     ln -sf ../../ca-trust/extracted/pem/tls-ca-bundle.pem "$initdir/etc/pki/tls/certs/ca-bundle.crt"
 }

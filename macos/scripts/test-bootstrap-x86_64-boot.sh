@@ -5,7 +5,7 @@
 #
 # No macOS here: the disk has the layout that the Mac app makes (Apple ESP,
 # APFS stand-in, TUNAESP, TUNABOX, TUNAROOT, the last three as basic data). A
-# small "firmware" disk starts TUNAESP/EFI/BOOT/BOOTX64.EFI by PARTUUID, which
+# small "firmware" disk starts TUNAESP/EFI/BOOT/BOOTX64.EFI (found by its files), which
 # is what the Mac firmware or OpenCore does after bless. The VM has the Apple
 # SMBIOS vendor, so the agent's Intel hardware check runs for real.
 #
@@ -66,13 +66,16 @@ check() { # description expected actual
 echo "==> Building an Intel-Mac-shaped disk"
 rm -f "$DISK"
 truncate -s 48G "$DISK"
-sgdisk --clear \
-	--new=1:0:+200M --typecode=1:"$ESP_TYPE" --change-name=1:"EFI System Partition" \
-	--new=2:0:+2G --typecode=2:"$APFS_TYPE" --change-name=2:"Macintosh HD" \
-	--new=3:0:+600M --typecode=3:"$BASIC_DATA" --change-name=3:"TUNAESP" \
-	--new=4:0:+1G --typecode=4:"$BASIC_DATA" --change-name=4:"TUNABOX" \
-	--new=5:0:0 --typecode=5:"$BASIC_DATA" --change-name=5:"TUNAROOT" \
-	"$DISK" </dev/null >/dev/null
+# sfdisk, not sgdisk: sgdisk calls sync(2) for the whole host, which hangs
+# on a host with a stuck mount.
+sfdisk -q "$DISK" >/dev/null <<EOF
+label: gpt
+size=200MiB, type=$ESP_TYPE, name="EFI System Partition"
+size=2GiB, type=$APFS_TYPE, name="Macintosh HD"
+size=600MiB, type=$BASIC_DATA, name="TUNAESP"
+size=1GiB, type=$BASIC_DATA, name="TUNABOX"
+type=$BASIC_DATA, name="TUNAROOT"
+EOF
 LOOP=$(losetup --find --show -P "$DISK")
 udevadm settle || sleep 2
 mkfs.vfat -F 32 -n EFI "${LOOP}p1" >/dev/null
@@ -112,7 +115,6 @@ jq -n --arg e "$ESP_UUID" --arg b "$BOX_UUID" --arg r "$ROOT_UUID" '{partitions:
 	{name: "TUNAROOT", role: "target", uuid: $r}]}' >"$WORK/mnt/bootsahi/stub_info.json"
 : >"$WORK/mnt/bootsahi/e2e"
 umount "$WORK/mnt"
-sync
 
 hash_of() { dd if="$1" bs=1M count="${2:-64}" status=none | sha256sum | cut -d' ' -f1; }
 APFS_BEFORE=$(hash_of "${LOOP}p2")
@@ -121,16 +123,16 @@ BOX_BEFORE=$(hash_of "${LOOP}p4" 1024)
 losetup -d "$LOOP"
 LOOP=""
 
-# ── 2. The "firmware" disk: start TUNAESP's loader by PARTUUID ──────────────
-echo "==> Building the firmware stand-in (GRUB chainloads TUNAESP by PARTUUID)"
+# ── 2. The "firmware" disk: start the loader on TUNAESP ──────────────────
+echo "==> Building the firmware stand-in (GRUB chainloads TUNAESP by its bootstrap files)"
 cat >"$WORK/fw-grub.cfg" <<EOF
 set timeout=0
-search --no-floppy --part-uuid --set=tuna $ESP_UUID
+search --no-floppy --file --set=tuna /bootsahi/vmlinuz
 chainloader (\$tuna)/EFI/BOOT/BOOTX64.EFI
 boot
 EOF
 grub-mkstandalone --format=x86_64-efi --output="$WORK/fw-BOOTX64.EFI" \
-	--modules="part_gpt fat search search_fs_uuid chain" --locales="" --fonts="" \
+	--modules="part_gpt fat search search_fs_file chain" --locales="" --fonts="" \
 	"boot/grub/grub.cfg=$WORK/fw-grub.cfg"
 rm -f "$WORK/fw.img"
 truncate -s 64M "$WORK/fw.img"
@@ -154,7 +156,7 @@ qemu-system-x86_64 "${accel[@]}" -machine q35 -smp 4 -m 8G \
 	-drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
 	-drive if=pflash,format=raw,file="$WORK/OVMF_VARS.fd" \
 	-drive file="$WORK/fw.img",format=raw,if=none,id=fw -device virtio-blk-pci,drive=fw,bootindex=0 \
-	-drive file="$DISK",format=raw,if=none,id=mac,cache=unsafe -device virtio-blk-pci,drive=mac \
+	-drive file="$DISK",format=raw,if=none,id=mac,cache=unsafe -device virtio-blk-pci,drive=mac,bootindex=1 \
 	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
 	-chardev socket,id=qga0,path="$QGA_SOCK",server=on,wait=off \
 	-device virtio-serial -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0 \
@@ -230,7 +232,7 @@ udevadm settle || sleep 2
 check "the APFS stand-in is byte-for-byte the same" "$APFS_BEFORE" "$(hash_of "${LOOP}p2")"
 check "the Apple ESP is byte-for-byte the same" "$APPLE_ESP_BEFORE" "$(hash_of "${LOOP}p1" 200)"
 check "TUNABOX is byte-for-byte the same" "$BOX_BEFORE" "$(hash_of "${LOOP}p4" 1024)"
-typeof() { sgdisk --info="$1" "$DISK" </dev/null | awk -F': ' '/^Partition GUID code/ {print $2}' | cut -d' ' -f1; }
+typeof() { sfdisk --part-type "$DISK" "$1" | tr 'a-f' 'A-F'; }
 check "TUNAESP has the ESP type" "$ESP_TYPE" "$(typeof 3)"
 check "TUNAROOT has the Linux type" "$LINUX_TYPE" "$(typeof 5)"
 check "TUNABOX keeps the basic data type" "$BASIC_DATA" "$(typeof 4)"
