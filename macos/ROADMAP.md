@@ -116,6 +116,10 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
       T2, Apple silicon, virtual). The class comes from `SPiBridgeDataType`
       and `kern.hv_vmm_present`, never from `hw.model` alone. The app refuses
       a virtual Mac outside Drive mode.
+- [x] The space planner with a dry run. Copy-in is the default. Bridge mode
+      comes only when the space is too small (D2). macOS keeps 38 GB free.
+      If even bridge mode does not fit, the planner refuses and gives the
+      shortfall.
 
 ## Catalog currency contract
 
