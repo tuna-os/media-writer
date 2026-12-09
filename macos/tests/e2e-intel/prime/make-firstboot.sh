@@ -27,7 +27,7 @@ anchor='if ! /bin/rm -f "$DAEMON"; then'
 grep -qxF "$anchor" "$orig" || { echo "anchor line not found in $orig" >&2; exit 1; }
 
 block=$(cat <<BLOCK
-# ── Escape Hatch Intel VM E2E harness (macos/tests/e2e-intel/prime) ──
+# ── Intel VM E2E harness (macos/tests/e2e-intel/prime) ──
 log "tunaos-e2e: installing the harness"
 HARNESS_DIR="/Library/Application Support/tunaos-e2e"
 /bin/mkdir -p "\$HARNESS_DIR"
