@@ -108,6 +108,15 @@ It covers Intel Macs and Apple silicon, and the export of user data. The
 work starts after this design gets a review. It does not change the Alpha
 gates above.
 
+Phase 1, app side ([#141](https://github.com/tuna-os/media-writer/issues/141)).
+The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
+`macos-move` workflow tests it:
+
+- [x] The Mac profile and the generation class (Intel with no T2, Intel with
+      T2, Apple silicon, virtual). The class comes from `SPiBridgeDataType`
+      and `kern.hv_vmm_present`, never from `hw.model` alone. The app refuses
+      a virtual Mac outside Drive mode.
+
 ## Catalog currency contract
 
 A catalog entry is a recommendation to write a specific image to a user's disk,

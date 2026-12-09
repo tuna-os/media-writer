@@ -16,7 +16,7 @@ name: E2E macOS Intel base image (prime → GHCR/ORAS)
 on:
   workflow_dispatch:
     inputs:
-      version: { description: "dockur VERSION (15 or 13)", default: "15" }
+      version: { description: "dockur VERSION (13; 15 needs a dockur fix, see the README)", default: "13" }
       force: { description: "Prime again even if the key is in GHCR", type: boolean, default: false }
   pull_request:
     paths:
@@ -44,7 +44,7 @@ jobs:
       contents: read
       packages: write
     env:
-      MAC_VERSION: ${{ inputs.version || '15' }}
+      MAC_VERSION: ${{ inputs.version || '13' }}
       PKG: ghcr.io/${{ github.repository_owner }}/escape-hatch-macbase
     steps:
       - uses: actions/checkout@v7.0.1

@@ -28,6 +28,16 @@ image, and each E2E run restores it from GHCR.
   The tag is `v<VERSION>-<key>`. The key is a hash of the dockur commit,
   `VERSION`, `MODEL`, `DISK_SIZE` and the files in `prime/`.
 
+### macOS 15 is blocked
+
+At the pinned commit, dockur cannot make an unattended install of macOS 15.
+Its patch of the Recovery image (`src/install/recovery/patch.py`) looks for
+a block of `rc.cdrom.sh` that the current macOS 15 Recovery image does not
+have ("Expected exactly one rc.cdrom.sh bootstrap, found 0", run
+48228855738). The same patch works on the macOS 13 Recovery image. Thus the
+first cell is `VERSION=13` (decision D19 names 13 as the second cell; the
+newest Macs with no T2 stop at macOS 13). The fix belongs in dockur/macos.
+
 ## The control plane
 
 - macOS: SSH on host port 2222 (`lib/mac-ssh.sh`). The Darwin probe needs

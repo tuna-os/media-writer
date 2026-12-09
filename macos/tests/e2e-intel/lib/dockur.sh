@@ -33,7 +33,14 @@ dockur_build() {
 	rm -rf "$src"
 	git clone --quiet "$repo" "$src"
 	git -C "$src" checkout --quiet "$commit"
-	docker build --quiet -t "$tag" "$src" >/dev/null
+	# The Dockerfile uses COPY --exclude from a scratch stage. The BuildKit in
+	# the runner's Docker fails on it ("failed to calculate checksum ...
+	# /etc/alternatives/awk.1.gz: not found"), so build with a current BuildKit
+	# in a buildx container builder.
+	docker buildx inspect escape-hatch >/dev/null 2>&1 ||
+		docker buildx create --name escape-hatch --driver docker-container >/dev/null
+	docker buildx build --builder escape-hatch --load --progress plain -t "$tag" "$src" \
+		>"${src}.build.log" 2>&1 || { tail -n 40 "${src}.build.log" >&2; return 1; }
 	echo "built $tag from $repo@$commit"
 }
 

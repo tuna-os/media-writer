@@ -13,7 +13,7 @@ name: E2E macOS Intel (dockur/macos)
 on:
   workflow_dispatch:
     inputs:
-      version: { description: "dockur VERSION (15 or 13)", default: "15" }
+      version: { description: "dockur VERSION (13; 15 needs a dockur fix)", default: "13" }
       image: { description: "Signed tunaOS x86_64 image to install", default: "ghcr.io/tuna-os/yellowfin:gnome" }
 
 permissions:
@@ -84,7 +84,7 @@ jobs:
       contents: read
       packages: read
     env:
-      MAC_VERSION: ${{ inputs.version || '15' }}
+      MAC_VERSION: ${{ inputs.version || '13' }}
       IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
       PKG: ghcr.io/${{ github.repository_owner }}/escape-hatch-macbase
     steps:
