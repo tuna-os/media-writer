@@ -56,21 +56,22 @@ The workflow `macos-e2e-intel.yml` builds the app binary for x86_64 on a
 
 1. `restore`, `darwin`, `serial-marker`: macOS starts, and the Darwin probe
    passes.
-2. `shrink`, `partitions`: the harness shrinks the APFS container of macOS, and TUNAESP,
-   TUNABOX and TUNAROOT come into the free space. Until the app shrink runs
-   in this E2E, the harness runs `diskutil` itself and says so.
-3. `markers`, `export`: one marker only in TUNABOX, one only in macOS.
-   `export` is SKIP until this E2E runs the app exporter.
+2. `shrink`, `partitions`: the app (`tunaos-mac-move shrink`) shrinks the
+   APFS container of macOS and makes TUNAESP and TUNABOX. The app leaves the
+   Linux root as free space, so the harness adds TUNAROOT there and says so.
+3. `markers`, `export`: one marker only in TUNABOX, one only in macOS. The
+   app exporter writes the fixture home into TUNABOX.
 4. `bootstrap-copy`: the bootstrap and its configuration go onto TUNAESP.
 5. `startup-disk`: the app (`Bootsahi --make-startup-disk`) makes TUNAESP the
    startup disk (decision D5).
 6. `snapshot`: a copy of `/storage` before the first restart, for a retry.
 7. `bootstrap-boot`, `install`: the VM starts from TUNAESP, and the bootstrap
    installs the image.
-8. `linux`, `no-apfs`, `box-marker`, `macos-marker`: Linux runs from
-   TUNAROOT, and the kernel has no `apfs` module. Linux reads the box marker. It does
-   not see the macOS marker. `migration-check` is SKIP until this E2E runs the
-   exporter.
+8. `linux`, `no-apfs`, `box-marker`, `macos-marker`, `box-manifest`: Linux
+   runs from TUNAROOT, and the kernel has no `apfs` module. Linux reads the
+   box marker. It does not see the macOS marker. Linux reads each file of the
+   box manifest with the same SHA-256. `migration-check` is SKIP until the
+   bootstrap puts the importers into the installed system.
 9. `way-back`: SKIP until we build the way back.
 
 A SKIP is never a pass. The run stops at the first FAIL.

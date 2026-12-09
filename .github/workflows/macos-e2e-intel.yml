@@ -49,6 +49,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/app"
           cp "$(swift build -c release --arch x86_64 --show-bin-path)/Bootsahi" "$RUNNER_TEMP/app/"
           file "$RUNNER_TEMP/app/Bootsahi"
+      - name: Build tunaos-mac-move (shrink and export) for x86_64
+        working-directory: macos/macos-app/MacMove
+        run: |
+          swift build -c release --arch x86_64 --product tunaos-mac-move
+          cp "$(swift build -c release --arch x86_64 --show-bin-path)/tunaos-mac-move" "$RUNNER_TEMP/app/"
+          file "$RUNNER_TEMP/app/tunaos-mac-move"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: intel-e2e-app

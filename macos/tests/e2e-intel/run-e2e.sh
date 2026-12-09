@@ -115,20 +115,40 @@ store=$(mac_ssh "diskutil apfs list -plist | plutil -convert json -o - - " |
 print(next(x["DesignatedPhysicalStore"] for x in d["Containers"] if x["ContainerReference"]==c))' "$container")
 disk=${store%s*}
 mac_ssh "diskutil list $disk" >"$OUT/disk-before.txt"
+# The app's own shrink (tunaos-mac-move, #144) when the app job built it.
+# It plans the room for the export and the Linux root, keeps the 38 GB macOS
+# floor, thins snapshots, and makes TUNAESP and TUNABOX; the Linux root stays
+# free space. The bootstrap installs only into a partition with a recorded
+# PARTUUID, so the harness then makes TUNAROOT in that free space, and says so.
+LINUX_BYTES=$((30 * 1024 * 1024 * 1024))
+EXPORT_BYTES=$((256 * 1024 * 1024))
 if [ -n "$APP" ] && [ -x "$APP/tunaos-mac-move" ]; then
-	stage shrink SKIP "the app shrink is not wired into this E2E yet"
-fi
-used=$(mac_ssh "diskutil apfs list -plist | plutil -convert json -o - -" |
-	python3 -I -c 'import json,sys; c=sys.argv[1]; d=json.load(sys.stdin)
+	mac_scp_to "$APP/tunaos-mac-move" /tmp/tunaos-mac-move
+	rc=0
+	mac_ssh "sudo /tmp/tunaos-mac-move shrink --drive-mode --whole-disk $disk --export-bytes $EXPORT_BYTES --linux-bytes $LINUX_BYTES" \
+		>"$OUT/shrink.json" 2>"$OUT/shrink.err" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		stage shrink FAIL "the app shrink exited $rc: $(jq -c '.shrink.reason // .plan.refusal // .' "$OUT/shrink.json" 2>/dev/null | head -c 300) $(head -c 200 "$OUT/shrink.err")"
+	fi
+	box_id=$(mac_ssh "diskutil info -plist /Volumes/TUNABOX | plutil -extract DeviceIdentifier raw -o - -")
+	if ! mac_ssh "sudo diskutil addPartition $box_id ExFAT TUNAROOT 0" >"$OUT/addpartition.txt" 2>&1; then
+		stage shrink FAIL "the app shrink ran, but TUNAROOT could not be added: $(tail -n 2 "$OUT/addpartition.txt" | tr '\n' ' ')"
+	fi
+	mac_ssh "diskutil list $disk" >"$OUT/disk-after.txt"
+	stage shrink PASS "app shrink (tunaos-mac-move): $(jq -c '{outcome: .shrink.outcome, command: .shrink.command}' "$OUT/shrink.json" 2>/dev/null | head -c 300); TUNAROOT by the harness (the app does not make it yet)"
+else
+	used=$(mac_ssh "diskutil apfs list -plist | plutil -convert json -o - -" |
+		python3 -I -c 'import json,sys; c=sys.argv[1]; d=json.load(sys.stdin)
 x=next(x for x in d["Containers"] if x["ContainerReference"]==c)
 print(x["CapacityCeiling"]-x["CapacityFree"])' "$container")
-target=$((used + 12 * 1024 * 1024 * 1024))
-mac_ssh "sudo tmutil thinlocalsnapshots / 999999999999 4" >/dev/null 2>&1 || true
-if mac_ssh "sudo diskutil apfs resizeContainer $container ${target}B 'MS-DOS FAT32' TUNAESP 600M ExFAT TUNABOX 4G ExFAT TUNAROOT 0" >"$OUT/resize.txt" 2>&1; then
-	mac_ssh "diskutil list $disk" >"$OUT/disk-after.txt"
-	stage shrink PASS "harness diskutil: container $container on $store to ${target}B + TUNAESP, TUNABOX, TUNAROOT (the app shrink is not merged, #144)"
-else
-	stage shrink FAIL "resizeContainer failed: $(tail -n 3 "$OUT/resize.txt" | tr '\n' ' ')"
+	target=$((used + 38 * 1024 * 1024 * 1024))
+	mac_ssh "sudo tmutil thinlocalsnapshots / 999999999999 4" >/dev/null 2>&1 || true
+	if mac_ssh "sudo diskutil apfs resizeContainer $container ${target}B 'MS-DOS FAT32' TUNAESP 600M ExFAT TUNABOX 4G ExFAT TUNAROOT 0" >"$OUT/resize.txt" 2>&1; then
+		mac_ssh "diskutil list $disk" >"$OUT/disk-after.txt"
+		stage shrink PASS "harness diskutil (no app binary): container $container on $store to ${target}B + TUNAESP, TUNABOX, TUNAROOT"
+	else
+		stage shrink FAIL "resizeContainer failed: $(tail -n 3 "$OUT/resize.txt" | tr '\n' ' ')"
+	fi
 fi
 
 partid() { mac_ssh "diskutil info -plist /Volumes/$1 | plutil -extract DeviceIdentifier raw -o - -"; }
@@ -145,10 +165,26 @@ MAC_TOKEN="macos-only-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 mac_ssh "printf '%s\n' $BOX_TOKEN > /Volumes/TUNABOX/tunaos-e2e-box-only.txt && printf '%s\n' $MAC_TOKEN > /Users/Shared/tunaos-e2e-macos-only.txt" ||
 	stage markers FAIL "cannot write the markers"
 stage markers PASS "box-only marker on TUNABOX, macOS-only marker on APFS"
+# The app's exporter (#148) on the fixture home of the hosted-runner export
+# job (scripts/mac-move-fixture-home.py). macOS in the VM has no python3, so
+# the fixture is made here and copied in; its request names the VM path.
 if [ -n "$APP" ] && [ -x "$APP/tunaos-mac-move" ]; then
-	stage export SKIP "the app exporter is not wired into this E2E yet"
+	rm -rf "$WORK/fixture" && mkdir -p "$WORK/fixture"
+	python3 -I "$REPO/macos/scripts/mac-move-fixture-home.py" "$WORK/fixture/mover" "$WORK/fixture/request.json"
+	sed -i "s#$WORK/fixture/mover#/Users/Shared/mover#g" "$WORK/fixture/request.json"
+	tar -C "$WORK/fixture" -cf "$WORK/fixture.tar" mover request.json
+	mac_scp_to "$WORK/fixture.tar" /tmp/fixture.tar
+	rc=0
+	mac_ssh "tar -xf /tmp/fixture.tar -C /Users/Shared && sudo /tmp/tunaos-mac-move export /Users/Shared/request.json --box /Volumes/TUNABOX" \
+		>"$OUT/export.json" 2>"$OUT/export.err" || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		stage export FAIL "the app exporter exited $rc: $(head -c 300 "$OUT/export.err")"
+	fi
+	mac_ssh "cat /Volumes/TUNABOX/tunaos-move.json" >"$OUT/tunaos-move.json" ||
+		stage export FAIL "no tunaos-move.json in TUNABOX"
+	stage export PASS "the app exported the fixture home: $(jq -c '{source, profile, mode, files: (.files | length)}' "$OUT/tunaos-move.json" 2>/dev/null)"
 else
-	stage export SKIP "the app exporter is not merged (#148)"
+	stage export SKIP "no tunaos-mac-move binary in this run"
 fi
 
 # ── 4. The bootstrap on TUNAESP ─────────────────────────────────────────────
@@ -252,7 +288,30 @@ if qga /usr/bin/grep -rqs --exclude-dir=proc --exclude-dir=sys "$MAC_TOKEN" /hom
 else
 	stage macos-marker PASS "the macOS-only marker is not visible in Linux"
 fi
-stage migration-check SKIP "the Mac fixture manifest and the import need the exporter (#148)"
+# Every file in the box manifest, read by Linux from TUNABOX: size and SHA-256.
+# This proves the box (written by macOS) is what Linux reads. The wootc
+# importers run in the installed system only once the bootstrap stages them
+# (a later item), so the import into the home is not checked here.
+if [ -s "$OUT/tunaos-move.json" ]; then
+	qga /usr/bin/mount -o ro "/dev/disk/by-partuuid/$(tr 'A-F' 'a-f' <<<"$BOX_UUID")" /run/tunaos-e2e-box >/dev/null 2>&1
+	if out=$(qga /usr/bin/python3 -c '
+import hashlib, json, os
+box = "/run/tunaos-e2e-box"
+m = json.load(open(os.path.join(box, "tunaos-move.json")))
+bad = [e["path"] for e in m["files"]
+       if hashlib.sha256(open(os.path.join(box, e["path"]), "rb").read()).hexdigest() != e["sha256"]]
+print(len(m["files"]), len(bad), bad[:5])' 2>&1); then
+		read -r n nbad _ <<<"$out"
+		[ "${nbad:-1}" = 0 ] && stage box-manifest PASS "Linux reads all $n manifest files from TUNABOX with matching SHA-256" ||
+			stage box-manifest FAIL "manifest mismatch in Linux: $out"
+	else
+		stage box-manifest FAIL "cannot check the manifest in Linux: $out"
+	fi
+	qga /usr/bin/umount /run/tunaos-e2e-box >/dev/null 2>&1
+else
+	stage box-manifest SKIP "no export in this run"
+fi
+stage migration-check SKIP "the bootstrap does not stage the wootc importers into the installed system yet"
 
 # ── 8. The way back ─────────────────────────────────────────────────────────
 stage way-back SKIP "restart into macOS and remove Linux are Phase 4 work (not built yet)"
