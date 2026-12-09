@@ -112,8 +112,9 @@ public enum SpacePlanner {
         return max(boxMinimumBytes, exportBytes + overhead + boxMarginBytes)
     }
 
-    public static func plan(_ profile: MacProfile, _ request: PlanRequest, driveMode: Bool) -> PlanResult {
-        let eligibility = MoveEligibility.evaluate(profile, driveMode: driveMode)
+    public static func plan(_ profile: MacProfile, _ request: PlanRequest, driveMode: Bool,
+                            imageRehearsal: Bool = false) -> PlanResult {
+        let eligibility = MoveEligibility.evaluate(profile, driveMode: driveMode, imageRehearsal: imageRehearsal)
         guard eligibility.isEligible else { return .refused(.notEligible(eligibility.refusals)) }
         guard let limits = profile.disk.resizeLimits, let container = profile.disk.containerReference else {
             return .refused(.noResizeLimits)

@@ -50,18 +50,18 @@ sync
 before_sum=$(shasum -a 256 "$volume/fill.bin" | cut -d' ' -f1)
 
 echo "== profile and dry run of the image"
-"$BIN" profile --volume "$volume" --drive-mode > "$OUT/profile.json"
+"$BIN" profile --volume "$volume" --drive-mode --image-rehearsal > "$OUT/profile.json"
 jq '.profile.disk' "$OUT/profile.json"
 jq -e --arg w "$whole" '.profile.disk.physicalStores | length > 0 and all(startswith($w + "s"))' "$OUT/profile.json" >/dev/null \
     || fail "the profile does not read the image container"
-"$BIN" plan --live --volume "$volume" --drive-mode --export-bytes "$EXPORT_BYTES" > "$OUT/plan.json"
+"$BIN" plan --live --volume "$volume" --drive-mode --image-rehearsal --export-bytes "$EXPORT_BYTES" > "$OUT/plan.json"
 jq . "$OUT/plan.json"
 jq -e '.decision == "plan"' "$OUT/plan.json" >/dev/null || fail "the planner refused the image"
 
 echo "== the guard: a shrink that names the wrong disk must refuse and change nothing"
 # The report belongs to the runner user, so the redirect stays outside sudo.
 # shellcheck disable=SC2024
-if sudo "$BIN" shrink --volume "$volume" --drive-mode --export-bytes "$EXPORT_BYTES" \
+if sudo "$BIN" shrink --volume "$volume" --drive-mode --image-rehearsal --export-bytes "$EXPORT_BYTES" \
         --whole-disk disk999 > "$OUT/shrink-refused.json"; then
     fail "shrink ran against a disk that does not hold the container"
 fi
@@ -76,7 +76,7 @@ echo "thin exit: $thin_status"
 echo "== shrink, with the real resizeContainer and triplets"
 shrink_status=0
 # shellcheck disable=SC2024
-sudo "$BIN" shrink --volume "$volume" --drive-mode --export-bytes "$EXPORT_BYTES" \
+sudo "$BIN" shrink --volume "$volume" --drive-mode --image-rehearsal --export-bytes "$EXPORT_BYTES" \
     --whole-disk "$whole" > "$OUT/shrink.json" || shrink_status=$?
 jq . "$OUT/shrink.json"
 diskutil list "$whole" | tee "$OUT/diskutil-list.txt"
@@ -84,7 +84,7 @@ diskutil list "$whole" | tee "$OUT/diskutil-list.txt"
 
 echo "== check the result"
 planned=$(jq '.plan.plan.newContainerBytes' "$OUT/shrink.json")
-"$BIN" profile --volume "$volume" --drive-mode > "$OUT/profile-after.json"
+"$BIN" profile --volume "$volume" --drive-mode --image-rehearsal > "$OUT/profile-after.json"
 actual=$(jq '.profile.disk.containerSize // .profile.disk.resizeLimits.currentSize' "$OUT/profile-after.json")
 echo "container: planned $planned, actual $actual"
 # diskutil aligns sizes; allow 64 MiB.
