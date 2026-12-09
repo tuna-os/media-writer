@@ -31,6 +31,16 @@ export MAC_STORAGE
 KEY=$(base_key)
 echo "==> base key $KEY (VERSION=$MAC_VERSION MODEL=$MAC_MODEL DISK_SIZE=$MAC_DISK_SIZE)"
 
+# macOS needs an Intel host CPU here. The hosted pool also has AMD EPYC hosts;
+# on one (run 48399965430, AMD EPYC 9V74) OpenCore restarted 265 times and
+# macOS never started. Stop at once with a clear reason instead of a stall.
+cpu=$(grep -m1 '^vendor_id' /proc/cpuinfo | cut -d: -f2 | tr -d ' ')
+echo "==> host CPU: $cpu ($(grep -m1 '^model name' /proc/cpuinfo | cut -d: -f2))"
+if [ "$cpu" != GenuineIntel ]; then
+	echo "::error::this runner has a $cpu CPU; the macOS VM needs an Intel host. Run the job again to draw another runner."
+	exit 1
+fi
+
 echo "==> Building dockur/macos at the pinned commit"
 dockur_build "$WORK/dockur-src" localhost/escape-hatch-dockur-macos:e2e
 
@@ -59,7 +69,9 @@ probe=""
 # log) are on the 9p share in the container, not on the serial port.
 save_install_logs() {
 	mkdir -p "$OUT/installstate"
-	docker cp "$MAC_CONTAINER:/run/shm/installstate/." "$OUT/installstate/" >/dev/null 2>&1 || true
+	# docker cp cannot read a tmpfs mount such as /run/shm; tar it out instead.
+	docker exec "$MAC_CONTAINER" tar -C /run/shm/installstate -cf - . 2>/dev/null |
+		tar -C "$OUT/installstate" -xf - 2>/dev/null || true
 }
 # A stall: the disk did not grow for STALL_MINUTES and SSH never answered.
 # Run 48303005044 sat on the Recovery screen for 3.5 hours after the disk

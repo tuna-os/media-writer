@@ -39,6 +39,14 @@ first cell is `VERSION=13` (decision D19 names 13 as the second cell; the
 newest Macs with no T2 stop at macOS 13). The fix belongs in dockur/macos
 ([dockur/macos#587](https://github.com/dockur/macos/issues/587)).
 
+### Hosts
+
+The hosted runner pool mixes Intel and AMD hosts. On an AMD EPYC host,
+OpenCore restarted 265 times and macOS never started (run 48399965430). Thus
+`prime.sh` stops at once on a host that is not Intel. On Intel hosts, two
+primes of macOS 13 stopped in different places (runs 48303005044 and
+48361986900). The prime keeps the install logs of dockur for the next one.
+
 ## The control plane
 
 - macOS: SSH on host port 2222 (`lib/mac-ssh.sh`). The Darwin probe needs
