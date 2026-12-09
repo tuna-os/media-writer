@@ -229,12 +229,18 @@ QEMU_PID=""
 echo "==> Checking the partitions that the install must not touch"
 LOOP=$(losetup --find --show -P --read-only "$DISK")
 udevadm settle || sleep 2
-MTOOLS_SKIP_CHECK=1 mcopy -o -i "${LOOP}p3" ::/bootsahi/e2e-install.log "$WORK/install.log" 2>/dev/null || true
-MTOOLS_SKIP_CHECK=1 mcopy -o -i "${LOOP}p3" ::/bootsahi/e2e-lsblk.txt "$WORK/lsblk.txt" 2>/dev/null || true
-echo "---- TUNAESP files ----"
-MTOOLS_SKIP_CHECK=1 mdir -/ -b -i "${LOOP}p3" :: 2>/dev/null | head -40 || true
-echo "---- Apple ESP files ----"
-MTOOLS_SKIP_CHECK=1 mdir -/ -b -i "${LOOP}p1" :: 2>/dev/null | head -40 || true
+mkdir -p "$WORK/esp-view"
+for n in 3 1; do
+	if mount -o ro "${LOOP}p$n" "$WORK/esp-view" 2>/dev/null; then
+		echo "---- files on partition $n ----"
+		(cd "$WORK/esp-view" && find . -maxdepth 4 | sort | head -40)
+		if [ "$n" = 3 ]; then
+			cp "$WORK/esp-view/bootsahi/e2e-install.log" "$WORK/install.log" 2>/dev/null || true
+			cp "$WORK/esp-view/bootsahi/e2e-lsblk.txt" "$WORK/lsblk.txt" 2>/dev/null || true
+		fi
+		umount "$WORK/esp-view"
+	fi
+done
 echo "---- install log: boot loader lines ----"
 grep -iE 'bootupd|bootupctl|efi|esp|grub|shim' "$WORK/install.log" 2>/dev/null | tail -40 || true
 check "the APFS stand-in is byte-for-byte the same" "$APFS_BEFORE" "$(hash_of "${LOOP}p2")"
@@ -245,8 +251,12 @@ check "TUNAESP has the ESP type" "$ESP_TYPE" "$(typeof 3)"
 check "TUNAROOT has the Linux type" "$LINUX_TYPE" "$(typeof 5)"
 check "TUNABOX keeps the basic data type" "$BASIC_DATA" "$(typeof 4)"
 check "APFS keeps its type" "$APFS_TYPE" "$(typeof 2)"
-check "install-config.json is gone from TUNAESP after the install" "" \
-	"$(MTOOLS_SKIP_CHECK=1 mdir -i "${LOOP}p3" ::/bootsahi/install-config.json 2>/dev/null | grep -i install || true)"
+mount -o ro "${LOOP}p3" "$WORK/esp-view" 2>/dev/null
+check "install-config.json is gone from TUNAESP after the install" "no" \
+	"$([ -e "$WORK/esp-view/bootsahi/install-config.json" ] && echo yes || echo no)"
+check "the installed loader is on TUNAESP" "yes" \
+	"$(find "$WORK/esp-view/EFI" -iname 'shimx64.efi' -o -iname 'grubx64.efi' 2>/dev/null | grep -q . && echo yes || echo no)"
+umount "$WORK/esp-view" 2>/dev/null
 losetup -d "$LOOP"
 LOOP=""
 

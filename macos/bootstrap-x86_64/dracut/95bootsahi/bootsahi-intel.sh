@@ -168,6 +168,9 @@ hide_other_esps() { # tunaesp-device
 unhide_other_esps() {
     local num
     for num in $HIDDEN_ESPS; do
+        if ls -d /sys/class/block/"$HIDDEN_DISK"/"$HIDDEN_DISK"*"$num" >/dev/null 2>&1; then
+            mark "[WARN] the other ESP (partition $num) came back during the install"
+        fi
         partx -a --nr "$num" "/dev/$HIDDEN_DISK" 2>/dev/null || true
     done
     HIDDEN_ESPS=""

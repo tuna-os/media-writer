@@ -254,7 +254,9 @@ claim_partition_type() { # device wanted-type-guid role
     # The kernel keeps its own partition list. A type change moves no offsets,
     # so a failed re-read (a busy disk) is not an error. blkid -p reads the
     # table from the disk itself.
-    partx -u "/dev/$parent" >/dev/null 2>&1 || true
+    # Only this partition: a full "partx -u" would also bring back partitions
+    # that the Intel bootstrap hid from bootupd (hide_other_esps).
+    partx -u --nr "$num" "/dev/$parent" >/dev/null 2>&1 || true
     udevadm settle >/dev/null 2>&1 || true
     have=$(gpt_type_of "$dev")
     if [ "$have" != "$want" ]; then
