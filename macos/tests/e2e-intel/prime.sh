@@ -55,6 +55,18 @@ trap 'kill "$LOGS_PID" 2>/dev/null || true' EXIT
 start=$SECONDS
 next_shot=$((SECONDS + 600))
 probe=""
+# dockur's installer logs (its launch.sh in Recovery, and Apple's install
+# log) are on the 9p share in the container, not on the serial port.
+save_install_logs() {
+	mkdir -p "$OUT/installstate"
+	docker cp "$MAC_CONTAINER:/run/shm/installstate/." "$OUT/installstate/" >/dev/null 2>&1 || true
+}
+# A stall: the disk did not grow for STALL_MINUTES and SSH never answered.
+# Run 48303005044 sat on the Recovery screen for 3.5 hours after the disk
+# stopped at 25G; stop early instead.
+: "${STALL_MINUTES:=60}"
+last_size=0
+last_growth=$SECONDS
 while [ $((SECONDS - start)) -lt "$PRIME_TIMEOUT" ]; do
 	if probe=$(darwin_probe 2>/dev/null); then
 		break
@@ -68,13 +80,25 @@ while [ $((SECONDS - start)) -lt "$PRIME_TIMEOUT" ]; do
 	if [ "$SECONDS" -ge "$next_shot" ]; then
 		elapsed=$(((SECONDS - start) / 60))
 		dockur_screenshot "$OUT/screens/install-${elapsed}min.png" || true
-		echo "    ${elapsed} min: no SSH yet; storage $(du -sh "$MAC_STORAGE" 2>/dev/null | cut -f1)"
+		size=$(du -sk "$MAC_STORAGE" 2>/dev/null | cut -f1)
+		echo "    ${elapsed} min: no SSH yet; storage $((size / 1024 / 1024))G"
 		next_shot=$((SECONDS + 600))
+		save_install_logs
+		if [ "${size:-0}" -gt $((last_size + 102400)) ]; then
+			last_size=$size
+			last_growth=$SECONDS
+		elif [ $((SECONDS - last_growth)) -ge $((STALL_MINUTES * 60)) ]; then
+			dockur_screenshot "$OUT/screens/stall.png" || true
+			echo "::error::the install stalled: no disk growth for ${STALL_MINUTES} min and no SSH"
+			tail -n 40 "$OUT/installstate/install.log" 2>/dev/null
+			exit 1
+		fi
 	fi
 	sleep 30
 done
 if [ -z "$probe" ]; then
 	dockur_screenshot "$OUT/screens/timeout.png" || true
+	save_install_logs
 	echo "::error::macOS did not answer over SSH within ${PRIME_TIMEOUT}s"
 	exit 1
 fi
