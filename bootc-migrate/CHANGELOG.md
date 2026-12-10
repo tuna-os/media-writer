@@ -24,6 +24,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (rpm-ostree changes, #167 D4)
+- The readiness report names each rpm-ostree change on the booted
+  deployment: layered packages, layered local RPMs, and removed or replaced
+  base packages. The target image does not have them, and the migration did
+  not tell the user that they will not carry over. The TUI preflight screen
+  shows them too, and the preflight snapshot JSON records them under
+  `local_package_changes`.
+
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
   (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash
