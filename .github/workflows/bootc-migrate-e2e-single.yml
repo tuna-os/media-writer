@@ -29,7 +29,7 @@ on:
         required: false
         default: btrfs
         type: choice
-        options: [btrfs, ext4, xfs, btrfs+crypt, xfs+crypt, xfs+lvm+crypt, anaconda-btrfs, anaconda-btrfs+crypt]
+        options: [btrfs, ext4, xfs, btrfs+crypt, xfs+crypt, xfs+lvm+crypt, anaconda-btrfs, anaconda-btrfs+crypt, anaconda-btrfs-home]
       tpm_unlock:
         description: >-
           anaconda-btrfs+crypt only: enroll a TPM2 key slot after the first

@@ -140,6 +140,15 @@
   lived_in: true
   disk_size: 60G
   allow_failure: true
+- name: "bluefin -> dakota (Anaconda layout with a separate ext4 /home, #167 B6)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  filesystem: anaconda-btrfs-home
+  disk_size: 60G
+  allow_failure: true
 - name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2, #167 B3)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
