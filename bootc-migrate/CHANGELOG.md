@@ -24,6 +24,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (a run after a power cut, #167 E3)
+- The free-space check counts the target data that an interrupted run left
+  (the composefs store and the target image in podman storage) as free,
+  because this run reuses it. Before, a run after a power cut in Phase 3
+  refused because those leftovers had used the free space, and the user
+  could not try again without cleaning up by hand.
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs
