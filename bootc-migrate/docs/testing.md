@@ -38,6 +38,9 @@ Current (the four **MVP gates for regressions, which must stay**, plus the M1 ad
 | bluefin LTS → dakota (xfs+LUKS) | loopback store, passphrase injection | active |
 | bluefin LTS → dakota (xfs+LVM+LUKS, split /var) | worst-case storage stack | active |
 | bluefin LTS → dakota (xfs+LUKS, `bootloader-trial`) | GRUB2 source → systemd-boot one-boot trial, OVMF `BootOrder` swap, kernel-install ESP resync, guarded promotion and undo | added for #382; pending first green run |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | added, non-gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | added, non-gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | added, non-gating |
 | bluefin stable → bluefin gts (ostree-rebase mode) | OstreeDeploy strategy + rollback presence | PR #69/#70 |
 | bluefin stable → aurora (ostree-rebase mode) | cross-DE native `/etc` merge probe (#80) | active, non-gating |
 | bluefin stable → dakota (tui-migrate mode) | TUI wizard + Config Drift Review event loops on a pty (`tests/tui-e2e-driver.py`), then the full composefs pipeline + all default-mode assertions | active, gating |
