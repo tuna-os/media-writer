@@ -160,24 +160,45 @@ fn clear_database(db: &Path, dry_run: bool) -> Result<usize> {
     let owner = fs::metadata(db).with_context(|| format!("statting {}", db.display()))?;
     let conn =
         rusqlite::Connection::open(db).with_context(|| format!("opening {}", db.display()))?;
-    let rows: Vec<(String, String)> = {
+    // podman (Go database/sql) stores the JSON as a BLOB; older rows or
+    // other writers may use TEXT. Read either, and write back the same type.
+    let rows: Vec<(String, String, bool)> = {
         let mut stmt = conn
             .prepare("SELECT ID, JSON FROM ContainerConfig")
             .with_context(|| format!("reading ContainerConfig in {}", db.display()))?;
-        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
+        stmt.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let (json, blob) = match row.get_ref(1)? {
+                rusqlite::types::ValueRef::Text(t) => {
+                    (String::from_utf8_lossy(t).into_owned(), false)
+                }
+                rusqlite::types::ValueRef::Blob(b) => {
+                    (String::from_utf8_lossy(b).into_owned(), true)
+                }
+                _ => (String::new(), false),
+            };
+            Ok((id, json, blob))
+        })?
+        .collect::<rusqlite::Result<_>>()?
     };
-    let updates: Vec<(String, String)> = rows
+    let updates: Vec<(String, String, bool)> = rows
         .into_iter()
-        .filter_map(|(id, json)| clear_config_labels(&json).map(|new| (id, new)))
+        .filter_map(|(id, json, blob)| clear_config_labels(&json).map(|new| (id, new, blob)))
         .collect();
     if !dry_run && !updates.is_empty() {
         let tx = conn.unchecked_transaction()?;
-        for (id, json) in &updates {
-            tx.execute(
-                "UPDATE ContainerConfig SET JSON = ?1 WHERE ID = ?2",
-                rusqlite::params![json, id],
-            )?;
+        for (id, json, blob) in &updates {
+            if *blob {
+                tx.execute(
+                    "UPDATE ContainerConfig SET JSON = ?1 WHERE ID = ?2",
+                    rusqlite::params![json.as_bytes(), id],
+                )?;
+            } else {
+                tx.execute(
+                    "UPDATE ContainerConfig SET JSON = ?1 WHERE ID = ?2",
+                    rusqlite::params![json, id],
+                )?;
+            }
         }
         tx.commit()?;
     }
@@ -278,6 +299,12 @@ mod tests {
                INSERT INTO ContainerConfig VALUES ('b','new',NULL,'{"ID":"b"}');"#,
         )
         .unwrap();
+        // podman writes the JSON as a BLOB.
+        conn.execute(
+            "INSERT INTO ContainerConfig VALUES ('c','blob',NULL,?1)",
+            [br#"{"ID":"c","MountLabel":"m","ProcessLabel":"p"}"#.as_slice()],
+        )
+        .unwrap();
         drop(conn);
         fs::write(
             graphroot.join("overlay-containers/containers.json"),
@@ -291,9 +318,9 @@ mod tests {
         assert_eq!(user.uid, 1000);
 
         let dry = clear_storage(user, true).unwrap();
-        assert_eq!((dry.db_containers, dry.storage_containers), (1, 1));
+        assert_eq!((dry.db_containers, dry.storage_containers), (2, 1));
         let done = clear_storage(user, false).unwrap();
-        assert_eq!((done.db_containers, done.storage_containers), (1, 1));
+        assert_eq!((done.db_containers, done.storage_containers), (2, 1));
         let again = clear_storage(user, false).unwrap();
         assert!(!again.changed(), "a second pass changes nothing");
 
@@ -304,6 +331,15 @@ mod tests {
             })
             .unwrap();
         assert!(!json.contains("MountLabel"), "{json}");
+        let (kind, blob): (String, Vec<u8>) = conn
+            .query_row(
+                "SELECT typeof(JSON), JSON FROM ContainerConfig WHERE ID='c'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kind, "blob", "the BLOB row stays a BLOB");
+        assert!(!String::from_utf8(blob).unwrap().contains("MountLabel"));
         let storage =
             fs::read_to_string(graphroot.join("overlay-containers/containers.json")).unwrap();
         assert!(!storage.contains("MountLabel"), "{storage}");
