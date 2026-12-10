@@ -4177,13 +4177,17 @@ for phase in $E2E_POWER_LOSS; do
             cut=true
             break
         fi
-        if timeout 20 ssh $SSH_OPTS root@localhost "grep -q 'MIGRATION COMPLETED\|^Error' /var/tmp/e2e-cut.log" 2>/dev/null; then
+        if timeout 20 ssh $SSH_OPTS root@localhost "grep -q 'MIGRATION COMPLETED\|^Error\|Migration Failed' /var/tmp/e2e-cut.log" 2>/dev/null; then
             ssh $SSH_OPTS root@localhost "tail -30 /var/tmp/e2e-cut.log" || true
-            echo "FAIL: the migration ended before Phase $phase started"; exit 1
+            echo "FAIL: the migration ended before Phase $phase started (see its log above)"; exit 1
         fi
         sleep 1
     done
-    [ "$cut" = true ] || { echo "FAIL: Phase $phase never started"; exit 1; }
+    [ "$cut" = true ] || {
+        echo "FAIL: Phase $phase never started"
+        timeout 20 ssh $SSH_OPTS root@localhost "tail -40 /var/tmp/e2e-cut.log" || true
+        exit 1
+    }
     sleep 10
     for _ in $(seq 1 100); do
         if timeout 20 ssh $SSH_OPTS root@localhost true 2>/dev/null && [ "$(capture_boot_id)" != "$CUT_BOOT_ID" ]; then
