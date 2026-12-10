@@ -145,9 +145,7 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
         issues.push("Not booted into a bootc deployment — nothing to migrate from.".to_string());
     }
     if !report.is_uefi {
-        issues.push(
-            "Legacy BIOS boot detected — systemd-boot unavailable; will stay on GRUB2.".to_string(),
-        );
+        issues.push("Legacy BIOS boot detected — systemd-boot needs UEFI.".to_string());
     }
     if report.is_uefi && !report.nvram_writable {
         issues.push(
