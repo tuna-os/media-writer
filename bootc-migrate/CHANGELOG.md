@@ -24,6 +24,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (TUI targets, #167 A6)
+- The catalog's Bluefin and Bluefin LTS targets are the images that users
+  run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
+  were last built in September and October 2026.
+- On a host booted from an NVIDIA Bluefin image, the target list starts
+  with Dakota NVIDIA, so the driver that the host uses today is in the
+  image it moves to.
+
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
   (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash
