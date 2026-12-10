@@ -209,10 +209,18 @@ done
 check "installed system answers over QGA with its root on TUNAROOT" 1 "$up"
 if [ "$up" -eq 1 ]; then
 	check "kernel is Linux" "Linux" "$(qx /usr/bin/uname -s | tr -d '\n')"
+	# The guest agent stays confined (virt_qemu_ga_t), as on a real system, so
+	# these checks read files through it instead of running systemctl,
+	# getenforce, hostname or bootc.
+	check "SELinux is enforcing" "1" "$(qx /usr/bin/cat /sys/fs/selinux/enforce | tr -d '\n')"
 	# The account files that fisherman wrote must carry SELinux labels, or the
 	# system bus stops at start (run 48394311749).
-	check "the system bus runs (account files labelled)" "active" "$(qx /usr/bin/systemctl is-active dbus-broker | tr -d '\n')"
-	check "SELinux is enforcing" "Enforcing" "$(qx /usr/sbin/getenforce | tr -d '\n')"
+	bus=no; qx /usr/bin/test -S /run/dbus/system_bus_socket >/dev/null 2>&1 && bus=yes
+	check "the system bus socket exists" "yes" "$bus"
+	boot_log=$(sed -n '/INSTALL-OK/,$p' "$SERIAL")
+	bus_started=no
+	grep -q 'Started dbus-broker.service' <<<"$boot_log" && ! grep -q 'dbus-broker.service: Failed' <<<"$boot_log" && bus_started=yes
+	check "dbus-broker started with no failure (serial)" "yes" "$bus_started"
 	echo "    os-release: $(qx /usr/bin/cat /etc/os-release | grep -E '^(PRETTY_NAME|ID)=' | tr '\n' ' ')"
 	efi_src=$(qx /usr/bin/findmnt -no SOURCE /boot/efi 2>/dev/null | tr -d '\n' || true)
 	if [ -n "$efi_src" ]; then
@@ -221,13 +229,19 @@ if [ "$up" -eq 1 ]; then
 	else
 		echo "    note: /boot/efi is not mounted in the installed system"
 	fi
-	qx /usr/bin/bootc status --format json >"$WORK/bootc-status.json" 2>/dev/null || true
-	booted=$(jq -r '.status.booted.image.image.image // empty' "$WORK/bootc-status.json" 2>/dev/null || true)
-	check "bootc tracks the target image" "$IMAGE" "$booted"
-	check "the installed system has the config's hostname" "intel-mac-e2e" "$(qx /usr/bin/hostname | tr -d '\n')"
-	qx /usr/bin/systemctl poweroff >/dev/null 2>&1 || true
+	# The booted deployment: ostree= on the kernel command line names
+	# /ostree/boot.N/<stateroot>/<bootcsum>/<n>, a link to the deployment that
+	# the bootstrap installed and relabelled (its name is on the serial port).
+	ostree_arg=$(qx /usr/bin/cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^ostree=//p' | head -1)
+	booted=$(qx /usr/bin/readlink -f "/sysroot$ostree_arg" | tr -d '\n')
+	installed=$(grep -ao 'bootsahi-intel: relabelled .* of [0-9a-f]*\.[0-9]*' "$SERIAL" | tail -1 | sed 's/.* of //')
+	check "the booted deployment is the one the bootstrap installed" "${installed:-none}" "$(basename "${booted:-unknown}")"
+	# The deployment's .origin file names the image it tracks for updates.
+	origin=$(qx /usr/bin/cat "$(dirname "$booted")/$(basename "$booted").origin" 2>/dev/null || true)
+	tracks=no; grep -qF "$IMAGE" <<<"$origin" && tracks=yes
+	check "the deployment tracks the target image (.origin)" "yes" "$tracks"
+	check "the installed system has the config's hostname" "intel-mac-e2e" "$(qx /usr/bin/cat /proc/sys/kernel/hostname | tr -d '\n')"
 fi
-for _ in $(seq 1 30); do kill -0 "$QEMU_PID" 2>/dev/null || break; sleep 5; done
 kill "$QEMU_PID" 2>/dev/null || true
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
