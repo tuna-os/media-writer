@@ -54,6 +54,8 @@ QEMU_PID=""
 cleanup() {
 	[ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
 	[ -n "$LOOP" ] && { umount "$WORK/mnt" 2>/dev/null || true; losetup -d "$LOOP" 2>/dev/null || true; }
+	# An EXIT trap's last status becomes the exit code; a passed run must exit 0.
+	return 0
 }
 trap cleanup EXIT
 
