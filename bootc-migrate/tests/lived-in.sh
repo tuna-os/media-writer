@@ -38,7 +38,10 @@ retry() {
 as_admin() {
     local uid
     uid=$(id -u "$ADMIN")
-    (cd "/var/home/$ADMIN" && runuser -u "$ADMIN" -- env HOME="/var/home/$ADMIN" \
+    # Dakota has no runuser; both images have sudo.
+    local switch=(runuser -u "$ADMIN" --)
+    command -v runuser >/dev/null || switch=(sudo -u "$ADMIN" --)
+    (cd "/var/home/$ADMIN" && "${switch[@]}" env HOME="/var/home/$ADMIN" \
         XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "$@")
 }
