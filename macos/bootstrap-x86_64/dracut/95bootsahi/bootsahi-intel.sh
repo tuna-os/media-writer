@@ -201,15 +201,22 @@ serial_console_for_e2e() { # target-mount
 # labels even here; restorecon would do nothing with SELinux off (the same
 # finding as the wootc deployer, deploy.sh).
 relabel_installed_files() { # deploy-dir var-dir
-    local dep="$1" var="$2" fc="" path paths=() m
-    for fc in "$dep"/etc/selinux/*/contexts/files/file_contexts; do
-        [ -f "$fc" ] && break
+    local dep="$1" var="$2" fc="" path paths=() m type
+    # Ask the installed system itself for its policy, inside the chroot, so
+    # that a symbolic link in the path resolves against the target, not
+    # against this initramfs. Run 48421069285 found no file_contexts from
+    # outside the chroot.
+    type=$(sed -n 's/^SELINUXTYPE=//p' "$dep/etc/selinux/config" 2>/dev/null | head -1)
+    for fc in "/etc/selinux/${type:-targeted}/contexts/files/file_contexts" \
+              "/usr/etc/selinux/${type:-targeted}/contexts/files/file_contexts"; do
+        chroot "$dep" /usr/bin/test -f "$fc" 2>/dev/null && break
+        fc=""
     done
-    if [ ! -f "$fc" ]; then
-        mark "no SELinux file contexts in the installed image; nothing to relabel"
+    if [ -z "$fc" ]; then
+        mark "[WARN] no SELinux file contexts in the installed image (type ${type:-unknown}); nothing relabelled"
+        ls -la "$dep/etc/selinux" "$dep/usr/etc/selinux" >>"$RUN_DIR/install.log" 2>&1 || true
         return 0
     fi
-    fc="${fc#"$dep"}"
     for m in proc sys dev; do mount --bind "/$m" "$dep/$m" 2>/dev/null || true; done
     mount --bind "$var" "$dep/var" 2>/dev/null || true
     for path in /etc /var/home /var/roothome /var/usrlocal; do
