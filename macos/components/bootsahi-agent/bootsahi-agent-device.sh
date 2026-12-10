@@ -254,12 +254,25 @@ claim_partition_type() { # device wanted-type-guid role
     # The kernel keeps its own partition list. A type change moves no offsets,
     # so a failed re-read (a busy disk) is not an error. blkid -p reads the
     # table from the disk itself.
-    partx -u "/dev/$parent" >/dev/null 2>&1 || true
+    # Only this partition: a full "partx -u" would also bring back partitions
+    # that the Intel bootstrap hid from bootupd (hide_other_esps).
+    partx -u --nr "$num" "/dev/$parent" >/dev/null 2>&1 || true
     udevadm settle >/dev/null 2>&1 || true
     have=$(gpt_type_of "$dev")
     if [ "$have" != "$want" ]; then
         log "the GPT type of $dev reads $have after the change, not $want; refusing"
         return 1
+    fi
+    # The root placeholder still carries the FAT or exFAT signature that
+    # diskutil wrote. mkfs.ext4 leaves the FAT boot sector, so a mount with no
+    # -t sees two file systems and fails ("wrong fs type", seen in the Intel
+    # boot test). Clear the placeholder's signatures; fisherman formats it next.
+    if [ "$role" = target ]; then
+        log "clearing the placeholder file system signatures on $dev (label $want_label)"
+        if ! wipefs -a "$dev" >>"${LOG_FILE:-/dev/null}" 2>&1; then
+            log "wipefs failed on $dev; refusing"
+            return 1
+        fi
     fi
     return 0
 }

@@ -416,6 +416,9 @@ EOF
 	check "TUNAESP now has the ESP type" "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" "$(typeof 3)"
 	check "TUNAROOT now has the Linux type" "0FC63DAF-8483-4772-8E79-3D69D8477DE4" "$(typeof 5)"
 	check "TUNABOX keeps the basic data type" "$BASIC_DATA" "$(typeof 4)"
+	check "the TUNAROOT placeholder signature is cleared" "" "$(blkid -p -s TYPE -o value "${MLOOP}p5" 2>/dev/null || true)"
+	check "TUNABOX keeps its file system" "vfat" "$(blkid -p -s TYPE -o value "${MLOOP}p4" 2>/dev/null || true)"
+	check "TUNAESP keeps its file system" "vfat" "$(blkid -p -s TYPE -o value "${MLOOP}p3" 2>/dev/null || true)"
 	check "Apple's ESP keeps its type" "C12A7328-F81F-11D2-BA4B-00A0C93EC93B" "$(typeof 1)"
 	check "APFS keeps its type" "7C3457EF-0000-11AA-AA11-00306543ECAC" "$(typeof 2)"
 	check "root mount is TUNAROOT" "${MLOOP}p5" \
