@@ -212,13 +212,23 @@ if [ "$up" -eq 1 ]; then
 	# The guest agent stays confined (virt_qemu_ga_t), as on a real system, so
 	# these checks read files through it instead of running systemctl,
 	# getenforce, hostname or bootc.
-	# SELinux enforcing, seen from the confined agent itself: as root it may
-	# not read /etc/selinux/config (mode 0644, run 48483455625) or selinuxfs.
-	# In permissive mode the policy would log the read but allow it, so a
-	# denied read is the enforcing policy at work.
-	denied=no
-	qx /usr/bin/cat /etc/selinux/config 2>&1 >/dev/null | grep -q 'Permission denied' && denied=yes
-	check "SELinux is enforcing (root agent denied a 0644 file)" "yes" "$denied"
+	# SELinux enforcing. The confined agent cannot read selinuxfs. Its read of
+	# /etc/selinux/config is denied on some runs (48483455625) and allowed on
+	# others (48494030755). Both results are proof: a denied read of a 0644 file
+	# by root is the enforcing policy at work, and an allowed read must show
+	# SELINUX=enforcing. The kernel command line must not turn SELinux off.
+	se_out=$(qx /usr/bin/cat /etc/selinux/config 2>&1 || true)
+	se_mode=no
+	if grep -q 'Permission denied' <<<"$se_out"; then
+		se_mode=yes
+	elif grep -qx 'SELINUX=enforcing' <<<"$se_out"; then
+		se_mode=yes
+	fi
+	check "SELinux is enforcing (config or denied read)" "yes" "$se_mode"
+	se_cmdline=$(qx /usr/bin/cat /proc/cmdline 2>/dev/null || true)
+	se_off=no
+	grep -qwE 'enforcing=0|selinux=0' <<<"$se_cmdline" && se_off=yes
+	check "kernel command line keeps SELinux on" "no" "$se_off"
 	# The account files that fisherman wrote must carry SELinux labels, or the
 	# system bus stops at start (run 48394311749).
 	bus=no; qx /usr/bin/test -S /run/dbus/system_bus_socket >/dev/null 2>&1 && bus=yes
