@@ -4920,7 +4920,8 @@ if [ "$E2E_RERUN" = 1 ]; then
         echo "FAIL: the second run changed the boot state or staged a deployment (rc=$RERUN_RC, diff above)"
         exit 1
     fi
-    echo "OK: the second run (rc=$RERUN_RC) staged nothing and changed no boot state."
+    [ "$RERUN_RC" = 0 ] || { echo "FAIL: the second run exited with rc=$RERUN_RC; it must say that there is nothing to do"; exit 1; }
+    echo "OK: the second run staged nothing, changed no boot state and succeeded."
 fi
 
 step "=== Verifying composefs is accepted as a migration source ==="
@@ -5134,11 +5135,17 @@ fi
 # Save the original BootOrder (systemd-boot first) so we can restore it
 # from the OSTree-booted system before returning to composefs.
 ORIG_BOOTORDER=$(ssh $SSH_OPTS root@localhost "efibootmgr 2>/dev/null | awk '/^BootOrder:/ {print \$2}'")
-step "rollback: reordering BootOrder to $FEDORA_BOOTNUM,$SDBOOT_BOOTNUM (was $ORIG_BOOTORDER)"
-
-# Put Fedora shim first, sd-boot second. OVMF honours BootOrder.
+# Put Fedora shim first, sd-boot second, and keep every other entry after
+# them. OVMF honours BootOrder, and it deletes a boot option that BootOrder
+# no longer lists: with only the two entries, a Windows Boot Manager entry
+# (#167 C4) was gone after this boot (run 48569752906).
+ROLLBACK_BOOTORDER="$FEDORA_BOOTNUM,$SDBOOT_BOOTNUM"
+for entry in $(echo "$ORIG_BOOTORDER" | tr ',' ' '); do
+    case ",$ROLLBACK_BOOTORDER," in *",$entry,"*) ;; *) ROLLBACK_BOOTORDER="$ROLLBACK_BOOTORDER,$entry" ;; esac
+done
+step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
 PRE_ROLLBACK_BOOT_ID=$(capture_boot_id)
-ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $FEDORA_BOOTNUM,$SDBOOT_BOOTNUM >/dev/null && systemctl reboot" || true
+ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
 
 sleep 3
 wait_for_ssh_with_msg "OSTree rollback boot SSH" 360 "vm-rollback" || {
