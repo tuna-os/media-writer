@@ -251,6 +251,12 @@ enable_e2e_guest_exec() { # deploy-dir
     mkdir -p "$1/etc/sysconfig"
     printf '# Intel VM E2E: allow guest-exec and guest-file RPCs.\nFILTER_RPC_ARGS=""\n' \
         >"$1/etc/sysconfig/qemu-ga"
+    # The agent runs confined (virt_qemu_ga_t): guest-exec of systemctl,
+    # getenforce, hostname or bootc returned nothing in run 48447163341. Run
+    # the E2E agent unconfined, so SELinux itself stays enforcing.
+    mkdir -p "$1/etc/systemd/system/qemu-guest-agent.service.d"
+    printf '[Service]\nSELinuxContext=system_u:system_r:unconfined_service_t:s0\n' \
+        >"$1/etc/systemd/system/qemu-guest-agent.service.d/bootsahi-e2e.conf"
     mark "guest-exec allowed for the VM E2E"
 }
 
