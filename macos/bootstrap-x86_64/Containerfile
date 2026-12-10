@@ -1,0 +1,119 @@
+# x86_64 bootsahi bootstrap for Intel Macs (decision D4 on #141).
+#
+# The Apple silicon bootstrap (../bootstrap-image) is a full bootc image on its
+# own partition. An Intel Mac has no installer backend to write that partition
+# from macOS, and the layout in docs/MIGRATION.md has no room for one:
+#
+#   [EFI (Apple)] [APFS, shrunk] [TUNAESP FAT32] [TUNABOX exFAT] [TUNAROOT]
+#
+# So this bootstrap is a kernel and an initramfs that GRUB starts from TUNAESP,
+# the shape of the wootc deployer initramfs that the Windows flow proves on
+# x86_64. The macOS app copies three files onto TUNAESP; it needs no raw
+# partition write. ADR 0001 refused a RAM root because the image pull would
+# fill RAM. fisherman now finds a space-constrained root (tmpfs, overlay) and
+# puts its scratch I/O and the image store on the target disk
+# (prepareScratchDir in cmd/fisherman/main.go), which is the case here.
+#
+# The contract is the Apple silicon one: install-config.json and stub_info.json
+# in <ESP>/bootsahi/, roles to PARTUUIDs, the same bootsahi-agent, fisherman
+# `bootc install to-filesystem`. /usr/share/bootsahi/platform says intel-mac.
+#
+# Output (scripts/build-bootstrap-x86_64.sh extracts /out):
+#   /out/EFI/BOOT/BOOTX64.EFI   standalone GRUB with grub.cfg embedded
+#   /out/bootsahi/vmlinuz       the kernel
+#   /out/bootsahi/initramfs.img the initramfs with the agent and fisherman
+#   /out/bootsahi/bootstrap-release
+
+# Same Fedora as the wootc deployer (windows/payload/deployer/Containerfile).
+FROM quay.io/fedora/fedora:45 AS builder
+
+RUN dnf install -y \
+    systemd systemd-udev dracut dracut-network \
+    kernel-core kernel-modules kernel-modules-extra \
+    podman skopeo conmon crun netavark aardvark-dns \
+    util-linux util-linux-core gdisk e2fsprogs dosfstools exfatprogs xfsprogs btrfs-progs \
+    parted cryptsetup ostree \
+    NetworkManager iproute curl ca-certificates jq \
+    qemu-guest-agent psmisc shadow-utils policycoreutils which coreutils \
+    grub2-efi-x64-modules grub2-tools grub2-tools-extra \
+    && dnf clean all
+
+# cosign is not in Fedora's repositories. Pinned release binary, checksum
+# from the release's cosign_checksums.txt (same version as ../bootstrap-image).
+ARG COSIGN_VERSION=v3.1.2
+ARG COSIGN_SHA256=f7622ed3cf22e55e1ae6377c080979ff77a22da9981c11df222a2e444991e7cf
+RUN curl -fsSL -o /tmp/cosign \
+      "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64" && \
+    echo "${COSIGN_SHA256}  /tmp/cosign" | sha256sum -c - && \
+    install -m 0755 /tmp/cosign /usr/bin/cosign && \
+    rm -f /tmp/cosign && \
+    cosign version
+
+# fisherman is built from source at the pinned revision by the build script and
+# staged next to this file, as for ../bootstrap-image (issue #26).
+ARG FISHERMAN_REVISION=unknown
+COPY fisherman /usr/bin/fisherman
+
+COPY bootsahi-agent /usr/libexec/bootsahi-agent
+COPY bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-recipe.sh
+COPY bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-policy.sh
+COPY bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-device.sh
+COPY install-config.schema.json /usr/share/bootsahi/install-config.schema.json
+COPY trusted-signers.json /usr/share/bootsahi/trusted-signers.json
+COPY dracut/95bootsahi /usr/lib/dracut/modules.d/95bootsahi
+COPY grub.cfg /usr/share/bootsahi/grub.cfg
+
+RUN chmod 0755 /usr/libexec/bootsahi-agent /usr/bin/fisherman \
+        /usr/lib/dracut/modules.d/95bootsahi/*.sh && \
+    chmod 0644 /usr/libexec/bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-policy.sh \
+        /usr/libexec/bootsahi-agent-device.sh && \
+    printf 'intel-mac\n' > /usr/share/bootsahi/platform
+
+ARG BOOTSTRAP_REVISION=unknown
+RUN printf 'name=bootsahi-bootstrap-x86_64\nplatform=intel-mac\nfisherman_revision=%s\ncosign_version=%s\nsource_revision=%s\nkernel=%s\n' \
+      "${FISHERMAN_REVISION}" "${COSIGN_VERSION}" "${BOOTSTRAP_REVISION}" "$(ls /lib/modules | head -1)" \
+      > /usr/share/bootsahi/bootstrap-release
+
+# ── The initramfs ───────────────────────────────────────────────────────────
+# rd.neednet=1 ip=dhcp: the agent pulls the target image. The settled hook
+# still starts the agent on a Mac with no wired network, so the Wi-Fi step and
+# its errors are visible instead of a silent wait.
+RUN mkdir -p /out/bootsahi /out/EFI/BOOT && \
+    KERNEL_VER=$(ls /lib/modules | head -1) && \
+    printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-bootsahi.conf && \
+    dracut --force --no-hostonly \
+        --add "network kernel-modules kernel-modules-extra bootsahi" \
+        --add-drivers "xfs btrfs ext4 vfat exfat nvme ahci virtio_blk virtio_scsi virtio_net e1000e" \
+        --kernel-cmdline "rd.neednet=1 ip=dhcp" \
+        /out/bootsahi/initramfs.img "$KERNEL_VER" && \
+    cp "/lib/modules/$KERNEL_VER/vmlinuz" /out/bootsahi/vmlinuz && \
+    cp /usr/share/bootsahi/bootstrap-release /out/bootsahi/bootstrap-release
+
+# dracut's inst_multiple drops a missing entry with no error (the deployer
+# lost podman that way once), so assert the pieces the install needs.
+RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdisk blkid \
+        partx mkfs.ext4 mkfs.xfs mkfs.vfat sfdisk wipefs chpasswd useradd qemu-ga shred \
+        nmcli mount umount; do \
+        lsinitrd /out/bootsahi/initramfs.img | grep -qE "(bin|libexec)/${bin}( -> .*)?$" || \
+            { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
+    done && \
+    for f in usr/share/bootsahi/platform usr/share/bootsahi/install-config.schema.json \
+             usr/share/bootsahi/trusted-signers.json usr/libexec/bootsahi-agent-policy.sh \
+             usr/libexec/bootsahi-agent-device.sh usr/libexec/bootsahi-agent-recipe.sh \
+             usr/libexec/bootsahi-intel etc/pki/tls/certs/ca-bundle.crt \
+             etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
+             usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark; do \
+        lsinitrd /out/bootsahi/initramfs.img | grep -qE " ${f}( -> .*)?$" || \
+            { echo "FATAL: ${f} missing from initramfs"; exit 1; }; \
+    done
+
+# ── GRUB ────────────────────────────────────────────────────────────────────
+# One standalone EFI binary with grub.cfg inside: the app copies one file to
+# EFI/BOOT/BOOTX64.EFI, the path that the Mac firmware, bless and OpenCore all
+# start from a FAT partition. No Secure Boot on a Mac without T2.
+RUN grub2-mkstandalone --format=x86_64-efi --output=/out/EFI/BOOT/BOOTX64.EFI \
+        --modules="part_gpt part_msdos fat probe regexp test echo linux normal \
+                   search search_fs_file configfile chain efi_gop efi_uga all_video serial terminal sleep reboot" \
+        --locales="" --fonts="" \
+        "boot/grub/grub.cfg=/usr/share/bootsahi/grub.cfg" && \
+    test -s /out/EFI/BOOT/BOOTX64.EFI

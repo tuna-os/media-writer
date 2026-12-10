@@ -66,6 +66,8 @@ Also available via just: `just watch log="e2e-luks.log"`
 | ext4 + composefs | bluefin:lts | dakota:stable | ext4 | 60G |
 | LUKS + xfs | bluefin:lts | dakota:stable | xfs+crypt | 60G |
 | LVM-on-LUKS + /var | bluefin:lts | dakota:stable | xfs+lvm+crypt | 60G |
+| Anaconda layout (`anaconda-btrfs`, non-gating) | ublue-os/bluefin:stable | dakota:stable | ESP + ext4 /boot + btrfs root/home/var subvolumes | 60G |
+| Anaconda layout + LUKS2 (`anaconda-btrfs+crypt`, non-gating; one cell with `tpm_unlock`) | ublue-os/bluefin:stable | dakota:stable | as above, btrfs in LUKS2 | 60G |
 | ostree re-base (`E2E_MODE=ostree-rebase`) | bluefin:stable | dakota:stable | btrfs | 40G |
 | GRUB2 → systemd-boot trial (`E2E_MODE=bootloader-trial`) | bluefin:lts | dakota:stable | xfs+crypt | 60G |
 | ostree re-base GNOME -> KDE (non-gating) | bluefin:stable | aurora:stable | btrfs | 40G |
