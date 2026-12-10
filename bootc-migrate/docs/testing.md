@@ -41,6 +41,12 @@ Current (the four **MVP gates for regressions, which must stay**, plus the M1 ad
 | ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | added, non-gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | added, non-gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | added, non-gating |
+| ublue-os bluefin stable → dakota, `E2E_FIRMWARE=secureboot` | OVMF with the Microsoft keys and Secure Boot on (#167 C2): Dakota boots with Secure Boot on, or the migration refuses and changes nothing | added, non-gating |
+| ublue-os bluefin stable, `E2E_FIRMWARE=bios` | legacy BIOS (#167 C3): the migration refuses, and the deployments, BLS entries, GRUB environment, ESP files, NVRAM and composefs state are the same before and after, also after a reboot | added, non-gating |
+| ublue-os bluefin stable → dakota, `E2E_WINDOWS_ESP=1` | a Windows Boot Manager on the same ESP and in the NVRAM (#167 C4): its files and entry stay, and systemd-boot lists Windows | added, non-gating |
+| ublue-os bluefin stable, `E2E_FILL_DISK=1` | a disk with 2 GiB free (#167 B7): the same refusal checks as the BIOS cell | added, non-gating |
+| ublue-os bluefin stable → dakota, `E2E_POWER_LOSS="3 4 5"` | the power goes off (sysrq b) as Phases 3, 4 and 5 start (#167 E3): each next boot is the same Bluefin and healthy, then a full run over what the cuts left succeeds | added, non-gating |
+| ublue-os bluefin stable → dakota, `E2E_RERUN=1` | a second run on the migrated system (#167 E4) stages nothing and changes no boot state | added, non-gating |
 | bluefin stable → bluefin gts (ostree-rebase mode) | OstreeDeploy strategy + rollback presence | PR #69/#70 |
 | bluefin stable → aurora (ostree-rebase mode) | cross-DE native `/etc` merge probe (#80) | active, non-gating |
 | bluefin stable → dakota (tui-migrate mode) | TUI wizard + Config Drift Review event loops on a pty (`tests/tui-e2e-driver.py`), then the full composefs pipeline + all default-mode assertions | active, gating |
