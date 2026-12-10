@@ -29,6 +29,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
   which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
 
+### Fixed (legacy BIOS, #167 C3)
+- The OSTree to composefs migration refuses a computer that starts with
+  legacy BIOS, before it changes anything. Before, it added a composefs
+  entry to the source's GRUB, which a composefs target such as Dakota never
+  updates, because it ships no GRUB. `--force` keeps the old behaviour. The
+  OSTree re-base (`bootc-rebase`) is not affected.
+
 ### Fixed (TUI targets, #167 A6)
 - The catalog's Bluefin and Bluefin LTS targets are the images that users
   run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
