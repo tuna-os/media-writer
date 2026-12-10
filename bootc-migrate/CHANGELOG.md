@@ -24,6 +24,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (Bluefin on Fedora 45, #167)
+- The binaries link OpenSSL statically on every target. The GNU build
+  linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
+  which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
+
 ### Fixed (rpm-ostree changes, #167 D4)
 - The readiness report names each rpm-ostree change on the booted
   deployment: layered packages, layered local RPMs, and removed or replaced
