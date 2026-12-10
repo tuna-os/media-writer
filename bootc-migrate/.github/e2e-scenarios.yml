@@ -107,6 +107,53 @@
   tpm_unlock: true
   disk_size: 60G
   allow_failure: true
+# #167 C2-C4, B7, E3, E4: firmware, a full disk, power loss and a second
+# run, each in its own cell (tests/run-e2e.sh documents the knobs).
+# Non-gating until each has three green nightly runs in a row.
+# C2 (E2E_FIRMWARE=secureboot) has no cell: every OVMF build that keeps
+# NVRAM and enforces Secure Boot needs SMM, and SMM does not work under the
+# hosted runners' nested KVM (run 48555886581: #UD at SMBASE 0x30000 before
+# any boot). The SMM-free builds are stateless, which drops the NVRAM writes
+# the migration makes, or need QEMU 10's uefi-vars device (runners have
+# 8.2). Add the cell on a runner with working SMM.
+- name: "bluefin on legacy BIOS refuses (#167 C3)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  firmware: bios
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin -> dakota keeps a Windows dual boot (#167 C4)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  windows_esp: true
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin on a full disk refuses (#167 B7)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  fill_disk: true
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin -> dakota after power loss in Phases 3-5 (#167 E3)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  power_loss: "3 4 5"
+  # Three interrupted runs before the full one.
+  timeout_minutes: 150
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin -> dakota, then a second run changes nothing (#167 E4)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  rerun: true
+  disk_size: 60G
+  allow_failure: true
 - name: bluefin ostree re-base (OstreeDeploy)
   base: ghcr.io/projectbluefin/bluefin:stable
   # Genuinely distinct built image, same GNOME family — this is
