@@ -247,17 +247,41 @@ relabel_installed_files() { # deploy-dir var-dir
 # enable_e2e_guest_exec lets the VM E2E run commands over QGA. RHEL-family
 # images ship qemu-guest-agent with guest-exec blocked (FILTER_RPC_ARGS in
 # /etc/sysconfig/qemu-ga), as the wootc deployer found. VM E2E only.
-enable_e2e_guest_exec() { # deploy-dir
-    mkdir -p "$1/etc/sysconfig"
+enable_e2e_guest_exec() { # deploy-dir var-dir
+    local dep="$1" var="$2"
+    mkdir -p "$dep/etc/sysconfig"
     printf '# Intel VM E2E: allow guest-exec and guest-file RPCs.\nFILTER_RPC_ARGS=""\n' \
-        >"$1/etc/sysconfig/qemu-ga"
-    # The agent runs confined (virt_qemu_ga_t): guest-exec of systemctl,
-    # getenforce, hostname or bootc returned nothing in run 48447163341. Run
-    # the E2E agent unconfined, so SELinux itself stays enforcing.
-    mkdir -p "$1/etc/systemd/system/qemu-guest-agent.service.d"
-    printf '[Service]\nSELinuxContext=system_u:system_r:unconfined_service_t:s0\n' \
-        >"$1/etc/systemd/system/qemu-guest-agent.service.d/bootsahi-e2e.conf"
-    mark "guest-exec allowed for the VM E2E"
+        >"$dep/etc/sysconfig/qemu-ga"
+    [ -x "$dep/usr/bin/qemu-ga" ] || return 0
+    # The image's agent runs confined (virt_qemu_ga_t): guest-exec of
+    # systemctl, getenforce, hostname or bootc gave no output (run
+    # 48447163341), and a SELinuxContext= drop-in cannot start it at all
+    # ("Failed to execute /usr/bin/qemu-ga: Permission denied", run
+    # 48465192267). So the E2E runs a copy of the image's own binary from
+    # /usr/local/bin: the relabel below gives it bin_t, and systemd starts a
+    # bin_t service as unconfined_service_t. SELinux stays enforcing. The
+    # image's unit is masked so that only one agent opens the port.
+    install -D -m0755 "$dep/usr/bin/qemu-ga" "$var/usrlocal/bin/qemu-ga-e2e"
+    mkdir -p "$dep/etc/systemd/system/multi-user.target.wants"
+    ln -sf /dev/null "$dep/etc/systemd/system/qemu-guest-agent.service"
+    cat >"$dep/etc/systemd/system/bootsahi-e2e-qemu-ga.service" <<'UNIT'
+[Unit]
+Description=QEMU guest agent for the Intel VM E2E (unconfined copy)
+ConditionPathExists=/dev/virtio-ports/org.qemu.guest_agent.0
+After=local-fs.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/qemu-ga-e2e --method=virtio-serial --path=/dev/virtio-ports/org.qemu.guest_agent.0
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    ln -sf ../bootsahi-e2e-qemu-ga.service \
+        "$dep/etc/systemd/system/multi-user.target.wants/bootsahi-e2e-qemu-ga.service"
+    mark "guest-exec allowed for the VM E2E (unconfined copy of the image's qemu-ga)"
 }
 
 # post_install runs after a good install: it mounts the target and finds the
@@ -277,7 +301,8 @@ post_install() {
         if [ "$e2e" = 1 ]; then
             # shellcheck disable=SC2086
             stage_e2e_guest_agent $dirs || true
-            enable_e2e_guest_exec "${dirs%% *}"
+            # shellcheck disable=SC2086
+            enable_e2e_guest_exec $dirs
         fi
         # shellcheck disable=SC2086
         relabel_installed_files $dirs
