@@ -43,9 +43,18 @@ newest Macs with no T2 stop at macOS 13). The fix belongs in dockur/macos
 
 The hosted runner pool mixes Intel and AMD hosts. On an AMD EPYC host,
 OpenCore restarted 265 times and macOS never started (run 48399965430). Thus
-`prime.sh` stops at once on a host that is not Intel. On Intel hosts, two
-primes of macOS 13 stopped in different places (runs 48303005044 and
-48361986900). The prime keeps the install logs of dockur for the next one.
+`prime.sh` stops at once on a host that is not Intel.
+
+### macOS 13: no cmp in Recovery
+
+On an Intel host, the install logs of dockur show the cause of the macOS 13
+stall (run 48434393277). The Recovery launch script checks the staged
+first-boot files with `/usr/bin/cmp`. macOS 13 Recovery has no `cmp`, so the
+check fails and the script cancels the install
+([dockur/macos#589](https://github.com/dockur/macos/issues/589)). Until
+dockur fixes it, `prime/make-recovery-launch.sh` makes a copy of the script
+that compares with `cmp`, `md5` or the byte count, whichever exists. The
+prime mounts it over `/run/install/recovery/launch.sh`.
 
 ## The control plane
 

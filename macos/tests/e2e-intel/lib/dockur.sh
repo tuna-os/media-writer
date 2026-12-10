@@ -61,6 +61,10 @@ dockur_up() {
 	if [ -n "$firstboot" ]; then
 		extra+=(-v "$firstboot:/run/install/firstboot/launch.sh:ro")
 	fi
+	# dockur/macos#589 workaround: a Recovery launch script that works without cmp.
+	if [ -n "${MAC_RECOVERY_LAUNCH:-}" ]; then
+		extra+=(-v "$MAC_RECOVERY_LAUNCH:/run/install/recovery/launch.sh:ro")
+	fi
 	mkdir -p "${MAC_STORAGE:?}"
 	docker rm -f "$MAC_CONTAINER" >/dev/null 2>&1 || true
 	docker run -d --name "$MAC_CONTAINER" \

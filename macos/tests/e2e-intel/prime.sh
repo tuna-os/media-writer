@@ -52,6 +52,11 @@ export MAC_SSH_KEY
 "$E2E_DIR/prime/make-firstboot.sh" "$WORK/dockur-src/src/install/firstboot/launch.sh" \
 	"$E2E_DIR/prime/harness.sh" "$OUT/harness_ed25519.pub" >"$WORK/firstboot.sh"
 bash -n "$WORK/firstboot.sh"
+"$E2E_DIR/prime/make-recovery-launch.sh" "$WORK/dockur-src/src/install/recovery/launch.sh" >"$WORK/recovery-launch.sh"
+bash -n "$WORK/recovery-launch.sh"
+chmod 0755 "$WORK/recovery-launch.sh"
+MAC_RECOVERY_LAUNCH="$WORK/recovery-launch.sh"
+export MAC_RECOVERY_LAUNCH
 chmod 0755 "$WORK/firstboot.sh"
 python3 -I "$E2E_DIR/prime/make-custom-plist.py" "$WORK/dockur-src/assets/config.plist" "$WORK/custom.plist"
 
