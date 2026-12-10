@@ -30,6 +30,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   and exits with success. Before, a second run after the migration ended
   with "no staged deployment found after bootc switch".
 
+### Fixed (legacy BIOS, #167 C3)
+- The OSTree to composefs migration refuses a computer that starts with
+  legacy BIOS, before it changes anything. Before, it added a composefs
+  entry to the source's GRUB, which a composefs target such as Dakota never
+  updates, because it ships no GRUB. `--force` keeps the old behaviour. The
+  OSTree re-base (`bootc-rebase`) is not affected.
+
 ### Fixed (TUI targets, #167 A6)
 - The catalog's Bluefin and Bluefin LTS targets are the images that users
   run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
