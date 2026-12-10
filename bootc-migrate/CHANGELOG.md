@@ -36,6 +36,20 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
   which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
 
+### Fixed (rpm-ostree changes, #167 D4)
+- The readiness report names each rpm-ostree change on the booted
+  deployment: layered packages, layered local RPMs, and removed or replaced
+  base packages. The target image does not have them, and the migration did
+  not tell the user that they will not carry over. The TUI preflight screen
+  shows them too, and the preflight snapshot JSON records them under
+  `local_package_changes`.
+
+### Fixed (a second run, #167 E4)
+- On a system that already runs the target image, the image swap says that
+  there is nothing to do and how to get a newer build (`bootc upgrade`),
+  and exits with success. Before, a second run after the migration ended
+  with "no staged deployment found after bootc switch".
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs
@@ -50,6 +64,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - On a host booted from an NVIDIA Bluefin image, the target list starts
   with Dakota NVIDIA, so the driver that the host uses today is in the
   image it moves to.
+
+### Fixed (/boot remount on Fedora 45 Bluefin, #167)
+- The migration remounts `/sysroot` and `/boot` with `remount,bind,rw` when
+  a plain `remount,rw` fails. On Fedora 45 Bluefin the plain remount of
+  `/boot` failed now and then ("btrfs: Unknown parameter 'fd'"), and the
+  migration stopped before it changed anything.
 
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
