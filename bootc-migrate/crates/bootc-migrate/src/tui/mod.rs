@@ -94,6 +94,7 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 /// The first bundled catalog target, for assertions only.
 #[cfg(test)]
 const DAKOTA_STABLE: &str = "ghcr.io/projectbluefin/dakota:stable";
+const DAKOTA_NVIDIA_STABLE: &str = "ghcr.io/projectbluefin/dakota-nvidia:stable";
 
 /// One row on the target-image screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +158,17 @@ fn image_choices_from_catalog(
             row.note = "currently booted on OSTree; converts it to composefs".into();
             choices.insert(0, row);
         }
+    }
+    // #167 A6: a host booted from an NVIDIA image (bluefin-nvidia-open,
+    // bluefin-dx-nvidia-open) leads with the NVIDIA build of Dakota, so the
+    // driver it uses today is in the image it moves to.
+    if backend == Some(Backend::Ostree)
+        && !current_converts
+        && booted_image.is_some_and(|b| b.to_ascii_lowercase().contains("nvidia"))
+        && let Some(at) = choices.iter().position(|c| c.image == DAKOTA_NVIDIA_STABLE)
+    {
+        let row = choices.remove(at);
+        choices.insert(0, row);
     }
     // On an existing composefs system, keep the current image as the first
     // one-click choice. Otherwise Dakota remains the known conversion path.
@@ -1877,7 +1889,7 @@ mod tests {
         let args = app.build_command_args();
         assert!(args[0].ends_with("bootc-rebase"));
         assert_eq!(args[1..4], ["rebase", "--target-backend", "ostree"]);
-        assert!(args.contains(&"ghcr.io/projectbluefin/bluefin:stable".to_owned()));
+        assert!(args.contains(&"ghcr.io/ublue-os/bluefin:stable".to_owned()));
     }
 
     #[test]
@@ -1890,7 +1902,7 @@ mod tests {
         assert!(
             choices
                 .iter()
-                .any(|choice| choice.image == "ghcr.io/projectbluefin/bluefin:stable")
+                .any(|choice| choice.image == "ghcr.io/ublue-os/bluefin:stable")
         );
         assert_eq!(
             choices.last().map(|choice| choice.note.as_str()),
@@ -2385,6 +2397,32 @@ mod tests {
             let choices = image_choices(Some(Backend::Ostree), None, os);
             assert_eq!(choices[0].image, DAKOTA_STABLE, "for {os}");
             assert!(choices.len() > 10, "catalog + custom, for {os}");
+        }
+    }
+
+    /// #167 A6: an NVIDIA Bluefin gets the NVIDIA Dakota first; any other
+    /// OSTree host keeps Dakota stable first.
+    #[test]
+    fn nvidia_ostree_host_leads_with_the_nvidia_dakota() {
+        for (booted, first) in [
+            (
+                "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+                DAKOTA_NVIDIA_STABLE,
+            ),
+            (
+                "ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable",
+                DAKOTA_NVIDIA_STABLE,
+            ),
+            ("ghcr.io/ublue-os/bluefin:stable", DAKOTA_STABLE),
+            ("ghcr.io/ublue-os/bluefin-dx:stable", DAKOTA_STABLE),
+        ] {
+            let choices = image_choices(Some(Backend::Ostree), Some(booted), "Bluefin");
+            assert_eq!(choices[0].image, first, "for {booted}");
+            assert_eq!(
+                choices.iter().filter(|c| c.image == first).count(),
+                1,
+                "for {booted}"
+            );
         }
     }
 

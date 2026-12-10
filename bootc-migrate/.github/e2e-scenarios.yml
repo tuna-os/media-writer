@@ -70,6 +70,39 @@
   # The BIOS-boot + ESP + separate /boot partitions and the fixed
   # 4G /var LV all come out of this before root sees any of it.
   disk_size: 60G
+# #167 B2-B4: the disk layout the Bluefin ISO's Anaconda installs, which is
+# what nearly every Bluefin user has: ESP + ext4 /boot + btrfs with the
+# subvolumes root, home and var, mounted by fstab (run-e2e.sh
+# build_anaconda_layout has the sources). Non-gating until each has three
+# green nightly runs in a row.
+- name: "bluefin -> dakota (Anaconda btrfs layout, #167 B2)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  filesystem: anaconda-btrfs
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2, #167 B3)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  filesystem: anaconda-btrfs+crypt
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2 + TPM2 unlock, #167 B4)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  filesystem: anaconda-btrfs+crypt
+  tpm_unlock: true
+  disk_size: 60G
+  allow_failure: true
 - name: bluefin ostree re-base (OstreeDeploy)
   base: ghcr.io/projectbluefin/bluefin:stable
   # Genuinely distinct built image, same GNOME family — this is
