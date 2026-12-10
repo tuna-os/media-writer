@@ -77,7 +77,14 @@ dso_closure() { # binary
 # var directory of the installed system on the mounted target, or nothing.
 deployment_dirs() { # target-mount
     local dep stateroot
-    dep=$(find "$1/ostree/deploy" -mindepth 3 -maxdepth 3 -type d -path '*/deploy/*.0' 2>/dev/null | sort | head -1)
+    # Only <stateroot>/deploy/<checksum>.N. A find with -path '*/deploy/*.0' also
+    # matched <stateroot>/backing/<checksum>.0 (the "deploy" in ostree/deploy),
+    # which sorts first: the relabel and the E2E files went into the wrong
+    # folder (seen on the local install image, run 48436863208).
+    for dep in "$1"/ostree/deploy/*/deploy/*.[0-9]; do
+        [ -d "$dep" ] && break
+        dep=""
+    done
     [ -n "$dep" ] || return 1
     stateroot=$(dirname "$(dirname "$dep")")
     printf '%s %s\n' "$dep" "$stateroot/var"
