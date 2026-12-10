@@ -4165,12 +4165,15 @@ for phase in $E2E_POWER_LOSS; do
     # and require the next boot to be the untouched Bluefin. The final run
     # below starts over what each cut left.
     step "=== power loss: cutting the power at Phase $phase (#167 E3) ==="
-    ssh $SSH_OPTS root@localhost "echo 1 > /proc/sys/kernel/sysrq; rm -f /var/tmp/e2e-cut.log; nohup sh -c '$MIGRATE_CMD' > /var/tmp/e2e-cut.log 2>&1 < /dev/null &"
+    timeout 60 ssh $SSH_OPTS root@localhost "echo 1 > /proc/sys/kernel/sysrq; rm -f /var/tmp/e2e-cut.log; nohup sh -c '$MIGRATE_CMD' > /var/tmp/e2e-cut.log 2>&1 < /dev/null &"
     CUT_BOOT_ID=$(capture_boot_id)
     cut=false
     for _ in $(seq 1 1800); do
-        if ssh $SSH_OPTS root@localhost "grep -q '^=== Phase $phase:' /var/tmp/e2e-cut.log" 2>/dev/null; then
-            ssh $SSH_OPTS root@localhost "echo b > /proc/sysrq-trigger" 2>/dev/null || true
+        if timeout 20 ssh $SSH_OPTS root@localhost "grep -q '^=== Phase $phase:' /var/tmp/e2e-cut.log" 2>/dev/null; then
+            # The connection dies with the VM, and slirp never closes it:
+            # without a timeout this ssh waits forever (run 48555956154).
+            timeout 15 ssh $SSH_OPTS -o ServerAliveInterval=2 -o ServerAliveCountMax=2 \
+                root@localhost "echo b > /proc/sysrq-trigger" 2>/dev/null || true
             cut=true
             break
         fi
@@ -4183,7 +4186,7 @@ for phase in $E2E_POWER_LOSS; do
     [ "$cut" = true ] || { echo "FAIL: Phase $phase never started"; exit 1; }
     sleep 10
     for _ in $(seq 1 100); do
-        if ssh $SSH_OPTS root@localhost true 2>/dev/null && [ "$(capture_boot_id)" != "$CUT_BOOT_ID" ]; then
+        if timeout 20 ssh $SSH_OPTS root@localhost true 2>/dev/null && [ "$(capture_boot_id)" != "$CUT_BOOT_ID" ]; then
             break
         fi
         sleep 3
