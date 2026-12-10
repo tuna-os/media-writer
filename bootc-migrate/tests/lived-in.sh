@@ -256,13 +256,25 @@ assert_lived_in() {
     # D6
     systemctl start "user@$(expected admin_uid).service"
     wait_for_user_bus "$(expected admin_uid)"
+    local before=$failures
     as_admin podman container exists "$(expected container)" || fail "podman container $(expected container) is gone"
-    as_admin podman start --attach "$(expected container)" || fail "podman container $(expected container) does not run"
+    if ! as_admin podman start --attach "$(expected container)"; then
+        fail "podman container $(expected container) does not run"
+        # Tell a migration loss from a target that cannot run rootless
+        # containers at all, and show the labels that the container keeps.
+        if as_admin podman run --rm "$CONTAINER_IMAGE" true; then
+            echo "  a container created on this system runs; only the migrated one fails"
+        else
+            echo "  a container created on this system fails too"
+        fi
+        echo "  SELinux: $(getenforce 2>/dev/null || echo 'no getenforce'); selinuxfs: $(ls /sys/fs/selinux/enforce 2>&1)"
+        as_admin podman inspect --format 'MountLabel={{.MountLabel}} ProcessLabel={{.ProcessLabel}}' "$(expected container)" || true
+    fi
     v=$(expected distrobox)
     if [ -n "$v" ]; then
         as_admin podman container exists "$v" || fail "distrobox $v is gone"
     fi
-    ok "rootless podman container runs; distrobox container kept"
+    [ "$failures" = "$before" ] && ok "rootless podman container runs; distrobox container kept"
 
     # D10
     [ "$(as_admin gsettings get org.gnome.desktop.interface color-scheme)" = "$(expected color_scheme)" ] \
