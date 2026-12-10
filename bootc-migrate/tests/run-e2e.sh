@@ -1847,7 +1847,7 @@ echo "## grubenv"; sha256sum /boot/grub2/grubenv 2>/dev/null
 echo "## esp"
 esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
 if [ -n "$esp" ]; then
-    mnt=$(findmnt -no TARGET "$esp" | head -n 1)
+    mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
     if [ -z "$mnt" ]; then
         mnt=/run/e2e-esp; mkdir -p "$mnt"; mount -o ro "$esp" "$mnt"
     fi
@@ -4029,7 +4029,7 @@ if [ "$E2E_WINDOWS_ESP" = 1 ]; then
     ssh $SSH_OPTS root@localhost bash <<'WINSEED'
 set -euo pipefail
 esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
-mnt=$(findmnt -no TARGET "$esp" | head -n 1)
+mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
 if [ -z "$mnt" ]; then mnt=/run/e2e-esp; mkdir -p "$mnt"; mount "$esp" "$mnt"; fi
 mkdir -p "$mnt/EFI/Microsoft/Boot"
 cp "$mnt/EFI/BOOT/BOOTX64.EFI" "$mnt/EFI/Microsoft/Boot/bootmgfw.efi"
@@ -4607,7 +4607,7 @@ if [ "$E2E_WINDOWS_ESP" = 1 ]; then
     ssh $SSH_OPTS root@localhost bash <<'WINCHECK'
 set -euo pipefail
 esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
-mnt=$(findmnt -no TARGET "$esp" | head -n 1)
+mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
 if [ -z "$mnt" ]; then mnt=/run/e2e-esp; mkdir -p "$mnt"; mount -o ro "$esp" "$mnt"; fi
 (cd "$mnt" && sha256sum -c /run/e2e-windows-esp.sha256) || { echo "FAIL: the Windows loader files changed"; exit 1; }
 efibootmgr -v | grep -qxF "$(cat /run/e2e-windows-nvram)" \
