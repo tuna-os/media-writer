@@ -89,6 +89,15 @@ ROOT_FSTYPE="${ROOT_FSTYPE#anaconda-}"
 # `ujust setup-luks-tpm-unlock` does, and require every later boot to
 # unlock without the passphrase.
 E2E_TPM_UNLOCK="${E2E_TPM_UNLOCK:-0}"
+# 1: seed the "lived-in Bluefin" fixture (tests/lived-in.sh, #167 D3-D12)
+# before the migration and assert it after: a layered package (with a
+# reboot), a second administrator, rootless containers, NetworkManager
+# profiles, locale settings, /etc edits, dconf, a CUPS printer, SSH host
+# keys and Homebrew. composefs-migrate mode only.
+E2E_LIVED_IN="${E2E_LIVED_IN:-0}"
+if [ "$E2E_LIVED_IN" = "1" ] && [ "$E2E_MODE" != "composefs-migrate" ]; then
+    echo "ERROR: E2E_LIVED_IN=1 needs E2E_MODE=composefs-migrate"; exit 1
+fi
 if [ "$E2E_TPM_UNLOCK" = "1" ] && [ "$FILESYSTEM" != "anaconda-btrfs+crypt" ]; then
     echo "ERROR: E2E_TPM_UNLOCK=1 needs FILESYSTEM=anaconda-btrfs+crypt"; exit 1
 fi
@@ -3695,6 +3704,17 @@ else
     scp $SCP_OPTS target/debug/bootc-migrate root@localhost:/var/tmp/bootc-migrate
 fi
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # Before the harness fixture: seeding sets the hostname and makes
+    # realuser the first administrator, and the fixture below adds to both.
+    step "=== lived-in Bluefin: layering a package (#167 D4) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- layer" < "$SCRIPT_DIR/lived-in.sh"
+    reboot_vm_and_wait "layered-package reboot"
+    step "=== lived-in Bluefin: seeding (#167 D3-D12) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- seed" < "$SCRIPT_DIR/lived-in.sh"
+    scp $SCP_OPTS root@localhost:/var/lib/e2e-lived-in/expect ./lived-in.expect
+fi
+
 step "=== Injecting /etc fixtures (live, copied by migration) ==="
 ssh $SSH_OPTS root@localhost "E2E_PACKAGE_BASE='$E2E_PACKAGE_BASE' bash -s" <<'ETCFIX'
 set -e
@@ -4256,6 +4276,21 @@ else
 fi
 STAGED_CHECK
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # #167 D4: the plan named the layered package before the migration
+    # started. The preflight snapshot holds what the readiness report
+    # printed; the sentence itself is not pinned.
+    step "=== lived-in Bluefin: the plan named the layered package (#167 D4) ==="
+    LAYERED=$(sed -n 's/^layered_package=//p' lived-in.expect)
+    ssh $SSH_OPTS root@localhost "LAYERED='$LAYERED' bash -s" <<'PLANCHECK'
+set -euo pipefail
+snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
+jq -e --arg p "$LAYERED" '.local_package_changes.layered_packages | index($p)' "$snap" >/dev/null \
+    || { echo "FAIL: preflight did not name the layered package $LAYERED ($snap)"; jq .local_package_changes "$snap"; exit 1; }
+echo "OK: preflight named the layered package $LAYERED as not carried over"
+PLANCHECK
+fi
+
 step "=== Verifying migration artifacts before reboot ==="
 ssh $SSH_OPTS root@localhost bash <<'DIAG'
 set +e
@@ -4663,6 +4698,12 @@ if [ "$FLAT_SYS" != "flatpak-system-stub-com.example.SystemApp" ]; then
     echo "FAIL: system flatpak install not preserved (got: $FLAT_SYS)"; exit 1
 fi
 echo "OK: Flatpak user + system installations preserved."
+
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    step "=== lived-in Bluefin: asserting the fixture (#167 D3-D12) ==="
+    scp $SCP_OPTS ./lived-in.expect root@localhost:/run/e2e-lived-in.expect
+    ssh $SSH_OPTS root@localhost "bash -s -- assert" < "$SCRIPT_DIR/lived-in.sh"
+fi
 
 # --- composefs as a migration SOURCE ---
 # Runs in every composefs cell, because every one of them ends here: booted
