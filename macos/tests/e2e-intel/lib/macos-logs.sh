@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# macos-logs.sh — read the logs of a stopped macOS guest from its disk image,
+# for a prime or an E2E run that never reached SSH. Source it.
+#
+# The guest must be stopped. It attaches the largest disk image in
+# MAC_STORAGE read-only, mounts each APFS volume with apfs-fuse (read-only),
+# and copies the first-boot, harness and install logs plus a listing of the
+# LaunchDaemons and Users folders into OUT_DIR/guest-logs.
+
+macos_guest_logs() { # OUT_DIR
+	local out="$1/guest-logs" img loop part vol mnt
+	mkdir -p "$out"
+	if ! command -v apfs-fuse >/dev/null 2>&1; then
+		sudo apt-get install -y -qq apfs-fuse >/dev/null 2>&1 ||
+			{ echo "no apfs-fuse package; guest logs not read" >"$out/README.txt"; return 0; }
+	fi
+	img=$(find "${MAC_STORAGE:?}" -maxdepth 2 -type f \( -name '*.img' -o -name '*.qcow2' \) \
+		! -name boot.img -printf '%s %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+	[ -n "$img" ] || { echo "no disk image in $MAC_STORAGE" >"$out/README.txt"; return 0; }
+	loop=$(sudo losetup --find --show -P --read-only "$img") || return 0
+	sudo partx -a "$loop" >/dev/null 2>&1 || true
+	mnt=$(mktemp -d)
+	for part in "$loop"p*; do
+		for vol in 0 1 2 3 4 5; do
+			sudo apfs-fuse -o ro,allow_other -v "$vol" "$part" "$mnt" >/dev/null 2>&1 || continue
+			{
+				echo "== $part volume $vol"
+				sudo ls -la "$mnt/root" "$mnt/root/Users" "$mnt/root/Library/LaunchDaemons" \
+					"$mnt/root/private/var/log" 2>&1 | head -80
+			} >>"$out/listing.txt"
+			for f in private/var/log/macos-unattended-firstboot.log private/var/log/tunaos-e2e-harness.log \
+				private/var/log/install.log private/var/log/system.log; do
+				if sudo test -f "$mnt/root/$f"; then
+					# The copy belongs to the runner user, so the redirect is not under sudo.
+					# shellcheck disable=SC2024
+					sudo tail -c 400000 "$mnt/root/$f" >"$out/v$vol-$(basename "$f")" 2>/dev/null || true
+				fi
+			done
+			sudo umount "$mnt" 2>/dev/null || sudo fusermount -u "$mnt" 2>/dev/null || true
+		done
+	done
+	sudo losetup -d "$loop" 2>/dev/null || true
+	rmdir "$mnt" 2>/dev/null || true
+	ls -la "$out"
+}

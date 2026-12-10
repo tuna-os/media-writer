@@ -24,6 +24,8 @@ export E2E_DIR
 . "$E2E_DIR/lib/dockur.sh"
 # shellcheck source=macos/tests/e2e-intel/lib/mac-ssh.sh
 . "$E2E_DIR/lib/mac-ssh.sh"
+# shellcheck source=macos/tests/e2e-intel/lib/macos-logs.sh
+. "$E2E_DIR/lib/macos-logs.sh"
 
 mkdir -p "$WORK" "$OUT/screens"
 MAC_STORAGE="$WORK/storage"
@@ -108,6 +110,8 @@ while [ $((SECONDS - start)) -lt "$PRIME_TIMEOUT" ]; do
 			dockur_screenshot "$OUT/screens/stall.png" || true
 			echo "::error::the install stalled: no disk growth for ${STALL_MINUTES} min and no SSH"
 			tail -n 40 "$OUT/installstate/install.log" 2>/dev/null
+			docker stop -t 120 "$MAC_CONTAINER" >/dev/null 2>&1 || true
+			macos_guest_logs "$OUT" || true
 			exit 1
 		fi
 	fi
@@ -116,6 +120,8 @@ done
 if [ -z "$probe" ]; then
 	dockur_screenshot "$OUT/screens/timeout.png" || true
 	save_install_logs
+	docker stop -t 120 "$MAC_CONTAINER" >/dev/null 2>&1 || true
+	macos_guest_logs "$OUT" || true
 	echo "::error::macOS did not answer over SSH within ${PRIME_TIMEOUT}s"
 	exit 1
 fi

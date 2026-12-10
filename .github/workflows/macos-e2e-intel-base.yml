@@ -138,3 +138,4 @@ jobs:
             /var/tmp/macbase/serial.log
             /var/tmp/macbase/screens/
             /var/tmp/macbase/installstate/
+            /var/tmp/macbase/guest-logs/
