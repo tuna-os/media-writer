@@ -219,7 +219,9 @@ relabel_installed_files() { # deploy-dir var-dir
     fi
     if [ -z "$fc" ]; then
         mark "[WARN] no SELinux file contexts in the installed image (type ${type:-unknown}); nothing relabelled"
-        ls -la "$dep/etc/selinux" "$dep/usr/etc/selinux" >>"$RUN_DIR/install.log" 2>&1 || true
+        # Evidence on the serial port: the install log is copied before this step.
+        mark "deployment: $dep"
+        { ls -la "$dep" "$dep/etc/selinux" "$dep/usr/etc" 2>&1; ls "$dep/etc" 2>&1 | head -40; } | while IFS= read -r line; do mark "ls: $line"; done
         return 0
     fi
     for m in proc sys dev; do mount --bind "/$m" "$dep/$m" 2>/dev/null || true; done
