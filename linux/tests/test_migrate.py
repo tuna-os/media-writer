@@ -42,7 +42,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 ROOT_CATALOG = os.path.join(REPO, "catalog", "catalog.json")
 CHECKOUT_COPY = os.path.join(os.path.dirname(HERE), "tunaos_media_writer", "data", "catalog.json")
 BOOTC_MIGRATE_SOURCES = os.path.join(REPO, "bootc-migrate", "catalog", "sources.json")
-BLUEFIN = "ghcr.io/projectbluefin/bluefin:stable"
+BLUEFIN = "ghcr.io/ublue-os/bluefin:stable"
 DAKOTA = "ghcr.io/projectbluefin/dakota:stable"
 
 

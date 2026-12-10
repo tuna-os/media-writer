@@ -9,7 +9,7 @@ The app runs the real command lines (flatpak-spawn --host pkexec
     FAKE_HOST_BOOTC    bootc (default: needs root, prints a booted image),
                        package (bootc installed, nothing booted),
                        missing (no bootc on the host)
-    FAKE_HOST_BOOTED   the booted image (default ghcr.io/projectbluefin/bluefin:stable)
+    FAKE_HOST_BOOTED   the booted image (default ghcr.io/ublue-os/bluefin:stable)
     FAKE_HOST_PKEXEC   ok (default) | dismiss
     FAKE_HOST_SOURCE   what bootc-rebase detects without a booted deployment:
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
@@ -33,7 +33,7 @@ import time
 
 NAMES = ("flatpak-spawn", "pkexec", "bootc", "systemctl")
 REBASE = "bootc-rebase"
-DEFAULT_BOOTED = "ghcr.io/projectbluefin/bluefin:stable"
+DEFAULT_BOOTED = "ghcr.io/ublue-os/bluefin:stable"
 
 
 def install(root: str) -> str:
