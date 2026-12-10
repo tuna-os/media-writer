@@ -24,6 +24,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (a second run, #167 E4)
+- On a system that already runs the target image, the image swap says that
+  there is nothing to do and how to get a newer build (`bootc upgrade`),
+  and exits with success. Before, a second run after the migration ended
+  with "no staged deployment found after bootc switch".
+
 ### Fixed (TUI targets, #167 A6)
 - The catalog's Bluefin and Bluefin LTS targets are the images that users
   run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
