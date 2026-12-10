@@ -213,6 +213,10 @@ VPN
 
 assert_lived_in() {
     [ -s "${EXPECT_FILE:-/run/e2e-lived-in.expect}" ] || fail "no expectations file"
+    # Check every item and fail at the end, so that one run shows each loss.
+    set +e
+    local failures=0
+    fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
     local v
 
     # D4: the plan named the layered package as lost, and it is gone.
@@ -300,6 +304,10 @@ assert_lived_in() {
         [ "$(sha256sum /var/home/linuxbrew/.linuxbrew/bin/brew | cut -d' ' -f1)" = "$v" ] \
             || fail "Homebrew's brew changed or is gone"
         ok "Homebrew prefix kept"
+    fi
+    if [ "$failures" -gt 0 ]; then
+        echo "FAIL: $failures lived-in item(s) did not survive the migration"
+        exit 1
     fi
     ok "lived-in fixture survived the migration"
 }
