@@ -4218,6 +4218,8 @@ for phase in $E2E_POWER_LOSS; do
     assert_boot_id_changed "$CUT_BOOT_ID" "power cut at Phase $phase"
     [ "$(ssh $SSH_OPTS root@localhost "bootc status --json" | jq -r '.status.booted.ostree != null')" = true ] \
         || { echo "FAIL: after the power cut at Phase $phase the system did not boot Bluefin's OSTree deployment"; exit 1; }
+    # What the next run finds: the /boot and /sysroot mounts, and fstab.
+    timeout 30 ssh $SSH_OPTS root@localhost "findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS /boot /sysroot /boot/efi; grep -v '^#' /etc/fstab; ls -la /sysroot/composefs /sysroot/state 2>&1 | head -20" || true
     assert_system_healthy "after the power cut at Phase $phase"
     echo "OK: the power cut at Phase $phase left Bluefin booting."
 done
