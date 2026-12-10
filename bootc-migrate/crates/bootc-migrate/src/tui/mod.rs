@@ -2518,6 +2518,7 @@ mod tests {
             systemd_boot_binaries_present: true,
             grub_tools_available: true,
             sysroot_was_ro: false,
+            local_package_changes: Default::default(),
         });
         assert_eq!(app.image_list_state.selected(), Some(0));
         assert_eq!(
@@ -2625,6 +2626,7 @@ mod tests {
                 systemd_boot_binaries_present: false,
                 grub_tools_available: true,
                 sysroot_was_ro: false,
+                local_package_changes: Default::default(),
             },
         ));
         let text = draw_to_text(&mut app);
@@ -2767,6 +2769,7 @@ mod tests {
                 systemd_boot_binaries_present: true,
                 grub_tools_available: true,
                 sysroot_was_ro: false,
+                local_package_changes: Default::default(),
             },
         ));
         let text = draw_to_text(&mut app);
@@ -2838,6 +2841,7 @@ mod tests {
                     systemd_boot_binaries_present: true,
                     grub_tools_available: true,
                     sysroot_was_ro: false,
+                    local_package_changes: Default::default(),
                 },
             ));
             let backend = TestBackend::new(100, 40);
