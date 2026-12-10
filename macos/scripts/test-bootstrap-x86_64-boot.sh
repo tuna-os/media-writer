@@ -212,13 +212,13 @@ if [ "$up" -eq 1 ]; then
 	# The guest agent stays confined (virt_qemu_ga_t), as on a real system, so
 	# these checks read files through it instead of running systemctl,
 	# getenforce, hostname or bootc.
-	# The confined agent may not read selinuxfs (run 48474030905). The mode
-	# comes from the installed configuration and the kernel command line.
-	selinux_cfg=$(qx /usr/bin/cat /etc/selinux/config | sed -n 's/^SELINUX=//p' | tr -d '\n')
-	cmdline=$(qx /usr/bin/cat /proc/cmdline | tr -d '\n')
-	mode=$selinux_cfg
-	case " $cmdline " in *" enforcing=0 "* | *" selinux=0 "*) mode="off-by-cmdline" ;; esac
-	check "SELinux is enforcing (config, no kernel override)" "enforcing" "$mode"
+	# SELinux enforcing, seen from the confined agent itself: as root it may
+	# not read /etc/selinux/config (mode 0644, run 48483455625) or selinuxfs.
+	# In permissive mode the policy would log the read but allow it, so a
+	# denied read is the enforcing policy at work.
+	denied=no
+	qx /usr/bin/cat /etc/selinux/config 2>&1 >/dev/null | grep -q 'Permission denied' && denied=yes
+	check "SELinux is enforcing (root agent denied a 0644 file)" "yes" "$denied"
 	# The account files that fisherman wrote must carry SELinux labels, or the
 	# system bus stops at start (run 48394311749).
 	bus=no; qx /usr/bin/test -S /run/dbus/system_bus_socket >/dev/null 2>&1 && bus=yes
@@ -238,8 +238,8 @@ if [ "$up" -eq 1 ]; then
 	# The booted deployment: ostree= on the kernel command line names
 	# /ostree/boot.N/<stateroot>/<bootcsum>/<n>, a link to the deployment that
 	# the bootstrap installed and relabelled (its name is on the serial port).
-	ostree_arg=$(qx /usr/bin/cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^ostree=//p' | head -1)
-	booted=$(qx /usr/bin/readlink -f "/sysroot$ostree_arg" | tr -d '\n')
+	ostree_arg=$(qx /usr/bin/cat /proc/cmdline | tr ' ' '\n' | sed -n 's/^ostree=//p' | head -1 || true)
+	booted=$(qx /usr/bin/readlink -f "/sysroot$ostree_arg" | tr -d '\n' || true)
 	installed=$(grep -ao 'bootsahi-intel: relabelled .* of [0-9a-f]*\.[0-9]*' "$SERIAL" | tail -1 | sed 's/.* of //')
 	check "the booted deployment is the one the bootstrap installed" "${installed:-none}" "$(basename "${booted:-unknown}")"
 	# The deployment's .origin file names the image it tracks for updates.
