@@ -24,7 +24,7 @@ composefs = "0.10"
 # podman's container database, for the first-boot repair of stale SELinux
 # container labels (#167 D6). Bundled, so no binary depends on the host's
 # libsqlite3.
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 composefs-oci = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 
