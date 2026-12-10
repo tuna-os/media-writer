@@ -212,7 +212,13 @@ if [ "$up" -eq 1 ]; then
 	# The guest agent stays confined (virt_qemu_ga_t), as on a real system, so
 	# these checks read files through it instead of running systemctl,
 	# getenforce, hostname or bootc.
-	check "SELinux is enforcing" "1" "$(qx /usr/bin/cat /sys/fs/selinux/enforce | tr -d '\n')"
+	# The confined agent may not read selinuxfs (run 48474030905). The mode
+	# comes from the installed configuration and the kernel command line.
+	selinux_cfg=$(qx /usr/bin/cat /etc/selinux/config | sed -n 's/^SELINUX=//p' | tr -d '\n')
+	cmdline=$(qx /usr/bin/cat /proc/cmdline | tr -d '\n')
+	mode=$selinux_cfg
+	case " $cmdline " in *" enforcing=0 "* | *" selinux=0 "*) mode="off-by-cmdline" ;; esac
+	check "SELinux is enforcing (config, no kernel override)" "enforcing" "$mode"
 	# The account files that fisherman wrote must carry SELinux labels, or the
 	# system bus stops at start (run 48394311749).
 	bus=no; qx /usr/bin/test -S /run/dbus/system_bus_socket >/dev/null 2>&1 && bus=yes
