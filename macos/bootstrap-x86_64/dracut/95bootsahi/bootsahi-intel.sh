@@ -213,6 +213,11 @@ relabel_installed_files() { # deploy-dir var-dir
         fc=""
     done
     if [ -z "$fc" ]; then
+        # Any policy in the deployment's etc or usr/etc, by a plain search.
+        fc=$(cd "$dep" && find etc usr/etc -maxdepth 6 -path '*/contexts/files/file_contexts' 2>/dev/null | head -1)
+        [ -n "$fc" ] && fc="/$fc"
+    fi
+    if [ -z "$fc" ]; then
         mark "[WARN] no SELinux file contexts in the installed image (type ${type:-unknown}); nothing relabelled"
         ls -la "$dep/etc/selinux" "$dep/usr/etc/selinux" >>"$RUN_DIR/install.log" 2>&1 || true
         return 0
@@ -223,7 +228,7 @@ relabel_installed_files() { # deploy-dir var-dir
         [ -e "$dep$path" ] && paths+=("$path")
     done
     if chroot "$dep" env PATH=/usr/sbin:/usr/bin:/sbin:/bin setfiles -F "$fc" "${paths[@]}" >>"$RUN_DIR/install.log" 2>&1; then
-        mark "relabelled ${paths[*]} with the installed image's SELinux policy"
+        mark "relabelled ${paths[*]} of $(basename "$dep") with $fc"
     else
         mark "[WARN] setfiles failed; the installed system may refuse its own account files"
     fi
