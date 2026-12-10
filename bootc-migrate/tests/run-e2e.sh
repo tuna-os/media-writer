@@ -12,7 +12,7 @@ LUKS_MAPPER="e2e-root_${UUID_SUFFIX}"
 LUKS_PASSPHRASE="testpassphrase"
 
 # Configurable parameters
-BASE_IMAGE="${BASE_IMAGE:-ghcr.io/projectbluefin/bluefin:stable}"
+BASE_IMAGE="${BASE_IMAGE:-ghcr.io/ublue-os/bluefin:stable}"
 TARGET_IMAGE="${TARGET_IMAGE:-ghcr.io/projectbluefin/dakota:stable}"
 DISK_SIZE="${DISK_SIZE:-20G}"
 SSH_PORT="${SSH_PORT:-2222}"

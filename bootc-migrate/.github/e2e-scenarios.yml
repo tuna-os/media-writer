@@ -18,7 +18,7 @@
 # nfs-server.service and fixes both paths. Remove these entries when
 # dakota:stable contains it.
 - name: bluefin -> dakota (systemd-boot + composefs)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
   # Display manager tests/e2e-health.sh requires after the reboot.
   expect_dm: gdm
@@ -30,8 +30,62 @@
   # size, plus the source repo and 5 GiB. Bluefin -> Dakota needs
   # about 33 GB free, and a 40G disk has 32.7 GB.
   disk_size: 60G
+# #167 A2-A7: the other images Bluefin users run, through the same
+# composefs migration as the cell above. Non-gating until each has three
+# green nightly runs in a row.
+- name: "bluefin gts -> dakota (#167 A2)"
+  # On 2026-12-10 :gts had the same digest as :stable. The cell catches the
+  # day the two streams part.
+  base: ghcr.io/ublue-os/bluefin:gts
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin latest -> dakota (#167 A3)"
+  base: ghcr.io/ublue-os/bluefin:latest
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin-dx -> dakota (#167 A5)"
+  base: ghcr.io/ublue-os/bluefin-dx:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  expect_dm: gdm
+  # dakota:stable's own NFS failures; see the top of this file.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin-nvidia-open -> dakota-nvidia (#167 A6)"
+  # The VM has no NVIDIA GPU: the target must still boot to GDM.
+  base: ghcr.io/ublue-os/bluefin-nvidia-open:stable
+  target: ghcr.io/projectbluefin/dakota-nvidia:stable
+  expect_dm: gdm
+  # dakota-nvidia is dakota:stable plus the driver; the same NFS failures.
+  # With no NVIDIA GPU, two more units fail on every boot of the image: it
+  # ships /etc/modules-load.d/nvidia.conf, so systemd-modules-load cannot
+  # insert nvidia*, and nvidia-cdi-refresh has no device. Run 48553170033
+  # showed both; the migration itself passed. These belong to the image.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service
+  disk_size: 60G
+  allow_failure: true
+- name: "bluefin-dx-nvidia-open -> dakota-nvidia (#167 A7)"
+  base: ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable
+  target: ghcr.io/projectbluefin/dakota-nvidia:stable
+  expect_dm: gdm
+  # dakota-nvidia is dakota:stable plus the driver; the same NFS failures.
+  # With no NVIDIA GPU, two more units fail on every boot of the image: it
+  # ships /etc/modules-load.d/nvidia.conf, so systemd-modules-load cannot
+  # insert nvidia*, and nvidia-cdi-refresh has no device. Run 48553170033
+  # showed both; the migration itself passed. These belong to the image.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service
+  disk_size: 60G
+  allow_failure: true
 - name: bluefin LTS -> dakota (systemd-boot + composefs)
-  base: ghcr.io/projectbluefin/bluefin:lts
+  base: ghcr.io/ublue-os/bluefin:lts
   target: ghcr.io/projectbluefin/dakota:stable
   # Display manager tests/e2e-health.sh requires after the reboot.
   expect_dm: gdm
@@ -46,7 +100,7 @@
   # about 33 GB free, and a 40G disk has 32.7 GB.
   disk_size: 60G
 - name: bluefin LTS -> dakota (LUKS + systemd-boot + composefs)
-  base: ghcr.io/projectbluefin/bluefin:lts
+  base: ghcr.io/ublue-os/bluefin:lts
   target: ghcr.io/projectbluefin/dakota:stable
   # Display manager tests/e2e-health.sh requires after the reboot.
   expect_dm: gdm
@@ -59,7 +113,7 @@
   # (the overlay-mount fallback), both on this root.
   disk_size: 60G
 - name: bluefin LTS -> dakota (LVM-on-LUKS, separate /var + composefs)
-  base: ghcr.io/projectbluefin/bluefin:lts
+  base: ghcr.io/ublue-os/bluefin:lts
   target: ghcr.io/projectbluefin/dakota:stable
   # Display manager tests/e2e-health.sh requires after the reboot.
   expect_dm: gdm
@@ -155,7 +209,7 @@
   disk_size: 60G
   allow_failure: true
 - name: bluefin ostree re-base (OstreeDeploy)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # Genuinely distinct built image, same GNOME family — this is
   # the gating cell for Strategy::OstreeDeploy.
   #
@@ -189,14 +243,14 @@
   # The encrypted install path deliberately lays down a GRUB2 source guest.
   # bootloader-trial then stages systemd-boot through the standalone
   # rebase_controller path and proves the reversible firmware transition.
-  base: ghcr.io/projectbluefin/bluefin:lts
+  base: ghcr.io/ublue-os/bluefin:lts
   target: ghcr.io/projectbluefin/dakota:stable
   expect_dm: gdm
   filesystem: xfs+crypt
   mode: bootloader-trial
   disk_size: 60G
 - name: bluefin -> aurora ostree re-base (GNOME -> KDE, OstreeDeploy)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # Exploratory, non-gating: Aurora is ublue-os's KDE spin
   # (Bluefin is GNOME). A DE swap is a more aggressive exercise of
   # bootc switch's native /etc merge than a same-DE jump and may
@@ -216,7 +270,7 @@
   de_migrate: true
   allow_failure: true
 - name: bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # #259: exercise the post-finalization cross-family policy on the
   # bootc switch route. Non-gating while the target's community image
   # and the new OstreeDeploy reconciliation get real-run coverage.
@@ -227,7 +281,7 @@
   expect_os_id: opensuse-tumbleweed
   allow_failure: true
 - name: bluefin -> dakota (TUI-driven migration)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
   # Display manager tests/e2e-health.sh requires after the reboot.
   expect_dm: gdm
@@ -251,7 +305,7 @@
   # about 33 GB free, and a 40G disk has 32.7 GB.
   disk_size: 60G
 - name: bluefin -> openSUSE Tumbleweed (cross-family composefs migration)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # #256: the only pair in the matrix with NO shared ID_LIKE
   # lineage (fedora vs "opensuse suse"). Exploratory, non-gating:
   # first execution of the cross-family /etc policy on a real
@@ -271,7 +325,7 @@
   expect_os_id: opensuse-tumbleweed
   allow_failure: true
 - name: bluefin -> Debian (cross-family composefs migration)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # #261: cross-family migration from Fedora lineage to Debian.
   # apt package family (/etc/apt, /etc/dpkg). Non-gating until
   # passed twice on main.
@@ -284,7 +338,7 @@
   expect_os_id: debian
   allow_failure: true
 - name: bluefin -> Ubuntu (cross-family composefs migration)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # #261: cross-family migration from Fedora lineage to Ubuntu
   # (ID_LIKE=debian). Non-gating until passed twice on main.
   target: ghcr.io/bootcrew/ubuntu-bootc:latest
@@ -296,7 +350,7 @@
   expect_os_id: ubuntu
   allow_failure: true
 - name: bluefin -> Arch Linux (cross-family composefs migration)
-  base: ghcr.io/projectbluefin/bluefin:stable
+  base: ghcr.io/ublue-os/bluefin:stable
   # #261: cross-family migration to Arch Linux (no ID_LIKE at all,
   # pacman package family). Non-gating until passed twice on main.
   target: ghcr.io/bootcrew/arch-bootc:latest
@@ -569,7 +623,7 @@
   # ext4 /boot partition before the VM boots.
   base: package/fedora-workstation
   package_base: fedora-workstation
-  target: ghcr.io/projectbluefin/bluefin:stable
+  target: ghcr.io/ublue-os/bluefin:stable
   mode: package-install
   filesystem: btrfs
   disk_size: 60G
