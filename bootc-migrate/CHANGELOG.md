@@ -31,6 +31,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   refused because those leftovers had used the free space, and the user
   could not try again without cleaning up by hand.
 
+### Fixed (Bluefin on Fedora 45, #167)
+- The binaries link OpenSSL statically on every target. The GNU build
+  linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
+  which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs
