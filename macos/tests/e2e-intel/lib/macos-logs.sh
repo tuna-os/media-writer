@@ -53,6 +53,17 @@ macos_guest_logs() { # OUT_DIR
 					sudo tail -c 400000 "$mnt/root/$f" >"$out/v$vol-$(basename "$f")" 2>/dev/null || true
 				fi
 			done
+			# A second install stage that stalls leaves only "macOS Install Data"
+			# (run 48546229353): keep its listing and its logs.
+			if sudo test -d "$mnt/root/macOS Install Data"; then
+				sudo find "$mnt/root/macOS Install Data" -maxdepth 3 -printf '%TY-%Tm-%Td %TH:%TM %s %p\n' 2>/dev/null |
+					head -300 >"$out/v$vol-install-data-listing.txt" || true
+				sudo find "$mnt/root/macOS Install Data" -maxdepth 4 -type f \( -name '*.log' -o -name '*.plist' \) -size -2M 2>/dev/null |
+					head -40 | while IFS= read -r f; do
+						# shellcheck disable=SC2024
+						sudo cat "$f" >"$out/v$vol-installdata-$(basename "$f")" 2>/dev/null || true
+					done
+			fi
 			sudo umount "$mnt" 2>/dev/null || sudo fusermount -u "$mnt" 2>/dev/null || true
 		done
 	done
