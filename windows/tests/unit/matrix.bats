@@ -28,7 +28,7 @@ setup() {
     # ostree backend (incl. sealed-rootfs bluefin), composefs-native (dakota).
     # Measured contract: docs/backend-contract.md
     grep -v '^#' "$MATRIX" | grep -q 'tuna-os/yellowfin'
-    grep -v '^#' "$MATRIX" | grep -q 'projectbluefin/bluefin:stable'
+    grep -v '^#' "$MATRIX" | grep -q 'ublue-os/bluefin:stable'
     grep -v '^#' "$MATRIX" | grep -q 'projectbluefin/dakota'
 }
 
@@ -136,7 +136,7 @@ setup() {
     # Bluefin. The release grader (tools/release/matrix-evidence.py) can only
     # demand cells that exist, so a missing row lets an RC pass without them.
     for img in ghcr.io/ublue-os/bazzite:stable ghcr.io/ublue-os/aurora:stable \
-               ghcr.io/projectbluefin/bluefin:stable; do
+               ghcr.io/ublue-os/bluefin:stable; do
         row=$(awk -F'\t' -v i="$img" '!/^#/ && $3==i && $1=="full" && $2 ~ /^branded-/' "$MATRIX")
         [ -n "$row" ] || { echo "no branded cell for $img"; return 1; }
         # GUI mode must reach the cell, or the branded exe never runs.
