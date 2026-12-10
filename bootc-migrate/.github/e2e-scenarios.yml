@@ -65,7 +65,11 @@
   target: ghcr.io/projectbluefin/dakota-nvidia:stable
   expect_dm: gdm
   # dakota-nvidia is dakota:stable plus the driver; the same NFS failures.
-  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  # With no NVIDIA GPU, two more units fail on every boot of the image: it
+  # ships /etc/modules-load.d/nvidia.conf, so systemd-modules-load cannot
+  # insert nvidia*, and nvidia-cdi-refresh has no device. Run 48553170033
+  # showed both; the migration itself passed. These belong to the image.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service
   disk_size: 60G
   allow_failure: true
 - name: "bluefin-dx-nvidia-open -> dakota-nvidia (#167 A7)"
@@ -73,7 +77,11 @@
   target: ghcr.io/projectbluefin/dakota-nvidia:stable
   expect_dm: gdm
   # dakota-nvidia is dakota:stable plus the driver; the same NFS failures.
-  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
+  # With no NVIDIA GPU, two more units fail on every boot of the image: it
+  # ships /etc/modules-load.d/nvidia.conf, so systemd-modules-load cannot
+  # insert nvidia*, and nvidia-cdi-refresh has no device. Run 48553170033
+  # showed both; the migration itself passed. These belong to the image.
+  allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service
   disk_size: 60G
   allow_failure: true
 - name: bluefin LTS -> dakota (systemd-boot + composefs)
