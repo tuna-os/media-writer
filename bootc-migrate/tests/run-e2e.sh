@@ -65,15 +65,33 @@ fi
 # container, reproducing a dedicated-/var layout (e.g. anaconda's default).
 # btrfs+crypt is the fisherman desktop layout: ESP + ext4 /boot + btrfs on a
 # passphrase-unlocked LUKS2 root.
+# anaconda-btrfs is the layout the Bluefin ISO's Anaconda installs (#167
+# B2): ESP + ext4 /boot + one btrfs volume with the subvolumes root, home
+# and var, where / is subvol=root and fstab mounts /home and /var from the
+# other two. anaconda-btrfs+crypt puts that btrfs volume in LUKS2 (B3), the
+# ISO's "encrypt my data". See build_anaconda_layout below.
 IS_LUKS=false
 IS_LVM=false
+IS_ANACONDA=false
 case "$FILESYSTEM" in
     xfs+crypt|btrfs+crypt) IS_LUKS=true ;;
     xfs+lvm+crypt) IS_LUKS=true; IS_LVM=true ;;
+    anaconda-btrfs) IS_ANACONDA=true ;;
+    anaconda-btrfs+crypt) IS_ANACONDA=true; IS_LUKS=true ;;
 esac
 # Filesystem made on the root (and dedicated /var) device: "btrfs" for
-# btrfs+crypt, "xfs" for xfs+crypt and xfs+lvm+crypt, FILESYSTEM otherwise.
+# btrfs+crypt and the anaconda layouts, "xfs" for xfs+crypt and
+# xfs+lvm+crypt, FILESYSTEM otherwise.
 ROOT_FSTYPE="${FILESYSTEM%%+*}"
+ROOT_FSTYPE="${ROOT_FSTYPE#anaconda-}"
+# 1 (anaconda-btrfs+crypt only, #167 B4): after the first boot, enroll a
+# TPM2 key slot with systemd-cryptenroll bound to PCR 7, as
+# `ujust setup-luks-tpm-unlock` does, and require every later boot to
+# unlock without the passphrase.
+E2E_TPM_UNLOCK="${E2E_TPM_UNLOCK:-0}"
+if [ "$E2E_TPM_UNLOCK" = "1" ] && [ "$FILESYSTEM" != "anaconda-btrfs+crypt" ]; then
+    echo "ERROR: E2E_TPM_UNLOCK=1 needs FILESYSTEM=anaconda-btrfs+crypt"; exit 1
+fi
 # Volume group + logical volume names for the LVM scenario.
 LVM_VG="e2e_vg_${UUID_SUFFIX}"
 # Test variant: "migrate" (default — migrate, commit, rollback round-trip) or
@@ -858,8 +876,8 @@ CHECKPOINT="$WORKSPACE_DIR/disk.raw.pre-migration"
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
     echo "Package mode: using cloud-init-prepared disk; skipping bootc install and checkpoint restore"
     SKIP_SETUP=true
-elif [ "$IS_LUKS" = true ]; then
-    echo "LUKS mode: skipping pre-migration checkpoint (needs fresh LUKS setup)"
+elif [ "$IS_LUKS" = true ] || [ "$IS_ANACONDA" = true ]; then
+    echo "LUKS or Anaconda layout: skipping pre-migration checkpoint (needs a fresh install)"
     SKIP_SETUP=false
 elif [ -f "$CHECKPOINT" ]; then
     step "=== Restoring pre-migration checkpoint ==="
@@ -948,6 +966,188 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Install BASE as the Bluefin ISO's Anaconda does (#167 B2, B3). The facts
+# come from the ISO and Anaconda, not from guesses:
+# - projectbluefin/iso iso_files/configure_iso_anaconda.sh gives the Bluefin
+#   profile: default_scheme = BTRFS, btrfs_compression = zstd:1, and the
+#   mount points /, /home and /var, each one a btrfs subvolume.
+# - Anaconda's EFI platform (pyanaconda/modules/storage/platform.py) adds a
+#   500-600 MiB ESP at /boot/efi and a 2 GiB ext4 /boot. blivet names the
+#   subvolumes after their mount points (root, home, var) and gives the
+#   btrfs partition the plain Linux type: only partitions with a mount point
+#   get a discoverable type, and the btrfs partition has none.
+# - The ostreecontainer payload deploys with `bootc install to-filesystem
+#   --bootloader=grub` into the mounted root subvolume
+#   (pyanaconda/modules/payloads/payload/rpm_ostree/installation.py). The
+#   root mount options become rootflags=; blivet writes fstab lines for
+#   /boot, /boot/efi, /home and /var. Installs made before Anaconda's
+#   2026-11-05 change also have a / line, so this layout keeps it: that is
+#   what nearly every existing Bluefin user has.
+# - With "encrypt my data" the btrfs volume is in LUKS2, crypttab names it
+#   luks-<UUID> with the discard option, and the kernel gets
+#   rd.luks.uuid=luks-<UUID>.
+build_anaconda_layout() {
+    echo "anaconda: partitioning (ESP 600 MiB + ext4 /boot 2 GiB + btrfs)..."
+    sudo sfdisk "$LOOP_DEV" <<'SFDISK'
+label: gpt
+size=600MiB, type=uefi, name="EFI System Partition"
+size=2GiB,   type=linux
+type=linux
+SFDISK
+    sudo partprobe "$LOOP_DEV" 2>/dev/null || true
+    sudo udevadm settle 2>/dev/null || true
+    ESP_PART="${LOOP_DEV}p1"
+    BOOT_PART="${LOOP_DEV}p2"
+    ROOT_PART="${LOOP_DEV}p3"
+    ROOT_DEV="$ROOT_PART"
+    local luks_args="" crypttab_line=""
+    if [ "$IS_LUKS" = true ]; then
+        echo "anaconda: formatting the btrfs partition as LUKS2..."
+        printf '%s' "$LUKS_PASSPHRASE" | sudo cryptsetup luksFormat --batch-mode \
+            --type luks2 --key-file - "$ROOT_PART"
+        LUKS_UUID=$(sudo cryptsetup luksUUID "$ROOT_PART")
+        printf '%s' "$LUKS_PASSPHRASE" | sudo cryptsetup luksOpen \
+            --key-file - "$ROOT_PART" "$LUKS_MAPPER"
+        ROOT_DEV="/dev/mapper/$LUKS_MAPPER"
+        # Plymouth off for the same reason as the other LUKS cells: the
+        # prompt must reach the serial console the injector watches.
+        luks_args="rd.luks.uuid=luks-$LUKS_UUID rd.plymouth=0 plymouth.enable=0"
+        crypttab_line="luks-$LUKS_UUID UUID=$LUKS_UUID none discard"
+    fi
+    sudo podman run --privileged --rm -v /dev:/dev "$INSTALL_IMAGE" bash -c "
+        set -e
+        mkfs.vfat -F32 -n EFI $ESP_PART
+        mkfs.ext4 -F -q $BOOT_PART
+        mkfs.btrfs -f -q -L bluefin $ROOT_DEV"
+    sudo udevadm settle 2>/dev/null || true
+    local top=/var/tmp/mnt-e2e-btrfs-top
+    sudo mkdir -p "$top"
+    sudo mount -o compress=zstd:1 "$ROOT_DEV" "$top"
+    sudo btrfs subvolume create "$top/root"
+    sudo btrfs subvolume create "$top/home"
+    sudo btrfs subvolume create "$top/var"
+    sudo umount "$top"
+    sudo rmdir "$top"
+
+    INSTALL_ROOT=/var/tmp/mnt-e2e-install
+    sudo mkdir -p "$INSTALL_ROOT"
+    sudo mount -o subvol=root,compress=zstd:1 "$ROOT_DEV" "$INSTALL_ROOT"
+    sudo mkdir -p "$INSTALL_ROOT/boot"
+    sudo mount "$BOOT_PART" "$INSTALL_ROOT/boot"
+    sudo mkdir -p "$INSTALL_ROOT/boot/efi"
+    sudo mount "$ESP_PART" "$INSTALL_ROOT/boot/efi"
+
+    echo "anaconda: bootc install to-filesystem --bootloader=grub..."
+    # Same container flags as the LUKS path (see there). The kargs are what
+    # Anaconda passes from its bootloader module: rd.luks.uuid for LUKS.
+    local karg_flags=()
+    local karg
+    for karg in $luks_args; do
+        karg_flags+=("--karg=$karg")
+    done
+    sudo podman run --privileged --pid=host --rm \
+        --security-opt label=disable \
+        -v /dev:/dev \
+        -v /sys:/sys \
+        -v /var/tmp:/var/tmp \
+        -v "$WORKSPACE_DIR":/workspace \
+        --mount "type=bind,src=$INSTALL_ROOT,dst=/target,bind-propagation=rslave" \
+        "$INSTALL_IMAGE" \
+        bootc install to-filesystem \
+        --generic-image \
+        --skip-fetch-check \
+        --bootloader=none \
+        --stateroot=default \
+        "${karg_flags[@]}" \
+        --root-ssh-authorized-keys /workspace/test_key.pub \
+        /target
+
+    sudo mount -o remount,rw "$INSTALL_ROOT/boot" 2>/dev/null || true
+    sudo mount -o remount,rw "$INSTALL_ROOT/boot/efi" 2>/dev/null || true
+    sudo mount -o remount,rw "$INSTALL_ROOT" 2>/dev/null || true
+    # Anaconda runs bootupd for the firmware it booted with, so a UEFI
+    # install has GRUB for EFI only and no BIOS boot partition. bootc's
+    # --generic-image would also install GRUB for BIOS, which needs one; and
+    # without --generic-image, bootupd would change the NVRAM of the host
+    # that builds this disk. So bootc installs no bootloader and bootupd
+    # installs only the EFI component, the same files with no firmware
+    # change. The VM boots through the ESP's EFI/BOOT/BOOTX64.EFI fallback.
+    echo "anaconda: bootupctl backend install --component EFI..."
+    sudo podman run --privileged --pid=host --rm \
+        --security-opt label=disable \
+        -v /dev:/dev \
+        --mount "type=bind,src=$INSTALL_ROOT,dst=/target,bind-propagation=rslave" \
+        "$INSTALL_IMAGE" \
+        bootupctl backend install --write-uuid --component EFI \
+        --device "$LOOP_DEV" /target
+    local bls
+    for bls in "$INSTALL_ROOT"/boot/loader/entries/*.conf; do
+        [ -f "$bls" ] || continue
+        echo "anaconda: BLS $(basename "$bls"): $(grep '^options' "$bls")"
+        if ! grep -q 'rootflags=' "$bls"; then
+            echo "ERROR: bootc did not set rootflags= for the root subvolume" >&2
+            return 1
+        fi
+        if [ -n "$luks_args" ] && ! grep -q 'rd.luks.uuid=' "$bls"; then
+            sudo sed -i "s|^\(options .*\)|\1 $luks_args|" "$bls"
+        fi
+    done
+
+    local fs_uuid boot_uuid esp_uuid fstab deploy_dir
+    fs_uuid=$(sudo blkid -o value -s UUID "$ROOT_DEV")
+    boot_uuid=$(sudo blkid -o value -s UUID "$BOOT_PART")
+    esp_uuid=$(sudo blkid -o value -s UUID "$ESP_PART")
+    for deploy_dir in "$INSTALL_ROOT"/ostree/deploy/default/deploy/*.0; do
+        [ -d "$deploy_dir/etc" ] || continue
+        fstab="$deploy_dir/etc/fstab"
+        echo "anaconda: fstab from bootc:"; sudo cat "$fstab" 2>/dev/null || true
+        # blivet writes the whole file; the bootc lines are replaced.
+        sudo tee "$fstab" >/dev/null <<FSTAB
+#
+# /etc/fstab
+# Created by anaconda
+#
+UUID=$fs_uuid /                       btrfs   subvol=root,compress=zstd:1 0 0
+UUID=$boot_uuid /boot                   ext4    defaults        1 2
+UUID=$esp_uuid          /boot/efi               vfat    umask=0077,shortname=winnt 0 2
+UUID=$fs_uuid /home                   btrfs   subvol=home,compress=zstd:1 0 0
+UUID=$fs_uuid /var                    btrfs   subvol=var,compress=zstd:1 0 0
+FSTAB
+        if [ -n "$crypttab_line" ]; then
+            echo "$crypttab_line" | sudo tee "$deploy_dir/etc/crypttab" >/dev/null
+        fi
+    done
+
+    # Anaconda installs with /var mounted from the var subvolume, so the
+    # deployment's /var content lands there; bootc wrote it to the
+    # stateroot. Copy it, then fill /var/home from the home subvolume's
+    # point of view: it starts empty, as on a fresh install.
+    local top2=/var/tmp/mnt-e2e-btrfs-top
+    sudo mkdir -p "$top2"
+    sudo mount "$ROOT_DEV" "$top2"
+    sudo cp -a "$INSTALL_ROOT/ostree/deploy/default/var/." "$top2/var/"
+    sudo rm -rf "$top2/var/home"
+    sudo mkdir -p "$top2/var/home"
+    # Anaconda relabels what it creates; new subvolume roots have no label.
+    # The labels are plain xattrs here (label=disable), as bootc writes them.
+    sudo podman run --rm --privileged --security-opt label=disable \
+        -v "$top2":/top "$INSTALL_IMAGE" bash -c '
+            set -e
+            setfattr -n security.selinux -v system_u:object_r:var_t:s0 /top/var
+            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/var/home
+            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/home'
+    echo "anaconda: subvolumes:"; sudo btrfs subvolume list "$top2"
+    sudo umount "$top2"
+    sudo rmdir "$top2"
+
+    sudo umount "$INSTALL_ROOT/boot/efi" "$INSTALL_ROOT/boot"
+    sudo umount "$INSTALL_ROOT"
+    if [ "$IS_LUKS" = true ]; then
+        sudo cryptsetup luksClose "$LUKS_MAPPER"
+    fi
+    echo "anaconda layout complete"
+}
+
 if [ "$SKIP_SETUP" = false ]; then
 step "=== Creating disk image ==="
 rm -f disk.raw
@@ -957,7 +1157,10 @@ echo "Setting up loopback device..."
 LOOP_DEV=$(sudo losetup --show -f -P disk.raw)
 echo "Mounted loopback device: $LOOP_DEV"
 
-if [ "$IS_LUKS" = true ]; then
+if [ "$IS_ANACONDA" = true ]; then
+    build_anaconda_layout
+    SKIP_SETUP=true
+elif [ "$IS_LUKS" = true ]; then
     # Install the GRUB-based source (Bluefin) with a LUKS-encrypted root, then
     # let the migration convert it to systemd-boot + composefs. We drive LUKS
     # ourselves and use `bootc install to-filesystem` (fisherman's process)
@@ -1188,8 +1391,8 @@ fi
 # 5. Inject SSH keys and configuration (skip for LUKS — root is encrypted)
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
     echo "Package mode: cloud-init supplied SSH credentials and the e2e socket"
-elif [ "$IS_LUKS" = true ]; then
-    echo "LUKS mode: SSH key already injected by bootc install, skipping host-side injection"
+elif [ "$IS_LUKS" = true ] || [ "$IS_ANACONDA" = true ]; then
+    echo "LUKS or Anaconda layout: bootc install wrote the SSH key, skipping host-side injection"
 else
 step "=== Injecting SSH credentials to disk image ==="
 # Find the root partition (not the ESP/vfat).
@@ -1434,7 +1637,7 @@ count_luks_prompts() {
     perl -0777 -ne '
         s/\e\[[0-9;?]*[A-Za-z]//g;
         s/\[ *[0-9]+\.[0-9]+\][^\n]*(?:\n|\z)//g;
-        my $n = grep { /enter[ \t]+passphrase[ \t]+for[ \t]+disk[ \t]+root/i } split /\n/;
+        my $n = grep { /enter[ \t]+passphrase[ \t]+for[ \t]+disk/i } split /\n/;
         print $n;
     ' "$1" 2>/dev/null || echo 0
 }
@@ -1520,6 +1723,63 @@ assert_boot_id_changed() {
 }
 
 
+# Reboot the VM and wait until SSH answers from a new boot.
+reboot_vm_and_wait() {
+    local label="$1" before attempt
+    before=$(capture_boot_id)
+    ssh $SSH_OPTS root@localhost "systemctl reboot" 2>/dev/null || true
+    sleep 10
+    for attempt in $(seq 1 100); do
+        if ssh $SSH_OPTS root@localhost true 2>/dev/null \
+            && [ "$(capture_boot_id)" != "$before" ]; then
+            assert_boot_id_changed "$before" "$label"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "FAIL: SSH did not answer after the $label (attempt $attempt)"
+    tail -100 qemu.log
+    exit 1
+}
+
+# #167 B4: a boot after TPM2 enrollment must unlock the root with the TPM.
+# The passphrase injector answers every prompt, so a TPM that does not
+# unlock still boots; the prompt count is what shows it.
+assert_tpm_unlock() {
+    local label="$1" before="$2" after
+    after=$(count_luks_prompts qemu.log)
+    if [ "$after" != "$before" ]; then
+        echo "FAIL: $label asked for the LUKS passphrase ($before -> $after prompts); the TPM2 key slot did not unlock it"
+        ssh $SSH_OPTS root@localhost "journalctl -b --no-pager -o cat | grep -iE 'tpm|cryptsetup|token' | tail -40" || true
+        exit 1
+    fi
+    echo "OK: $label unlocked the root with the TPM2 key slot (no passphrase prompt)."
+}
+
+# #167 B2/B3: on the Anaconda layout, homes come from the home subvolume and
+# /var from the var subvolume, before the migration and after it. -T takes
+# the mount that holds the path, so this holds whether the target mounts
+# the home subvolume at /home or at /var/home. Only an FSROOT is compared:
+# a btrfs subvolume mount reports it as the subvolume path.
+assert_anaconda_mounts() {
+    local label="$1"
+    [ "$IS_ANACONDA" = true ] || return 0
+    ssh $SSH_OPTS root@localhost "IS_LUKS='$IS_LUKS' bash -s" <<'ANAMOUNTS' || { echo "FAIL: Anaconda layout mounts ($label)"; exit 1; }
+set -euo pipefail
+findmnt -T /var/home
+findmnt -T /var/lib
+home_root=$(findmnt -no FSROOT -T /var/home)
+var_root=$(findmnt -no FSROOT -T /var/lib)
+[ "$home_root" = /home ] || { echo "FAIL: /var/home is on '$home_root', not the home subvolume"; exit 1; }
+[ "$var_root" = /var ] || { echo "FAIL: /var is on '$var_root', not the var subvolume"; exit 1; }
+if [ "$IS_LUKS" = true ]; then
+    src=$(findmnt -no SOURCE -T /var/lib)
+    lsblk -no TYPE "${src%%[*}" | grep -qx crypt || { echo "FAIL: /var is not on the LUKS device ($src)"; exit 1; }
+fi
+echo "OK: homes on the home subvolume, /var on the var subvolume"
+ANAMOUNTS
+}
+
 # Stream high-signal qemu serial output to stdout (full log is on disk in qemu.log).
 vm_tail vm-serial &
 TAIL_PID=$!
@@ -1565,6 +1825,26 @@ if [ "$IS_PACKAGE_INSTALL" = true ]; then
         ssh $SSH_OPTS root@localhost "cloud-init status --long; journalctl -u cloud-final --no-pager -n 100" || true
         exit 1
     fi
+fi
+
+assert_anaconda_mounts "source"
+
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    # What `ujust setup-luks-tpm-unlock` does (projectbluefin/common
+    # luks-tpm2-autounlock): a TPM2 key slot bound to PCR 7, no PIN, no
+    # crypttab change. systemd-cryptsetup tries the token by itself.
+    step "=== TPM2 unlock: enrolling a TPM2 key slot (#167 B4) ==="
+    ssh $SSH_OPTS root@localhost "LUKS_PASSPHRASE='$LUKS_PASSPHRASE' bash -s" <<'TPMENROLL'
+set -euo pipefail
+dev=$(blkid -t TYPE=crypto_LUKS -o device | head -n 1)
+test -n "$dev" || { echo "FAIL: no LUKS device"; exit 1; }
+PASSWORD="$LUKS_PASSPHRASE" systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 "$dev"
+cryptsetup luksDump "$dev" | grep -q systemd-tpm2 || { echo "FAIL: no systemd-tpm2 token after enrollment"; exit 1; }
+echo "OK: TPM2 key slot enrolled on $dev"
+TPMENROLL
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
+    reboot_vm_and_wait "TPM2 enrollment reboot"
+    assert_tpm_unlock "source boot after TPM2 enrollment" "$TPM_PROMPTS_BEFORE"
 fi
 
 # 8. The migration pulls the target image directly from its upstream registry
@@ -4042,6 +4322,7 @@ DIAG
 
 step "=== Rebooting VM ==="
 PRE_MIGRATION_BOOT_ID=$(capture_boot_id)
+TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
 ssh $SSH_OPTS root@localhost "reboot" || true
 
 # Wait for VM to shutdown
@@ -4084,6 +4365,9 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    assert_tpm_unlock "first boot of the migrated system" "$TPM_PROMPTS_BEFORE"
+fi
 
 # 10. Run post-migration validation checks
 step "=== Running post-migration validation checks ==="
@@ -4102,6 +4386,7 @@ echo "OK: Booted backend is ComposeFS."
 
 assert_system_healthy "post-migration"
 assert_l2_present "post-migration" "/var/tmp/bootc-migrate" "ostree -> composefs via CoreMigration"
+assert_anaconda_mounts "post-migration"
 
 # #309: the first-boot repair ran once, logged the ownership fix, and the
 # canary tree is back to its recorded owner and mtime.
