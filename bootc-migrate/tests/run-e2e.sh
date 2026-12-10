@@ -124,6 +124,15 @@ E2E_EXPECT_REFUSAL=0
 if [ "$E2E_FIRMWARE" = bios ] || [ "$E2E_FILL_DISK" = 1 ]; then
     E2E_EXPECT_REFUSAL=1
 fi
+# 1: seed the "lived-in Bluefin" fixture (tests/lived-in.sh, #167 D3-D12)
+# before the migration and assert it after: a layered package (with a
+# reboot), a second administrator, rootless containers, NetworkManager
+# profiles, locale settings, /etc edits, dconf, a CUPS printer, SSH host
+# keys and Homebrew. composefs-migrate mode only.
+E2E_LIVED_IN="${E2E_LIVED_IN:-0}"
+if [ "$E2E_LIVED_IN" = "1" ] && [ "$E2E_MODE" != "composefs-migrate" ]; then
+    echo "ERROR: E2E_LIVED_IN=1 needs E2E_MODE=composefs-migrate"; exit 1
+fi
 if [ "$E2E_TPM_UNLOCK" = "1" ] && [ "$FILESYSTEM" != "anaconda-btrfs+crypt" ]; then
     echo "ERROR: E2E_TPM_UNLOCK=1 needs FILESYSTEM=anaconda-btrfs+crypt"; exit 1
 fi
@@ -3814,6 +3823,17 @@ else
     scp $SCP_OPTS target/debug/bootc-migrate root@localhost:/var/tmp/bootc-migrate
 fi
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # Before the harness fixture: seeding sets the hostname and makes
+    # realuser the first administrator, and the fixture below adds to both.
+    step "=== lived-in Bluefin: layering a package (#167 D4) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- layer" < "$SCRIPT_DIR/lived-in.sh"
+    reboot_vm_and_wait "layered-package reboot"
+    step "=== lived-in Bluefin: seeding (#167 D3-D12) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- seed" < "$SCRIPT_DIR/lived-in.sh"
+    scp $SCP_OPTS root@localhost:/var/lib/e2e-lived-in/expect ./lived-in.expect
+fi
+
 step "=== Injecting /etc fixtures (live, copied by migration) ==="
 ssh $SSH_OPTS root@localhost "E2E_PACKAGE_BASE='$E2E_PACKAGE_BASE' bash -s" <<'ETCFIX'
 set -e
@@ -4477,6 +4497,21 @@ else
 fi
 STAGED_CHECK
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # #167 D4: the plan named the layered package before the migration
+    # started. The preflight snapshot holds what the readiness report
+    # printed; the sentence itself is not pinned.
+    step "=== lived-in Bluefin: the plan named the layered package (#167 D4) ==="
+    LAYERED=$(sed -n 's/^layered_package=//p' lived-in.expect)
+    ssh $SSH_OPTS root@localhost "LAYERED='$LAYERED' bash -s" <<'PLANCHECK'
+set -euo pipefail
+snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
+jq -e --arg p "$LAYERED" '.local_package_changes.layered_packages | index($p)' "$snap" >/dev/null \
+    || { echo "FAIL: preflight did not name the layered package $LAYERED ($snap)"; jq .local_package_changes "$snap"; exit 1; }
+echo "OK: preflight named the layered package $LAYERED as not carried over"
+PLANCHECK
+fi
+
 step "=== Verifying migration artifacts before reboot ==="
 ssh $SSH_OPTS root@localhost bash <<'DIAG'
 set +e
@@ -4905,6 +4940,12 @@ if [ "$FLAT_SYS" != "flatpak-system-stub-com.example.SystemApp" ]; then
 fi
 echo "OK: Flatpak user + system installations preserved."
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    step "=== lived-in Bluefin: asserting the fixture (#167 D3-D12) ==="
+    scp $SCP_OPTS ./lived-in.expect root@localhost:/run/e2e-lived-in.expect
+    ssh $SSH_OPTS root@localhost "bash -s -- assert" < "$SCRIPT_DIR/lived-in.sh"
+fi
+
 # --- composefs as a migration SOURCE ---
 # Runs in every composefs cell, because every one of them ends here: booted
 # into composefs, which is precisely the state the tool used to refuse. It
@@ -5307,10 +5348,12 @@ if [ "$RPMOSTREE_CRUFT" -ne 0 ]; then
 fi
 echo "OK: no rpm-ostree unit references in /etc/systemd/."
 
-# 3. No Bluefin-specific BLS entries on ESP (bootc composefs only).
-BLUEFIN_ESP=$(ssh $SSH_OPTS root@localhost "find /boot/efi/loader/entries -name '*bluefin*' -o -name '*ostree*' 2>/dev/null | wc -l")
-if [ "$BLUEFIN_ESP" -ne 0 ]; then
-    echo "FAIL: $BLUEFIN_ESP Bluefin/OSTree BLS entries still on ESP"; exit 1
+# 3. Every BLS entry on the ESP boots composefs. Judge an entry by what it
+# boots, not by its file name: Dakota's os-release ID is bluefin-dakota, so
+# bootc names its own entries bootc_bluefin_dakota-*.conf (#167).
+BLUEFIN_ESP=$(ssh $SSH_OPTS root@localhost "for f in /boot/efi/loader/entries/*.conf; do [ -f \"\$f\" ] || continue; grep -q '^options.* composefs=' \"\$f\" || echo \"\$f\"; done")
+if [ -n "$BLUEFIN_ESP" ]; then
+    echo "FAIL: ESP BLS entries that do not boot composefs (Bluefin/OSTree left over): $BLUEFIN_ESP"; exit 1
 fi
 echo "OK: ESP loader entries are composefs-only."
 

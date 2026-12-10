@@ -82,6 +82,8 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   filesystem: anaconda-btrfs
+  # #167 D3-D12: the lived-in Bluefin fixture (tests/lived-in.sh).
+  lived_in: true
   disk_size: 60G
   allow_failure: true
 - name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2, #167 B3)"
@@ -91,6 +93,8 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   filesystem: anaconda-btrfs+crypt
+  # #167 D3-D12: the lived-in Bluefin fixture (tests/lived-in.sh).
+  lived_in: true
   disk_size: 60G
   allow_failure: true
 - name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2 + TPM2 unlock, #167 B4)"
