@@ -4196,6 +4196,9 @@ done
 
 MIGRATE_START=$SECONDS
 {
+    # errexit would end this subshell on a failed migration before the rc
+    # is written, and the refusal cells (#167) need that rc.
+    set +e
     ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
       | tee /tmp/e2e-migrate.log \
       | awk '{ print "[migrate] " $0; fflush() }'
