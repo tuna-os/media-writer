@@ -13,7 +13,7 @@ on:
       base:
         description: Base image the VM installs first
         required: false
-        default: ghcr.io/projectbluefin/bluefin:stable
+        default: ghcr.io/ublue-os/bluefin:stable
       target:
         description: Target image the migration/re-base moves to
         required: false

@@ -60,10 +60,13 @@ Also available via just: `just watch log="e2e-luks.log"`
 
 ## CI matrix
 
+The Bluefin sources are the `ghcr.io/ublue-os/bluefin*` images that users run (#167).
+
 | Scenario | Base | Target | Filesystem | Disk size |
 |----------|------|--------|------------|-----------|
 | btrfs + composefs | bluefin:stable | dakota:stable | btrfs | 60G |
 | ext4 + composefs | bluefin:lts | dakota:stable | ext4 | 60G |
+| Other Bluefin images (5 cells, non-gating, #167 A2-A7) | bluefin:gts, :latest, bluefin-dx:stable, bluefin-nvidia-open:stable, bluefin-dx-nvidia-open:stable | dakota:stable (NVIDIA images: dakota-nvidia:stable) | btrfs | 60G |
 | LUKS + xfs | bluefin:lts | dakota:stable | xfs+crypt | 60G |
 | LVM-on-LUKS + /var | bluefin:lts | dakota:stable | xfs+lvm+crypt | 60G |
 | Anaconda layout (`anaconda-btrfs`, non-gating) | ublue-os/bluefin:stable | dakota:stable | ESP + ext4 /boot + btrfs root/home/var subvolumes | 60G |
@@ -83,7 +86,7 @@ Also available via just: `just watch log="e2e-luks.log"`
 | Marlin → Utah (`E2E_MODE=composefs-to-ostree`, non-gating) | tunaOS marlin:gnome (composefs-native) | utah:testing (Fedora Hummingbird) | btrfs | 80G |
 | tunaOS desktop ring (`ostree-rebase`, `--de-migrate`, 4 cells, non-gating) | albacore:gnome, :niri, :cosmic, :xfce | the next desktop in the ring | btrfs | 40G |
 | package install: Fedora Cloud → fedora-bootc:43 (exploratory) | official Fedora Cloud | quay.io/fedora/fedora-bootc:43 | btrfs | 40G |
-| package install: Fedora Workstation → Bluefin (exploratory) | official Fedora Cloud + Workstation packages | ghcr.io/projectbluefin/bluefin:stable | btrfs + separate /boot | 60G |
+| package install: Fedora Workstation → Bluefin (exploratory) | official Fedora Cloud + Workstation packages | ghcr.io/ublue-os/bluefin:stable | btrfs + separate /boot | 60G |
 | package install: Ubuntu Cloud → fedora-bootc:43 (exploratory) | official Ubuntu Cloud | quay.io/fedora/fedora-bootc:43 | ext4 | 40G |
 
 Of the composefs migration cells, only the two `xfs*` cells exercise the

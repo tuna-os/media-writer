@@ -31,9 +31,12 @@ Rules of thumb:
 
 Current (the four **MVP gates for regressions, which must stay**, plus the M1 addition):
 
+The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts` (CentOS Stream 10), the images that users run (#167). Before 2026-12-10 the cells used `ghcr.io/projectbluefin/bluefin`, which was last built in September 2026.
+
 | Cell | Proves | Status |
 |---|---|---|
 | bluefin stable → dakota (btrfs) | new-gen host path: probe → delegation ladder → builder | active |
+| bluefin gts, latest, dx, nvidia-open and dx-nvidia-open → dakota (NVIDIA images → dakota-nvidia) | the other images Bluefin users run (#167 A2-A7). The NVIDIA cells boot with no GPU | added, non-gating |
 | bluefin LTS → dakota (ext4) | legacy fast path, ext4 fs-verity | active |
 | bluefin LTS → dakota (xfs+LUKS) | loopback store, passphrase injection | active |
 | bluefin LTS → dakota (xfs+LVM+LUKS, split /var) | worst-case storage stack | active |
