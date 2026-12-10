@@ -36,6 +36,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
   which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
 
+### Fixed (a second run, #167 E4)
+- On a system that already runs the target image, the image swap says that
+  there is nothing to do and how to get a newer build (`bootc upgrade`),
+  and exits with success. Before, a second run after the migration ended
+  with "no staged deployment found after bootc switch".
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs
