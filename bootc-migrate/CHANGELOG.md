@@ -24,6 +24,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (legacy BIOS, #167 C3)
+- The OSTree to composefs migration refuses a computer that starts with
+  legacy BIOS, before it changes anything. Before, it added a composefs
+  entry to the source's GRUB, which a composefs target such as Dakota never
+  updates, because it ships no GRUB. `--force` keeps the old behaviour. The
+  OSTree re-base (`bootc-rebase`) is not affected.
+
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
   (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash
