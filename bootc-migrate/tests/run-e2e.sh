@@ -1851,7 +1851,8 @@ if [ -n "$esp" ]; then
     if [ -z "$mnt" ]; then
         mnt=/run/e2e-esp; mkdir -p "$mnt"; mount -o ro "$esp" "$mnt"
     fi
-    (cd "$mnt" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum)
+    # OVMF rewrites NvVars (its NVRAM copy on the ESP) on every boot.
+    (cd "$mnt" && find . -type f ! -path ./NvVars -print0 | sort -z | xargs -0 -r sha256sum)
     [ "$mnt" = /run/e2e-esp ] && umount "$mnt"
 fi
 echo "## nvram"; efibootmgr 2>/dev/null | grep -v '^BootCurrent'
