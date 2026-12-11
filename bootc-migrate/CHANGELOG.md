@@ -41,6 +41,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   when mokutil is missing.
 - `rollback` no longer takes the target's own shim entry for the way back
   to the OSTree system.
+- The Secure Boot preflight now reads the firmware `db`. It looked for it
+  under the global variable GUID, where firmware never puts it, so it
+  reported "UEFI db unreadable" and checked no loader's signer.
 
 ### Fixed (containers after the migration, #167 D6)
 - On a target with SELinux disabled, such as Dakota, the first-boot repair
