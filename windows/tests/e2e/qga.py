@@ -319,8 +319,15 @@ def main():
     # guest command that ran and returned 1, so qga_call_retry refused to retry
     # it (#40 forbids replaying guest exit codes) and every caller read a dead
     # socket as a real, guest-side failure — the masquerade #220 is about.
+    # The socket wait (connect, sync and each reply) follows the caller's
+    # budget too. With it fixed at 60 s, a 300 s qga_call still failed at 60 s
+    # with "cannot open ... timed out" while the just-booted Win10 guest's
+    # agent was slow to answer the sync (run 48862698637).
+    socket_timeout = 60.0
+    if args.exec_timeout is not None and args.exec_timeout > socket_timeout:
+        socket_timeout = args.exec_timeout
     try:
-        agent = GuestAgent(args.socket)
+        agent = GuestAgent(args.socket, timeout=socket_timeout)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"QGA: cannot open {args.socket}: {error}", file=sys.stderr)
         return TRANSPORT_EXIT

@@ -20,11 +20,12 @@ qga = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qga)
 
 seen = []
+timeouts = []
 
 
 class FakeAgent:
-    def __init__(self, *_args, **_kwargs):
-        pass
+    def __init__(self, *_args, timeout=60.0, **_kwargs):
+        timeouts.append(timeout)
 
     def exec(self, path, args, exec_timeout=None):
         seen.append(exec_timeout)
@@ -40,9 +41,12 @@ def main():
                        (["qga.py", "--exec-timeout", "895", "powershell", "x"], 895.0),
                        (["qga.py", "--exec-timeout", "300", "exec", "/bin/sh", "-c", "true"], 300.0)):
         seen.clear()
+        timeouts.clear()
         sys.argv = argv
         code = qga.main()
         assert code == 0 and seen == [want], (argv, code, seen)
+        # The socket wait follows a budget above 60 s (run 48862698637).
+        assert timeouts == [max(60.0, want or 0)], (argv, timeouts)
 
     # qga_call passes the budget only when it is above 60 s.
     lib = HERE.parent / "e2e" / "lib" / "qga-transport.sh"

@@ -306,3 +306,42 @@ qga_read() {
     qga_call_retry read "$1" || return $?
 }
 
+
+
+# Wait until the guest agent answers promptly several times in a row.
+# A Windows 10 guest restored from the cached base answered the identity
+# probe and then stopped answering QGA for a minute or more, again and again,
+# for the first few minutes after boot (runs 48744462617, 48860901034,
+# 48862698637). Every guest call in that window raced a 60 s budget. This
+# gate waits that window out before the run's first side effects. It is
+# read-only (`$env:OS` through guest-exec, the same probe as identity) and
+# never fails the run: when the budget runs out it warns and the calls'
+# own budgets decide.
+qga_wait_settled() {
+    local budget="${1:-${WOOTC_E2E_SETTLE_TIMEOUT:-900}}"
+    local need="${WOOTC_E2E_SETTLE_PROMPT:-6}" slow="${WOOTC_E2E_SETTLE_SLOW_S:-5}"
+    local pause="${WOOTC_E2E_SETTLE_PAUSE_S:-10}"
+    local started deadline streak=0 stalls=0 t0 elapsed os
+    wootc_qga_valid_timeout "$budget" || return 2
+    started=$(date +%s)
+    deadline=$((started + budget))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        t0=$(date +%s)
+        # shellcheck disable=SC2016 # PowerShell variable, not shell.
+        os=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$env:OS' 2>/dev/null) || os=""
+        elapsed=$(( $(date +%s) - t0 ))
+        if [ "$(printf '%s' "$os" | tr -d '\r\n')" = Windows_NT ] && [ "$elapsed" -le "$slow" ]; then
+            streak=$((streak + 1))
+            if [ "$streak" -ge "$need" ]; then
+                info "Guest agent settled: $need prompt answers in a row after $(( $(date +%s) - started ))s ($stalls slow or missed)"
+                return 0
+            fi
+        else
+            streak=0
+            stalls=$((stalls + 1))
+        fi
+        if [ "$pause" -gt 0 ]; then sleep "$pause"; fi
+    done
+    warn "Guest agent still slow after ${budget}s ($stalls slow or missed answers); continuing on the calls' own budgets"
+    return 0
+}

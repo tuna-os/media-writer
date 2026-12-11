@@ -2786,6 +2786,7 @@ if qga_call settime >/dev/null 2>&1; then
 else
     warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
 fi
+qga_wait_settled
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
