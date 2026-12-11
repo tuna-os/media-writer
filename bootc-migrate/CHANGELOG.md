@@ -87,6 +87,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   `/boot` failed now and then ("btrfs: Unknown parameter 'fd'"), and the
   migration stopped before it changed anything.
 
+### Fixed (TPM2 unlock, #167 B4)
+- The readiness report and the TUI name a LUKS root that unlocks with a
+  TPM2 key slot when the migration switches to systemd-boot. Shim measures
+  itself into PCR 7 and systemd-boot does not, so the first boot asks for
+  the disk passphrase. The report gives the command that enrolls the TPM
+  again. The preflight snapshot records the devices under
+  `tpm2_unlocked_luks`.
+
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
   (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash

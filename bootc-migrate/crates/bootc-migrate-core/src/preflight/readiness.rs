@@ -195,6 +195,18 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
             "rpm-ostree change that the target image does not include; it will not carry over: {line}"
         ));
     }
+    // #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
+    // a TPM2 key slot bound to PCR 7 stops working after the switch.
+    if tpm2_slots_need_reenrolling(report) {
+        for dev in &report.tpm2_unlocked_luks {
+            issues.push(format!(
+                "The disk {dev} unlocks with the TPM today. The switch to systemd-boot \
+                 changes PCR 7, so the first boot asks for the disk passphrase. Then \
+                 enroll the TPM again: systemd-cryptenroll --wipe-slot=tpm2 \
+                 --tpm2-device=auto --tpm2-pcrs=7 {dev}"
+            ));
+        }
+    }
     if !container_storage_has_room(report.container_storage_free_bytes) {
         let free_gb = report.container_storage_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
         let min_gb = MIN_CONTAINER_STORAGE_BYTES as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -210,6 +222,16 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
         ));
     }
     issues
+}
+
+/// Whether the migration moves an OSTree host from shim + GRUB to
+/// systemd-boot, which changes PCR 7 for its TPM2 key slots.
+pub fn tpm2_slots_need_reenrolling(report: &PreflightReport) -> bool {
+    !report.tpm2_unlocked_luks.is_empty()
+        && report.booted_backend == Some(Backend::Ostree)
+        && report.is_uefi
+        && report.nvram_writable
+        && report.esp_ready_for_systemd_boot
 }
 
 /// Print the readiness summary and the bootloader plan.
@@ -344,6 +366,7 @@ mod tests {
             grub_tools_available: true,
             sysroot_was_ro: false,
             local_package_changes: Default::default(),
+            tpm2_unlocked_luks: Vec::new(),
         }
     }
 
@@ -596,6 +619,20 @@ mod tests {
         assert!(issues.iter().any(|i| i.contains("sl")), "{issues:?}");
         assert!(issues.iter().any(|i| i.contains("firefox")), "{issues:?}");
         // Named, not refused: the user decides.
+        assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
+    }
+
+    #[test]
+    fn a_tpm2_unlocked_disk_is_named_only_when_systemd_boot_takes_over() {
+        let mut r = healthy();
+        r.tpm2_unlocked_luks = vec!["/dev/vda3".into()];
+        let issues = readiness_issues(&r);
+        assert!(issues.iter().any(|i| i.contains("/dev/vda3")), "{issues:?}");
+        // Staying on GRUB (no room for systemd-boot on the ESP): PCR 7 stays.
+        r.esp_ready_for_systemd_boot = false;
+        assert!(!readiness_issues(&r).iter().any(|i| i.contains("/dev/vda3")));
+        // Named, not refused.
+        r.esp_ready_for_systemd_boot = true;
         assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
     }
 }

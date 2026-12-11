@@ -210,6 +210,16 @@ impl PreflightTuiState {
             checks.push((format!("Not carried over: {line}"), Readiness::Tight));
         }
 
+        // #167 B4: a TPM2 key slot that the switch to systemd-boot invalidates.
+        if bootc_migrate_core::preflight::readiness::tpm2_slots_need_reenrolling(report) {
+            for dev in &report.tpm2_unlocked_luks {
+                checks.push((
+                    format!("TPM unlock of {dev} needs enrolling again after the first boot"),
+                    Readiness::Tight,
+                ));
+            }
+        }
+
         // Overall
         let overall = if checks.iter().any(|(_, r)| *r == Readiness::Fail) {
             Readiness::Fail
