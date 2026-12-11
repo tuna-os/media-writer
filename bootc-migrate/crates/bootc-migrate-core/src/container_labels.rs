@@ -12,7 +12,10 @@
 //! - podman's database, `db.sql` (SQLite): `ContainerConfig.JSON` has
 //!   `MountLabel` and `ProcessLabel`;
 //! - containers/storage's `<driver>-containers/containers.json`: each
-//!   record's `flags` has `MountLabel` and `ProcessLabel`.
+//!   record's `flags` has `MountLabel` and `ProcessLabel`;
+//! - containers/storage's `<driver>-layers/layers.json` (and
+//!   `volatile-layers.json`): each container's read-write layer has a
+//!   `mountlabel`, which the overlay mount passes as `context=`.
 //!
 //! Only a host with SELinux disabled is changed; with SELinux enabled the
 //! labels are right. The older BoltDB database (`bolt_state.db`) is reported,
@@ -26,6 +29,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const LABEL_KEYS: [&str; 2] = ["MountLabel", "ProcessLabel"];
+
+/// Clears the labels in one storage JSON file: the new text and how many
+/// records changed, or `None` when nothing changed.
+type ClearFn = fn(&str) -> Option<(String, usize)>;
 
 /// One podman container storage and who owns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +107,27 @@ pub fn clear_storage_labels(json: &str) -> Option<(String, usize)> {
     (changed > 0).then(|| (value.to_string(), changed))
 }
 
+/// A `layers.json` with `mountlabel` removed from every record, and how many
+/// records changed; `None` when nothing changed.
+pub fn clear_layer_labels(json: &str) -> Option<(String, usize)> {
+    let mut value: Value = serde_json::from_str(json).ok()?;
+    let mut changed = 0;
+    for record in value.as_array_mut()? {
+        let Some(obj) = record.as_object_mut() else {
+            continue;
+        };
+        if obj
+            .get("mountlabel")
+            .and_then(Value::as_str)
+            .is_some_and(|label| !label.is_empty())
+        {
+            obj.remove("mountlabel");
+            changed += 1;
+        }
+    }
+    (changed > 0).then(|| (value.to_string(), changed))
+}
+
 /// What one storage needed and what was done.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StorageOutcome {
@@ -107,13 +135,15 @@ pub struct StorageOutcome {
     pub db_containers: usize,
     /// Containers whose storage record had labels.
     pub storage_containers: usize,
+    /// Layers whose storage record had a mount label.
+    pub storage_layers: usize,
     /// A BoltDB database that was not changed.
     pub bolt_db: Option<PathBuf>,
 }
 
 impl StorageOutcome {
     pub fn changed(&self) -> bool {
-        self.db_containers + self.storage_containers > 0
+        self.db_containers + self.storage_containers + self.storage_layers > 0
     }
 }
 
@@ -136,18 +166,28 @@ pub fn clear_storage(storage: &ContainerStorage, dry_run: bool) -> Result<Storag
         return Ok(outcome);
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().ends_with("-containers") {
-            continue;
-        }
-        let path = entry.path().join("containers.json");
-        let Ok(text) = fs::read_to_string(&path) else {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let (files, clear): (&[&str], ClearFn) = if name.ends_with("-containers") {
+            (&["containers.json"], clear_storage_labels)
+        } else if name.ends_with("-layers") {
+            (&["layers.json", "volatile-layers.json"], clear_layer_labels)
+        } else {
             continue;
         };
-        if let Some((new, count)) = clear_storage_labels(&text) {
-            outcome.storage_containers += count;
-            if !dry_run {
-                replace_keeping_owner(&path, new.as_bytes())?;
+        for file in files {
+            let path = entry.path().join(file);
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Some((new, count)) = clear(&text) {
+                if name.ends_with("-layers") {
+                    outcome.storage_layers += count;
+                } else {
+                    outcome.storage_containers += count;
+                }
+                if !dry_run {
+                    replace_keeping_owner(&path, new.as_bytes())?;
+                }
             }
         }
     }
@@ -286,11 +326,28 @@ mod tests {
     }
 
     #[test]
+    fn layer_mount_labels_are_removed() {
+        let json = r#"[{"id":"rw","mountlabel":"system_u:object_r:container_file_t:s0:c1,c2","parent":"x"},{"id":"ro"}]"#;
+        let (out, count) = clear_layer_labels(json).unwrap();
+        assert_eq!(count, 1);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert!(v[0].get("mountlabel").is_none());
+        assert_eq!(v[0]["parent"], "x");
+        assert!(clear_layer_labels(r#"[{"id":"ro"}]"#).is_none());
+    }
+
+    #[test]
     fn clears_a_real_database_and_storage_file_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let graphroot = root.join("var/home/u/.local/share/containers/storage");
         fs::create_dir_all(graphroot.join("overlay-containers")).unwrap();
+        fs::create_dir_all(graphroot.join("overlay-layers")).unwrap();
+        fs::write(
+            graphroot.join("overlay-layers/layers.json"),
+            r#"[{"id":"rw","mountlabel":"m"},{"id":"ro"}]"#,
+        )
+        .unwrap();
         fs::create_dir_all(root.join("var/lib/containers/storage")).unwrap();
         let conn = rusqlite::Connection::open(graphroot.join("db.sql")).unwrap();
         conn.execute_batch(
@@ -340,6 +397,9 @@ mod tests {
             .unwrap();
         assert_eq!(kind, "blob", "the BLOB row stays a BLOB");
         assert!(!String::from_utf8(blob).unwrap().contains("MountLabel"));
+        assert_eq!(done.storage_layers, 1);
+        let layers = fs::read_to_string(graphroot.join("overlay-layers/layers.json")).unwrap();
+        assert!(!layers.contains("mountlabel"), "{layers}");
         let storage =
             fs::read_to_string(graphroot.join("overlay-containers/containers.json")).unwrap();
         assert!(!storage.contains("MountLabel"), "{storage}");

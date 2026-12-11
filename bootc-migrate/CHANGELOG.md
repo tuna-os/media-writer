@@ -29,9 +29,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   clears the SELinux labels that podman containers kept from an SELinux
   source such as Bluefin. Before, every carried container and distrobox
   failed to start ("failed to mount shm tmpfs: invalid argument"). The new
-  repair class is `container-labels`. It changes podman's `db.sql` and
-  containers/storage's `containers.json` for the system storage and each
-  user's storage. A BoltDB podman database is reported, not changed.
+  repair class is `container-labels`. It changes podman's `db.sql`, and
+  containers/storage's `containers.json` and `layers.json`, for the system
+  storage and each user's storage. A BoltDB podman database is reported, not changed.
 
 ### Fixed (a run after a power cut, #167 E3)
 - The free-space check counts the target data that an interrupted run left

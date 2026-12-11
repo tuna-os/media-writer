@@ -1216,11 +1216,12 @@ impl FirstbootRun<'_> {
                     if outcome.changed() {
                         changed += 1;
                         actions.push(format!(
-                            "{}{}: cleared the labels of {} podman and {} storage container record(s)",
+                            "{}{}: cleared the labels of {} podman and {} storage container record(s) and {} layer(s)",
                             if self.dry_run { "would clear, " } else { "" },
                             storage.graphroot.display(),
                             outcome.db_containers,
-                            outcome.storage_containers
+                            outcome.storage_containers,
+                            outcome.storage_layers
                         ));
                     }
                 }
