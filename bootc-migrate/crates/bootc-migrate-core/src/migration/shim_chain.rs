@@ -233,11 +233,14 @@ and Enter.
 
 The computer then starts {name}.
 
-If you miss the screen or choose "Continue boot", nothing breaks: the
-computer starts the old system. The screen comes back on the next restart,
-up to {REQUEUE_LIMIT} times. Restart and follow the steps above. You can also
-choose "Enroll key from disk" on that screen and pick the file
-EFI/{dir}/{cert}, then continue from step 2.
+If you miss the screen or choose "Continue boot", nothing breaks. An
+ERROR box says "Verification failed: (0x1A) Security Violation", and the
+blue screen may show again without "Enroll MOK". Press Enter on each of
+them, and the computer starts the old system. The screen with "Enroll MOK"
+comes back on the next restart, up to {REQUEUE_LIMIT} times. Restart and
+follow the steps above. You can also choose "Enroll key from disk" on the
+blue screen and pick the file EFI/{dir}/{cert},
+then continue from step 2.
 "#
     )
 }
@@ -424,6 +427,7 @@ mod tests {
             "Reboot",
             "EFI/dakota/dakota-secure-boot.der",
             "up to 3 times",
+            "Verification failed: (0x1A) Security Violation",
         ] {
             assert!(guide.contains(needle), "{needle} missing:\n{guide}");
         }
