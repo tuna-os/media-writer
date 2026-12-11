@@ -830,7 +830,7 @@ if [ "$E2E_FIRMWARE" = secureboot ] && [ "${E2E_SECBOOT_PROBE:-1}" = 1 ]; then
     probe_variant() {
         local name="$1"; shift
         cp "$OVMF_VARS_TEMPLATE" "$PROBE_DIR/$name.vars"
-        timeout 40 "$@" \
+        timeout 30 "$@" \
             -global "driver=cfi.pflash01,property=secure,value=on" \
             -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH" \
             -drive "if=pflash,format=raw,unit=1,file=$PROBE_DIR/$name.vars" \
@@ -842,15 +842,12 @@ if [ "$E2E_FIRMWARE" = secureboot ] && [ "${E2E_SECBOOT_PROBE:-1}" = 1 ]; then
             tail -c 400 "$PROBE_DIR/$name.log" | perl -pe 's/\e\[[0-9;?]*[A-Za-z]//g' | tr -cd '[:print:]\n' | tail -n 5 | sed 's/^/    /'
         fi
     }
+    # shellcheck disable=SC2054
     base_m=(-machine q35,smm=on,accel=kvm -global ICH9-LPC.disable_s3=1)
-    probe_variant host-qemu-plain qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -nographic "${base_m[@]}"
-    probe_variant ctr-plain "${PODMAN_QEMU[@]}" -enable-kvm -cpu host -m 4096 -nographic "${base_m[@]}"
-    probe_variant ctr-nodefaults "${PODMAN_QEMU[@]}" -nodefaults -vga virtio -display none -serial stdio -enable-kvm -cpu host -m 4096 "${base_m[@]}"
-    probe_variant ctr-6g-smp4 "${PODMAN_QEMU[@]}" -enable-kvm -cpu host -m 6G -smp 4 -nographic "${base_m[@]}"
-    probe_variant ctr-1cpu "${PODMAN_QEMU[@]}" -enable-kvm -cpu host -m 4096 -smp 1 -nographic "${base_m[@]}"
-    probe_variant ctr-hv "${PODMAN_QEMU[@]}" -enable-kvm -cpu host,kvm=on,l3-cache=on,+hypervisor,migratable=no,-vmx,+invtsc,arch_capabilities=off,hv_passthrough,-hv-avic,-hv-evmcs -m 4096 -nographic "${base_m[@]}"
-    probe_variant ctr-dockur "${PODMAN_QEMU[@]}" -nodefaults -cpu host,kvm=on,l3-cache=on,+hypervisor,migratable=no,-vmx,+invtsc,arch_capabilities=off,hv_passthrough,-hv-avic,-hv-evmcs -smp 4,sockets=1,dies=1,cores=4,threads=1 -m 6G -machine type=q35,smm=on,graphics=off,vmport=off,dump-guest-core=off,hpet=off,accel=kvm -enable-kvm -global kvm-pit.lost_tick_policy=discard -vga virtio -display none -serial stdio -global ICH9-LPC.disable_s3=1 -global ICH9-LPC.disable_s4=1
-    probe_variant ctr-q35-nosmm "${PODMAN_QEMU[@]}" -enable-kvm -cpu host -m 4096 -nographic -machine q35,smm=off,accel=kvm
+    probe_variant host-smp2 qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic "${base_m[@]}"
+    cp "$OVMF_VARS_TEMPLATE" "$PROBE_DIR/padded.vars"
+    truncate -s "$(stat -c %s "$OVMF_PATH")" "$PROBE_DIR/padded.vars"
+    OVMF_VARS_TEMPLATE="$PROBE_DIR/padded.vars" probe_variant host-smp2-padded-vars qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic "${base_m[@]}"
 fi
 echo "Using UEFI firmware:   $OVMF_PATH (E2E_FIRMWARE=$E2E_FIRMWARE)"
 echo "Using UEFI VARS:       $OVMF_VARS_TEMPLATE"
@@ -1739,8 +1736,13 @@ if [ "$SKIP_SETUP" = false ] || [ ! -f "$OVMF_VARS" ]; then
     chmod u+w "$OVMF_VARS"
     # OVMF expects VARS to match the pflash region size; the template may be
     # smaller than the runtime size (e.g. 528 KB header vs 4 MB pflash). Pad.
-    CODE_SIZE=$(stat -c %s "$OVMF_PATH")
-    truncate -s "$CODE_SIZE" "$OVMF_VARS"
+    # Not for Secure Boot (#167 C2): the SMM build's 4M CODE+VARS pair
+    # fills the 4 MiB flash region as it is, and padded VARS moved the
+    # variable store out from under the SMM variable driver.
+    if [ "$E2E_FIRMWARE" != secureboot ]; then
+        CODE_SIZE=$(stat -c %s "$OVMF_PATH")
+        truncate -s "$CODE_SIZE" "$OVMF_VARS"
+    fi
 fi
 
 # For tpm2-luks the encrypted root's unlock key is sealed to a TPM2 device, so
@@ -1893,7 +1895,7 @@ case "$E2E_FIRMWARE" in
     bios) FIRMWARE_ARGS=(-machine q35) ;;
 esac
 QEMU_CMD=(qemu-system-x86_64)
-if [ "$E2E_FIRMWARE" = secureboot ]; then
+if [ "$E2E_FIRMWARE" = secureboot ] && [ "${E2E_SECBOOT_QEMU:-host}" = container ]; then
     # Host network: hostfwd binds the SSH port on the runner. The workspace
     # (disk, firmware) and /tmp (swtpm socket) keep their paths inside.
     QEMU_CMD=(sudo podman run --rm -i --network host --device /dev/kvm
