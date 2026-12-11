@@ -136,6 +136,16 @@ MATRIX_WF="$ROOT/../.github/workflows/windows-e2e-matrix.yml"
     grep -q 'wootc.fault=deploy-failure' "$SETUP_WOOTC"
 }
 
+@test "a fault-injected deployer exit reaches the recovery checks, not the watchdog verdict" {
+    # deploy-failure exits the deployer and the box resets, exactly like a
+    # real failure; run 48875893578 took the watchdog verdict instead.
+    fault=$(grep -n "grep -q 'Simulated fault injected'" "$RUN_E2E" | head -1 | cut -d: -f1)
+    watchdog=$(grep -n 'Deployer did NOT complete: kernel reboot with no verification summary' "$RUN_E2E" | cut -d: -f1)
+    [ -n "$fault" ] && [ -n "$watchdog" ] && [ "$fault" -lt "$watchdog" ]
+    grep -q 'Simulated fault injected: deploy-failure' "$DEPLOY_SH"
+    [ "$(grep -c '^ *finish_expected_deploy_fault$' "$RUN_E2E")" -eq 2 ]
+}
+
 @test "recovery_check keeps evidence and records a failure on every early exit" {
     body=$(awk '/^recovery_check\(\) \{/,/^\}/' "$RUN_E2E")
     [ "$(printf '%s\n' "$body" | grep -c 'recovery_evidence')" -ge 3 ]
