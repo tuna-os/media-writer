@@ -24,6 +24,15 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (containers after the migration, #167 D6)
+- On a target with SELinux disabled, such as Dakota, the first-boot repair
+  clears the SELinux labels that podman containers kept from an SELinux
+  source such as Bluefin. Before, every carried container and distrobox
+  failed to start ("failed to mount shm tmpfs: invalid argument"). The new
+  repair class is `container-labels`. It changes podman's `db.sql`, and
+  containers/storage's `containers.json` and `layers.json`, for the system
+  storage and each user's storage. A BoltDB podman database is reported, not changed.
+
 ### Fixed (btrfs on LUKS, #167 B3/B4)
 - On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4
   loopback image, as it does on XFS. A store written on btrfs on LUKS failed
