@@ -5330,9 +5330,14 @@ wait_for_ssh_with_msg() {
 # awk: strip all non-digits from Boot####* → bare hex number (0007, 0008).
 # With Secure Boot on (#167 C2) the migrated system starts through Dakota's
 # own shim (\EFI\dakota\shimx64.efi), not through "Linux Boot Manager".
-NVRAM_NOW=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null")
-FEDORA_BOOTNUM=$(echo "$NVRAM_NOW" | grep -i 'fedora.shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1)
-SDBOOT_BOOTNUM=$(echo "$NVRAM_NOW" | grep -iE 'Linux Boot Manager|dakota.shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1)
+NVRAM_NOW=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null" || true)
+# The source's shim is any shim but Dakota's: \EFI\fedora on Bluefin,
+# \EFI\centos on Bluefin LTS. (Under errexit and pipefail, a grep that
+# matches nothing must not end the run: run 48780914772.)
+FEDORA_BOOTNUM=$(echo "$NVRAM_NOW" | grep -i 'shimx64\.efi' | grep -vi 'dakota.shimx64' \
+    | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1 || true)
+SDBOOT_BOOTNUM=$(echo "$NVRAM_NOW" | grep -iE 'Linux Boot Manager|dakota.shimx64\.efi' \
+    | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1 || true)
 if [ -z "$FEDORA_BOOTNUM" ] || [ -z "$SDBOOT_BOOTNUM" ]; then
     echo "FAIL: could not locate shim ($FEDORA_BOOTNUM) or Linux Boot Manager ($SDBOOT_BOOTNUM) in efibootmgr"
     ssh $SSH_OPTS root@localhost "efibootmgr -v" >&2
