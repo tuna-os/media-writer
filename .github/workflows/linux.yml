@@ -29,6 +29,11 @@ on:
       - brand/**
       - .github/workflows/linux.yml
   workflow_dispatch:
+    inputs:
+      gui_migrate:
+        description: Also run the gui-migrate cell (the app moves a Utah VM to Ohio)
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -157,3 +162,61 @@ jobs:
           name: media-writer-linux-screenshots-${{ matrix.arch }}
           path: screenshots/
           if-no-files-found: warn
+
+  # The app moves a real computer: a VM booted from Utah (OSTree, btrfs on
+  # LUKS) installs this run's x86_64 bundle, and the app, driven like a
+  # person on a headless GNOME Shell, moves it to Ohio and restarts it. The
+  # cell is bootc-migrate's E2E harness in mode gui-migrate (see
+  # bootc-migrate/tests/app-gui-migrate-driver.py). It takes about an hour
+  # of a KVM runner, so it runs only when the move path of the app or the
+  # cell itself changed, or on request.
+  gui-migrate-paths:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          paths='^(linux/tunaos_media_writer/(migrate|migrate_controller|host|helper|window|app|strings)\.py|linux/org\.tunaos\.MediaWriter\.yml|catalog/catalog\.json|bootc-migrate/tests/(app-gui-migrate-driver\.py|run-e2e\.sh|e2e-health\.sh)|\.github/workflows/(linux|bootc-migrate-e2e-single)\.yml)$'
+          if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            changed=$(git ls-tree -r --name-only "$HEAD")
+          else
+            changed=$(git diff --name-only --no-renames "$BASE" "$HEAD")
+          fi
+          if grep -E "$paths" <<<"$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change to the move path of the app; gui-migrate skipped."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  gui-migrate:
+    name: gui-migrate (utah -> ohio)
+    needs: [flatpak, gui-migrate-paths]
+    if: >-
+      !cancelled() && needs.flatpak.result == 'success' &&
+      (needs.gui-migrate-paths.outputs.run == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.gui_migrate))
+    permissions:
+      contents: read
+      actions: read  # downloads this run's bundle
+    uses: $/.github/workflows/bootc-migrate-e2e-single.yml
+    with:
+      # The e2e-scenarios.yml cell "utah -> ohio", driven through the app.
+      base: ghcr.io/projectbluefin/utah:testing
+      target: ghcr.io/tuna-os/ohio:stable
+      filesystem: btrfs+crypt
+      disk_size: 60G
+      mode: gui-migrate
+      expect_dm: gdm
+      app_flatpak_run: ${{ format('{0}', github.run_id) }}

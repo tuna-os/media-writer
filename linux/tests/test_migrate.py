@@ -200,11 +200,16 @@ def test_run_stage_follows_both_routes_markers():
         "[deploy] bootc install to-existing-root",
         "[phase4] pruned 2 dangling /etc symlink(s)",
         "[phase5] Rebuilding composefs initrd with x support...",
-        "Bootloader: systemd-boot",
+        "=== Phase 5: Setting Up Bootloader ===",
         "[boot-txn] none",
         "something else",
     )] == [0, 1, 1, 2, 2, 3, 3, None, None]
     assert RUN_STAGE_COUNT == len(strings.MIGRATE_STAGES)
+
+
+def test_run_stage_ignores_the_readiness_report():
+    # Printed by the preflight, before the import and the download.
+    assert run_stage("Bootloader: Will migrate to systemd-boot (ESP ready, NVRAM writable).") is None
 
 
 def test_flow_confirmation_must_match():

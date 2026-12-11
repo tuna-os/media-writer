@@ -107,16 +107,19 @@ def classify_failure(error: str) -> Failure:
 
 # The stages of a running move (strings.MIGRATE_STAGES), and the output
 # lines of bootc-rebase that start each one. Its routes print different
-# markers: `[phaseN]` / `=== Phase N` (composefs), `[pull]` / `[deploy]` /
-# `Bootloader:` (ostree), and `=== Step N/8 · …` (the alongside install of
-# a package host).
+# markers: `[phaseN]` / `=== Phase N` (composefs), `[pull]` / `[deploy]`
+# (ostree), and `=== Step N/8 · …` (the alongside install of a package
+# host). A line that starts with "Bootloader:" is not one: the readiness
+# report prints it before anything else ("Bootloader: Will migrate to
+# systemd-boot"), and it put Utah -> Ohio on the last stage during the
+# whole download.
 _RUN_STAGE_MARKERS = (
     re.compile(r"^Route:|=== Phase 0|\[preflight\]|^phase \d+/\d+: preflight|=== Step 1/", re.IGNORECASE),
     re.compile(r"^Pulling|=== Pull:|=== Phase [12]\b|\[phase[12]\]|\[pull\]|^phase \d+/\d+: (import|pull)"
                r"|=== Step 2/", re.IGNORECASE),
     re.compile(r"\[deploy\]|=== Phase [34]\b|\[phase[34]\]|/etc: 3-way merge|^phase \d+/\d+: deploy"
                r"|=== Step [3-7]/", re.IGNORECASE),
-    re.compile(r"\[phase5\]|^Bootloader:|^phase \d+/\d+: bootloader|=== Step 8/", re.IGNORECASE),
+    re.compile(r"\[phase5\]|=== Phase 5\b|^phase \d+/\d+: bootloader|=== Step 8/", re.IGNORECASE),
 )
 RUN_STAGE_COUNT = len(_RUN_STAGE_MARKERS)
 

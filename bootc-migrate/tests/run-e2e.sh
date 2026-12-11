@@ -31,6 +31,13 @@ FILESYSTEM="${FILESYSTEM:-btrfs}"
 # tests/tui-e2e-driver.py on the VM, and every downstream assertion of the
 # default mode runs unchanged — this is the cell that proves the
 # terminal event loops CI could previously only compile (ROADMAP M5).
+# "gui-migrate" is the same pipeline driven through the Linux app, the way a
+# person uses it: the Flatpak bundle E2E_APP_FLATPAK is installed on the
+# guest, and tests/app-gui-migrate-driver.py runs it as realuser on a
+# headless GNOME Shell. The app probes, checks, and runs `pkexec
+# bootc-rebase rebase --target-image TARGET` itself, and its "Restart now"
+# button does the reboot. Every downstream assertion of the default mode
+# then runs unchanged.
 # "composefs-to-ostree" (#260) installs the BASE image composefs-native,
 # then runs bootc-rebase --target-backend ostree: the target's own bootc
 # builds an OSTree deployment beside the composefs root (`bootc install
@@ -480,6 +487,173 @@ app_way_back() {
             kill \$broadway 2>/dev/null
             exit \$status"' \
         2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
+}
+
+# gui-migrate: install the app and let a desktop user run it. That user is
+# mwuser, not realuser: GNOME Shell writes its user's dconf database, and
+# realuser's home holds the fixtures that the migration must keep as they
+# are (run 47428792597 changed realuser's dconf). The polkit rule stands in for the person at the keyboard: GNOME Shell's password dialog
+# needs a seat session, and the driver's session has none. It allows only
+# what the app asks for: `pkexec bootc` (the probe on a booted bootc
+# system), `pkexec .../libexec/bootc-rebase` (the move) and a reboot, which
+# logind allows an active local session without a password.
+gui_migrate_setup() {
+    [ -f "${E2E_APP_FLATPAK:-}" ] || { echo "FAIL: gui-migrate needs E2E_APP_FLATPAK (the app bundle)"; exit 1; }
+    step "=== gui-migrate: installing the app bundle ($(sha256sum "$E2E_APP_FLATPAK" | cut -c1-12)) ==="
+    ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
+    ssh $SSH_OPTS root@localhost \
+        "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo \
+         && flatpak install --system -y --noninteractive /var/tmp/app.flatpak && flatpak info org.tunaos.MediaWriter" 2>&1 \
+        | tail -12 | sed 's/^/  [app] /'
+    ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null" \
+        || { echo "FAIL: the app bundle did not install"; exit 1; }
+    scp $SCP_OPTS "$SCRIPT_DIR/app-gui-migrate-driver.py" root@localhost:/var/tmp/app-gui-migrate-driver.py
+    ssh $SSH_OPTS root@localhost bash <<'GUISETUP'
+set -e
+cat > /etc/polkit-1/rules.d/49-e2e-media-writer.rules <<'RULES'
+polkit.addRule(function(action, subject) {
+    if (subject.user != "mwuser")
+        return polkit.Result.NOT_HANDLED;
+    if (action.id == "org.freedesktop.policykit.exec") {
+        var program = action.lookup("program") || "";
+        if (program == "/usr/bin/bootc" || /^\/var\/lib\/flatpak\/app\/org\.tunaos\.MediaWriter\/.*\/files\/libexec\/bootc-rebase$/.test(program))
+            return polkit.Result.YES;
+    }
+    if (action.id == "org.freedesktop.login1.reboot" ||
+        action.id == "org.freedesktop.login1.reboot-multiple-sessions")
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});
+RULES
+chmod 644 /etc/polkit-1/rules.d/49-e2e-media-writer.rules
+systemctl try-restart polkit.service
+id mwuser >/dev/null 2>&1 || useradd -m -U mwuser
+home=$(getent passwd mwuser | cut -d: -f6)
+install -d -m 700 -o mwuser -g mwuser "$home/.ssh"
+install -m 600 -o mwuser -g mwuser /root/.ssh/authorized_keys "$home/.ssh/authorized_keys"
+rm -rf /var/tmp/gui-shots /var/tmp/gui-restart-now
+install -d -m 755 -o mwuser -g mwuser /var/tmp/gui-shots
+GUISETUP
+    ssh $SSH_OPTS mwuser@localhost "id -un" >/dev/null \
+        || { echo "FAIL: mwuser cannot log in over SSH"; exit 1; }
+}
+
+# Copy the screenshots, the screen text and the logs of the app run out of
+# the guest. Best-effort, as fetch_tui_artifacts.
+fetch_gui_artifacts() {
+    step "=== gui-migrate: fetching screenshots and logs from VM ==="
+    mkdir -p "$WORKSPACE_DIR/app-gui-shots"
+    scp $SCP_OPTS -r 'root@localhost:/var/tmp/gui-shots/*' "$WORKSPACE_DIR/app-gui-shots/" 2>/dev/null || true
+    scp $SCP_OPTS root@localhost:/var/log/bootc-rebase.log "$WORKSPACE_DIR/app-gui-shots/" 2>/dev/null || true
+    ssh $SSH_OPTS root@localhost "journalctl -b --no-pager -t pkexec -t polkitd" \
+        > "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" 2>/dev/null || true
+    [ -f "$WORKSPACE_DIR/gui-driver.log" ] && cp "$WORKSPACE_DIR/gui-driver.log" "$WORKSPACE_DIR/app-gui-shots/"
+    # The harness runs as root; the upload step does not.
+    chmod -R a+rX "$WORKSPACE_DIR/app-gui-shots"
+    ls -la "$WORKSPACE_DIR/app-gui-shots" 2>/dev/null || true
+}
+
+# Run the driver as mwuser in the background and wait until the app shows
+# "Restart to finish" or fails. The driver then waits for
+# /var/tmp/gui-restart-now before it activates "Restart now".
+gui_migrate_run() {
+    step "=== gui-migrate: driving the app (mwuser, headless GNOME Shell) ==="
+    : > "$WORKSPACE_DIR/gui-driver.log"
+    # gui-driver.log keeps everything; the job log shows the driver's own lines.
+    ssh $SSH_OPTS -o ServerAliveInterval=15 mwuser@localhost \
+        "export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; python3 -X faulthandler /var/tmp/app-gui-migrate-driver.py --target-image '$VM_TARGET_IMAGE' --out /var/tmp/gui-shots --restart-gate /var/tmp/gui-restart-now; echo \"DRIVER_EXIT=\$?\"" \
+        2>&1 | tee -a "$WORKSPACE_DIR/gui-driver.log" \
+        | grep --line-buffered -E '^(STEP|RESULT|DRIVER_EXIT|Traceback|Fatal|  File|[A-Za-z.]*Error)' \
+        | sed -u 's/^/[app-gui] /' &
+    GUI_DRIVER_PID=$!
+    local start=$SECONDS state=""
+    while [ $((SECONDS - start)) -le 6000 ]; do
+        state=$(ssh $SSH_OPTS root@localhost "cat /var/tmp/gui-shots/state 2>/dev/null" || true)
+        [ -n "$state" ] && break
+        if ! kill -0 "$GUI_DRIVER_PID" 2>/dev/null; then
+            state="failed: the driver exited without a result"
+            break
+        fi
+        if [ $(( (SECONDS - start) % 120 )) -lt 10 ]; then
+            printf '\033[2;36m[e2e %s]\033[0m still driving the app (%ds elapsed)\n' "$(date +%H:%M:%S)" "$((SECONDS - start))"
+        fi
+        sleep 10
+    done
+    step "gui-migrate: the app run ended after $((SECONDS - start))s: ${state:-no result}"
+    fetch_gui_artifacts
+    if [ "$state" != "done" ]; then
+        echo "FAIL: the app did not finish the move: ${state:-timed out}"
+        echo "--- driver output (last 40 lines) ---"; tail -40 "$WORKSPACE_DIR/gui-driver.log"
+        for f in gnome-shell.log app.log; do
+            echo "--- $f (last 30 lines) ---"; tail -30 "$WORKSPACE_DIR/app-gui-shots/$f" 2>/dev/null
+        done
+        ssh $SSH_OPTS root@localhost "tail -40 /var/log/bootc-rebase.log" 2>/dev/null | sed 's/^/  [bootc-rebase.log] /' || true
+        exit 1
+    fi
+    # The move must be the real command line, run by pkexec for mwuser.
+    local cmd="libexec/bootc-rebase rebase --target-image $VM_TARGET_IMAGE"
+    if grep -qF "COMMAND=/var/lib/flatpak/app/org.tunaos.MediaWriter/" "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" \
+        && grep -q "mwuser: Executing command .*/files/$cmd\]\$" \
+            "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt"; then
+        echo "OK: pkexec ran the bundled bootc-rebase for mwuser:"
+        grep "COMMAND=.*bootc-rebase rebase" "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt" | sed 's/^/  /'
+    else
+        echo "FAIL: no pkexec record of '$cmd' for mwuser"
+        cat "$WORKSPACE_DIR/app-gui-shots/pkexec-journal.txt"
+        exit 1
+    fi
+    # The tool's own log, for the checks that read the migration output.
+    cp "$WORKSPACE_DIR/app-gui-shots/bootc-rebase.log" /tmp/e2e-migrate.log 2>/dev/null || : > /tmp/e2e-migrate.log
+    MIGRATE_RC=0
+}
+
+# "Restart now": open the gate, then wait for the guest to go down and the
+# driver's SSH session with it.
+gui_migrate_restart() {
+    step "=== gui-migrate: pressing \"Restart now\" in the app ==="
+    ssh $SSH_OPTS root@localhost "touch /var/tmp/gui-restart-now"
+    local start=$SECONDS
+    while kill -0 "$GUI_DRIVER_PID" 2>/dev/null && [ $((SECONDS - start)) -le 180 ]; do
+        sleep 2
+    done
+    if kill -0 "$GUI_DRIVER_PID" 2>/dev/null; then
+        echo "FAIL: the guest did not restart within 180s of \"Restart now\""
+        tail -5 "$WORKSPACE_DIR/gui-driver.log"
+        exit 1
+    fi
+    if grep -q '^RESULT fail' "$WORKSPACE_DIR/gui-driver.log"; then
+        echo "FAIL: $(grep '^RESULT fail' "$WORKSPACE_DIR/gui-driver.log")"
+        exit 1
+    fi
+    echo "OK: the guest went down $((SECONDS - start))s after \"Restart now\"."
+}
+
+# After the reboot: the image the app chose is booted, the display manager
+# reached its greeter, and the system the app replaced is still a boot entry.
+gui_migrate_assert_booted() {
+    step "=== gui-migrate: the booted system is the one the app chose ==="
+    local booted
+    booted=$(ssh $SSH_OPTS root@localhost "bootc status --json" | jq -r '.status.booted.image.image.image // empty')
+    if [ "$booted" != "$VM_TARGET_IMAGE" ]; then
+        echo "FAIL: booted image is '${booted:-none}', expected $VM_TARGET_IMAGE"; exit 1
+    fi
+    echo "OK: booted $booted."
+    local greeter=""
+    for _ in $(seq 1 30); do
+        greeter=$(ssh $SSH_OPTS root@localhost \
+            "loginctl list-sessions --no-legend | while read -r id _; do [ \"\$(loginctl show-session \"\$id\" -p Class --value)\" = greeter ] && loginctl show-session \"\$id\" -p Name -p Service --value | tr '\n' ' '; done" || true)
+        [ -n "$greeter" ] && break
+        sleep 5
+    done
+    [ -n "$greeter" ] || { echo "FAIL: no greeter session: the display manager did not reach its login screen"; exit 1; }
+    echo "OK: login screen session: $greeter($(ssh $SSH_OPTS root@localhost 'systemctl show -p Id --value display-manager.service'))."
+    local entries
+    entries=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null; ls /boot/loader/entries/ 2>/dev/null")
+    echo "$entries" | sed 's/^/  [boot menu] /'
+    if ! echo "$entries" | grep -q 'shimx64\.efi' || ! echo "$entries" | grep -q '^ostree-.*\.conf$'; then
+        echo "FAIL: the previous (OSTree) system lost its firmware entry or its boot entry"; exit 1
+    fi
+    echo "OK: the previous system is still in the boot menu (the rollback test boots it below)."
 }
 
 assert_package_install() {
@@ -1760,6 +1934,10 @@ if [ "$IS_LUKS" = true ]; then
     PW_INJECTOR_PID=$!
 fi
 
+# gui-migrate also runs GNOME Shell and the app beside the migration.
+VM_MEMORY_MB=4096
+[ "$E2E_MODE" = "gui-migrate" ] && VM_MEMORY_MB=6144
+
 # Run QEMU in the background
 # q35 + a writable VARS pflash is required for OVMF NV-variable persistence.
 # On the default `pc` machine OVMF treats variable updates as volatile and
@@ -1779,7 +1957,7 @@ case "$E2E_FIRMWARE" in
 esac
 qemu-system-x86_64 \
     "${FIRMWARE_ARGS[@]}" \
-    -m 4096 \
+    -m "$VM_MEMORY_MB" \
     -smp 2 \
     -nographic \
     $KVM_FLAG \
@@ -4126,6 +4304,9 @@ fi
 # pty driver, prove the interactive Config Drift Review checklist first
 # (it's read-only and, like a real "Phase 0.5", runs before migration),
 # then let the wizard-driven run below replace the plain CLI invocation.
+if [ "$E2E_MODE" = "gui-migrate" ]; then
+    gui_migrate_setup
+fi
 if [ "$E2E_MODE" = "tui-migrate" ]; then
     step "=== tui-migrate: uploading TUI driver ==="
     scp $SCP_OPTS "$SCRIPT_DIR/tui-e2e-driver.py" root@localhost:/var/tmp/tui-e2e-driver.py
@@ -4267,30 +4448,38 @@ for phase in $E2E_POWER_LOSS; do
     echo "OK: the power cut at Phase $phase left Bluefin booting."
 done
 
-MIGRATE_START=$SECONDS
-{
-    # errexit would end this subshell on a failed migration before the rc
-    # is written, and the refusal cells (#167) need that rc.
-    set +e
-    ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
-      | tee /tmp/e2e-migrate.log \
-      | awk '{ print "[migrate] " $0; fflush() }'
-    echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
-} &
-MIGRATE_BG=$!
-heartbeat "$MIGRATE_BG" 20 "migration in progress" &
-HB_PID=$!
-wait "$MIGRATE_BG"
-kill "$HB_PID" 2>/dev/null || true
-HB_PID=""
-MIGRATE_RC=$(cat /tmp/e2e-migrate.rc 2>/dev/null | cut -d= -f2)
-rm -f /tmp/e2e-migrate.rc
-step "Migration completed in $((SECONDS - MIGRATE_START))s (rc=${MIGRATE_RC:-?})"
+if [ "$E2E_MODE" = "gui-migrate" ]; then
+    gui_migrate_run
+else
+    MIGRATE_START=$SECONDS
+    {
+        # errexit would end this subshell on a failed migration before the
+        # rc is written, and the refusal cells (#167) need that rc.
+        set +e
+        ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
+          | tee /tmp/e2e-migrate.log \
+          | awk '{ print "[migrate] " $0; fflush() }'
+        echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
+    } &
+    MIGRATE_BG=$!
+    heartbeat "$MIGRATE_BG" 20 "migration in progress" &
+    HB_PID=$!
+    wait "$MIGRATE_BG"
+    kill "$HB_PID" 2>/dev/null || true
+    HB_PID=""
+    MIGRATE_RC=$(cat /tmp/e2e-migrate.rc 2>/dev/null | cut -d= -f2)
+    rm -f /tmp/e2e-migrate.rc
+    step "Migration completed in $((SECONDS - MIGRATE_START))s (rc=${MIGRATE_RC:-?})"
+fi
 # The hardware compatibility check runs before any change on every
 # migration. A finished migration without --accept-hardware-gaps means it
 # ran and found nothing BLOCKING on this VM; its report must be in the
 # output (the TUI run logs screens, not the migrator's own lines).
-if [ "$E2E_MODE" != "tui-migrate" ] && [ "${MIGRATE_RC:-1}" = "0" ]; then
+# gui-migrate reads the tool's own log: it reports the section when present.
+if [ "$E2E_MODE" = "gui-migrate" ]; then
+    sed -n '/^=== Hardware compatibility ===/,/^\(OK:\|=== [^H]\)/p' /tmp/e2e-migrate.log \
+        | head -30 | sed 's/^/  [hardware] /'
+elif [ "$E2E_MODE" != "tui-migrate" ] && [ "${MIGRATE_RC:-1}" = "0" ]; then
     if ! grep -q '^=== Hardware compatibility ===' /tmp/e2e-migrate.log; then
         echo "FAIL: the migration finished without printing its hardware compatibility report."
         exit 1
@@ -4524,17 +4713,25 @@ REPAIR_SABOTAGE
 # route, the new system has its own copy of the binary for `rollback`, and
 # the boot entry has the diagnostics that --debug-boot asked for.
 step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
-ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+# The copy is of the binary that ran the move: bootc-rebase in gui-migrate,
+# where the app runs it. The app passes no --debug-boot, so its boot entry
+# has no diagnostics to check.
+ssh $SSH_OPTS root@localhost "E2E_MODE='$E2E_MODE' bash -s" <<'STAGED_CHECK'
 set -e
 STATUS=$(/var/tmp/bootc-migrate status)
 echo "$STATUS" | sed 's/^/[status] /'
 echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+BIN=bootc-migrate
+[ "$E2E_MODE" = gui-migrate ] && BIN=bootc-rebase
 for V in /sysroot/state/os/default/var /var; do
-    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+    [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+# --help: bootc-rebase has no --version.
+"$V/lib/bootc-migrate/bin/$BIN" --help >/dev/null || { echo "FAIL: no working rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
-if [ -n "$ENTRY" ]; then
+if [ "$E2E_MODE" = gui-migrate ]; then
+    echo "NOTE: the app passes no --debug-boot; boot diagnostics not checked"
+elif [ -n "$ENTRY" ]; then
     grep -E '^options' "$ENTRY"
     grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
 else
@@ -4623,8 +4820,12 @@ DIAG
 
 step "=== Rebooting VM ==="
 PRE_MIGRATION_BOOT_ID=$(capture_boot_id)
-TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
-ssh $SSH_OPTS root@localhost "reboot" || true
+if [ "$E2E_MODE" = "gui-migrate" ]; then
+    gui_migrate_restart
+else
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
+    ssh $SSH_OPTS root@localhost "reboot" || true
+fi
 
 # Wait for VM to shutdown
 sleep 5
@@ -4684,6 +4885,9 @@ if [ "$BOOTED_BACKEND" = "null" ]; then
     exit 1
 fi
 echo "OK: Booted backend is ComposeFS."
+if [ "$E2E_MODE" = "gui-migrate" ]; then
+    gui_migrate_assert_booted
+fi
 
 assert_system_healthy "post-migration"
 assert_l2_present "post-migration" "/var/tmp/bootc-migrate" "ostree -> composefs via CoreMigration"
@@ -4737,7 +4941,8 @@ if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
 fi
 journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
     echo "FAIL: the repair showed no progress"; exit 1; }
-test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || test -x /var/lib/bootc-migrate/bin/bootc-rebase \
+    || { echo "FAIL: no rollback copy (bootc-migrate or bootc-rebase) under /var/lib/bootc-migrate/bin"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 
