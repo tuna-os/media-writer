@@ -24,14 +24,6 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
-### Fixed (TPM2 unlock, #167 B4)
-- The readiness report and the TUI name a LUKS root that unlocks with a
-  TPM2 key slot when the migration switches to systemd-boot. Shim measures
-  itself into PCR 7 and systemd-boot does not, so the first boot asks for
-  the disk passphrase. The report gives the command that enrolls the TPM
-  again. The preflight snapshot records the devices under
-  `tpm2_unlocked_luks`.
-
 ### Fixed (btrfs on LUKS, #167 B3/B4)
 - On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4
   loopback image, as it does on XFS. A store written on btrfs on LUKS failed
@@ -85,6 +77,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   a plain `remount,rw` fails. On Fedora 45 Bluefin the plain remount of
   `/boot` failed now and then ("btrfs: Unknown parameter 'fd'"), and the
   migration stopped before it changed anything.
+
+### Fixed (TPM2 unlock, #167 B4)
+- The readiness report and the TUI name a LUKS root that unlocks with a
+  TPM2 key slot when the migration switches to systemd-boot. Shim measures
+  itself into PCR 7 and systemd-boot does not, so the first boot asks for
+  the disk passphrase. The report gives the command that enrolls the TPM
+  again. The preflight snapshot records the devices under
+  `tpm2_unlocked_luks`.
 
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
