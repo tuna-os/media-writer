@@ -795,12 +795,11 @@ if [ -z "$OVMF_PATH" ] || [ -z "$OVMF_VARS_TEMPLATE" ]; then
 fi
 if [ "$E2E_FIRMWARE" = secureboot ]; then
     # The SMM build of OVMF, and VARS with the Microsoft KEK and db enrolled
-    # and Secure Boot on. On the hosted runners, Ubuntu 24.04's QEMU 8.2
-    # faulted at SMBASE with its own build and with Debian's (runs
-    # 48555886581, 48749880295: #UD at 0x30000). The Windows E2E boots
-    # Secure Boot on hosted runners with the QEMU 10 and OVMF of its
-    # dockurr/windows image, so this cell runs QEMU from that pinned image
-    # too (QEMU_CMD below).
+    # and Secure Boot on, as the Windows E2E boots them: the QEMU 10 and
+    # OVMF of its pinned dockurr/windows image (QEMU_CMD below), on an
+    # ubuntu-26.04 runner. On ubuntu-24.04 runners, SMM firmware faults at
+    # SMBASE (#UD at 0x30000) with the runner's QEMU 8.2 and with this one
+    # (runs 48555886581, 48749880295, 48754124338).
     SECBOOT_FW_IMAGE="${E2E_SECBOOT_FW_IMAGE:-docker.io/dockurr/windows:6.02}"
     SECBOOT_FW_DIR="$WORKSPACE_DIR/secboot-fw"
     mkdir -p "$SECBOOT_FW_DIR"

@@ -314,7 +314,7 @@ jobs:
               *) echo "::error::unknown knob '$knob'"; exit 1 ;;
             esac
           done
-          sudo -E PATH="$PATH" \
+          ./tests/as-root.sh env \
             BASE_IMAGE="$BASE_IMAGE" \
             TARGET_IMAGE="$TARGET_IMAGE" \
             E2E_PACKAGE_BASE="$E2E_PACKAGE_BASE" \
