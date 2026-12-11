@@ -1673,7 +1673,11 @@ if [ -e /dev/kvm ]; then
     # does not provide and the guest aborts with "CPU ISA level is lower
     # than required".
     CPU_FLAG="-cpu host"
-    [ "$E2E_FIRMWARE" = secureboot ] && CPU_FLAG="-cpu host,-vmx"
+    # The CPU the Windows E2E gives its Secure Boot guest on the same
+    # runners (dockurr/windows on AMD hosts, without the Hyper-V
+    # enlightenments that only Windows guests use).
+    [ "$E2E_FIRMWARE" = secureboot ] &&
+        CPU_FLAG="-cpu host,kvm=on,l3-cache=on,+hypervisor,migratable=no,-vmx,+invtsc,arch_capabilities=off"
     echo "KVM acceleration enabled; CPU=host."
 else
     echo "KVM not available. Falling back to emulation mode (TCG); CPU=max."
@@ -1843,9 +1847,10 @@ case "$E2E_FIRMWARE" in
         -drive "if=pflash,format=raw,file=$OVMF_VARS") ;;
     # As the Windows E2E runs Secure Boot on these runners: no S3, and the
     # guest sees no VMX (nested SMM entry).
-    secureboot) FIRMWARE_ARGS=(-machine "q35,smm=on"
+    secureboot) FIRMWARE_ARGS=(-machine "type=q35,smm=on,vmport=off,hpet=off,accel=kvm"
+        -global "kvm-pit.lost_tick_policy=discard"
         -global "driver=cfi.pflash01,property=secure,value=on"
-        -global "ICH9-LPC.disable_s3=1"
+        -global "ICH9-LPC.disable_s3=1" -global "ICH9-LPC.disable_s4=1"
         -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH"
         -drive "if=pflash,format=raw,unit=1,file=$OVMF_VARS") ;;
     bios) FIRMWARE_ARGS=(-machine q35) ;;
