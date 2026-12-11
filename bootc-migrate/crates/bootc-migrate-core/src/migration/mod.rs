@@ -166,7 +166,7 @@ pub fn run_migration(
         // filesystem, so objects are full copies there.
         let reflink_into_store =
             report.supports_reflink && !host_storage::needs_loopback(report.fs_type.as_deref());
-        host_storage::check_free_space(reflink_into_store, target_image)?;
+        host_storage::check_free_space(reflink_into_store, target_image, !skip_import)?;
     } else {
         println!("[DRY RUN] Would check free space on /sysroot/composefs.");
     }

@@ -31,7 +31,8 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   because a retried read hid each failure and pages cached from the writes
   were never read from the disk. Every btrfs root now gets the ext4 loopback
   store, as XFS and btrfs on LUKS already did. The free-space check no
-  longer counts on reflinks into that store.
+  longer counts on reflinks into that store, and it counts the source repo
+  only when Phase 1 imports it (not with `--skip-import`).
 - The Phase 3 check now drops each object's cached pages before it reads
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
