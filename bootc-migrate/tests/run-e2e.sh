@@ -78,12 +78,17 @@ case "$FILESYSTEM" in
     xfs+lvm+crypt) IS_LUKS=true; IS_LVM=true ;;
     anaconda-btrfs) IS_ANACONDA=true ;;
     anaconda-btrfs+crypt) IS_ANACONDA=true; IS_LUKS=true ;;
+    # #167 B6: Anaconda custom partitioning with /home on its own ext4
+    # partition instead of the home subvolume.
+    anaconda-btrfs-home) IS_ANACONDA=true; ANACONDA_SEPARATE_HOME=true ;;
 esac
+ANACONDA_SEPARATE_HOME="${ANACONDA_SEPARATE_HOME:-false}"
 # Filesystem made on the root (and dedicated /var) device: "btrfs" for
 # btrfs+crypt and the anaconda layouts, "xfs" for xfs+crypt and
 # xfs+lvm+crypt, FILESYSTEM otherwise.
 ROOT_FSTYPE="${FILESYSTEM%%+*}"
 ROOT_FSTYPE="${ROOT_FSTYPE#anaconda-}"
+ROOT_FSTYPE="${ROOT_FSTYPE%-home}"
 # 1 (anaconda-btrfs+crypt only, #167 B4): after the first boot, enroll a
 # TPM2 key slot with systemd-cryptenroll bound to PCR 7, as
 # `ujust setup-luks-tpm-unlock` does, and require every later boot to
@@ -1042,18 +1047,33 @@ trap cleanup EXIT
 #   rd.luks.uuid=luks-<UUID>.
 build_anaconda_layout() {
     echo "anaconda: partitioning (ESP 600 MiB + ext4 /boot 2 GiB + btrfs)..."
-    sudo sfdisk "$LOOP_DEV" <<'SFDISK'
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        # B6: btrfs for / and /var, then 12 GiB of ext4 for /home.
+        local disk_mib root_mib
+        disk_mib=$(( $(sudo blockdev --getsize64 "$LOOP_DEV") / 1048576 ))
+        root_mib=$(( disk_mib - 600 - 2048 - 12288 - 8 ))
+        sudo sfdisk "$LOOP_DEV" <<SFDISK
+label: gpt
+size=600MiB, type=uefi, name="EFI System Partition"
+size=2GiB,   type=linux
+size=${root_mib}MiB, type=linux
+type=linux
+SFDISK
+    else
+        sudo sfdisk "$LOOP_DEV" <<'SFDISK'
 label: gpt
 size=600MiB, type=uefi, name="EFI System Partition"
 size=2GiB,   type=linux
 type=linux
 SFDISK
+    fi
     sudo partprobe "$LOOP_DEV" 2>/dev/null || true
     sudo udevadm settle 2>/dev/null || true
     ESP_PART="${LOOP_DEV}p1"
     BOOT_PART="${LOOP_DEV}p2"
     ROOT_PART="${LOOP_DEV}p3"
     ROOT_DEV="$ROOT_PART"
+    local home_part="${LOOP_DEV}p4"
     local luks_args="" crypttab_line=""
     if [ "$IS_LUKS" = true ]; then
         echo "anaconda: formatting the btrfs partition as LUKS2..."
@@ -1072,13 +1092,14 @@ SFDISK
         set -e
         mkfs.vfat -F32 -n EFI $ESP_PART
         mkfs.ext4 -F -q $BOOT_PART
-        mkfs.btrfs -f -q -L bluefin $ROOT_DEV"
+        mkfs.btrfs -f -q -L bluefin $ROOT_DEV
+        if [ $ANACONDA_SEPARATE_HOME = true ]; then mkfs.ext4 -F -q -L home $home_part; fi"
     sudo udevadm settle 2>/dev/null || true
     local top=/var/tmp/mnt-e2e-btrfs-top
     sudo mkdir -p "$top"
     sudo mount -o compress=zstd:1 "$ROOT_DEV" "$top"
     sudo btrfs subvolume create "$top/root"
-    sudo btrfs subvolume create "$top/home"
+    [ "$ANACONDA_SEPARATE_HOME" = true ] || sudo btrfs subvolume create "$top/home"
     sudo btrfs subvolume create "$top/var"
     sudo umount "$top"
     sudo rmdir "$top"
@@ -1147,8 +1168,13 @@ SFDISK
         fi
     done
 
-    local fs_uuid boot_uuid esp_uuid fstab deploy_dir
+    local fs_uuid boot_uuid esp_uuid fstab deploy_dir home_line
     fs_uuid=$(sudo blkid -o value -s UUID "$ROOT_DEV")
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        home_line="UUID=$(sudo blkid -o value -s UUID "$home_part") /home                   ext4    defaults        1 2"
+    else
+        home_line="UUID=$fs_uuid /home                   btrfs   subvol=home,compress=zstd:1 0 0"
+    fi
     boot_uuid=$(sudo blkid -o value -s UUID "$BOOT_PART")
     esp_uuid=$(sudo blkid -o value -s UUID "$ESP_PART")
     for deploy_dir in "$INSTALL_ROOT"/ostree/deploy/default/deploy/*.0; do
@@ -1164,7 +1190,7 @@ SFDISK
 UUID=$fs_uuid /                       btrfs   subvol=root,compress=zstd:1 0 0
 UUID=$boot_uuid /boot                   ext4    defaults        1 2
 UUID=$esp_uuid          /boot/efi               vfat    umask=0077,shortname=winnt 0 2
-UUID=$fs_uuid /home                   btrfs   subvol=home,compress=zstd:1 0 0
+$home_line
 UUID=$fs_uuid /var                    btrfs   subvol=var,compress=zstd:1 0 0
 FSTAB
         if [ -n "$crypttab_line" ]; then
@@ -1189,10 +1215,20 @@ FSTAB
             set -e
             setfattr -n security.selinux -v system_u:object_r:var_t:s0 /top/var
             setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/var/home
-            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/home'
+            [ ! -d /top/home ] || setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/home'
     echo "anaconda: subvolumes:"; sudo btrfs subvolume list "$top2"
     sudo umount "$top2"
     sudo rmdir "$top2"
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        local home_top=/var/tmp/mnt-e2e-home
+        sudo mkdir -p "$home_top"
+        sudo mount "$home_part" "$home_top"
+        sudo podman run --rm --privileged --security-opt label=disable \
+            -v "$home_top":/home-fs "$INSTALL_IMAGE" \
+            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /home-fs
+        sudo umount "$home_top"
+        sudo rmdir "$home_top"
+    fi
 
     sudo umount "$INSTALL_ROOT/boot/efi" "$INSTALL_ROOT/boot"
     sudo umount "$INSTALL_ROOT"
@@ -1827,13 +1863,20 @@ assert_tpm_unlock() {
 assert_anaconda_mounts() {
     local label="$1"
     [ "$IS_ANACONDA" = true ] || return 0
-    ssh $SSH_OPTS root@localhost "IS_LUKS='$IS_LUKS' bash -s" <<'ANAMOUNTS' || { echo "FAIL: Anaconda layout mounts ($label)"; exit 1; }
+    ssh $SSH_OPTS root@localhost "IS_LUKS='$IS_LUKS' SEPARATE_HOME='$ANACONDA_SEPARATE_HOME' bash -s" <<'ANAMOUNTS' || { echo "FAIL: Anaconda layout mounts ($label)"; exit 1; }
 set -euo pipefail
 findmnt -T /var/home
 findmnt -T /var/lib
 home_root=$(findmnt -no FSROOT -T /var/home)
 var_root=$(findmnt -no FSROOT -T /var/lib)
-[ "$home_root" = /home ] || { echo "FAIL: /var/home is on '$home_root', not the home subvolume"; exit 1; }
+if [ "$SEPARATE_HOME" = true ]; then
+    # #167 B6: homes on the ext4 /home partition.
+    home_fs=$(findmnt -no FSTYPE -T /var/home)
+    [ "$home_fs" = ext4 ] && [ "$home_root" = / ] \
+        || { echo "FAIL: /var/home is on $home_fs '$home_root', not the ext4 /home partition"; exit 1; }
+else
+    [ "$home_root" = /home ] || { echo "FAIL: /var/home is on '$home_root', not the home subvolume"; exit 1; }
+fi
 [ "$var_root" = /var ] || { echo "FAIL: /var is on '$var_root', not the var subvolume"; exit 1; }
 if [ "$IS_LUKS" = true ]; then
     src=$(findmnt -no SOURCE -T /var/lib)

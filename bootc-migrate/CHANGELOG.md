@@ -33,6 +33,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   containers/storage's `containers.json` and `layers.json`, for the system
   storage and each user's storage. A BoltDB podman database is reported, not changed.
 
+### Fixed (btrfs on LUKS, #167 B3/B4)
+- On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4
+  loopback image, as it does on XFS. A store written on btrfs on LUKS failed
+  fs-verity ("FILE CORRUPTED") on kernels 7.2.5 to 7.3.8, and the integrity
+  check refused the migration, so a Bluefin installed with "encrypt my data"
+  could not move to Dakota. The image file is created without copy-on-write.
+
 ### Fixed (a run after a power cut, #167 E3)
 - The free-space check counts the target data that an interrupted run left
   (the composefs store and the target image in podman storage) as free,
