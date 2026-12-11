@@ -179,12 +179,14 @@
 # #167 C2-C4, B7, E3, E4: firmware, a full disk, power loss and a second
 # run, each in its own cell (tests/run-e2e.sh documents the knobs).
 # Non-gating until each has three green nightly runs in a row.
-# C2 (E2E_FIRMWARE=secureboot) has no cell: every OVMF build that keeps
-# NVRAM and enforces Secure Boot needs SMM, and SMM does not work under the
-# hosted runners' nested KVM (run 48555886581: #UD at SMBASE 0x30000 before
-# any boot). The SMM-free builds are stateless, which drops the NVRAM writes
-# the migration makes, or need QEMU 10's uefi-vars device (runners have
-# 8.2). Add the cell on a runner with working SMM.
+# C2 boots the OVMF build and Microsoft-key VARS that the Windows E2E boots
+# (dockurr/windows; tests/run-e2e.sh).
+- name: "bluefin -> dakota with Secure Boot on (#167 C2)"
+  base: ghcr.io/ublue-os/bluefin:stable
+  target: ghcr.io/projectbluefin/dakota:stable
+  firmware: secureboot
+  disk_size: 60G
+  allow_failure: true
 - name: "bluefin on legacy BIOS refuses (#167 C3)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
