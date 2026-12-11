@@ -1,14 +1,14 @@
 name: Build asahi-installer payload
 
 # D0 of docs/DESIGN.md: package the bootsahi bootstrap as an asahi-installer
-# payload (esp/ + root.img zip + installer_data.json). With upload_r2 on main,
-# a tested payload is published as an immutable release under
-# download.tunaos.org/asahi/releases/<version>/, and then the
-# asahi/installer_data.json pointer moves to it (#99, #132).
+# payload (esp/ + root.img zip + installer_data.json). A tested payload is kept
+# only as an Actions artifact of the run. Nothing publishes it: the Cloudflare
+# R2 upload to download.tunaos.org/asahi was removed, and installer_data.json
+# still names that URL until a new home for the payload is chosen.
 #
-# The image is run `--privileged --pid=host` with the host's /dev, in a job
-# that can hold R2 credentials, so it must be exactly a bootstrap that a main
-# build of build-bootstrap-image.yml signed (#97, #122): a digest-pinned
+# The image is run `--privileged --pid=host` with the host's /dev, so it must
+# be exactly a bootstrap that a main build of build-bootstrap-image.yml signed
+# (#97, #122): a digest-pinned
 # ghcr.io/tuna-os/bootsahi-bootstrap reference, verified with cosign against
 # that workflow's refs/heads/main identity before anything pulls or runs it.
 # No tag is accepted, so the bytes packaged are the bytes that were verified.
@@ -32,10 +32,6 @@ on:
         description: "Minimum size (GB) of the expanding target partition the installed OS goes into"
         default: "12"
         type: string
-      upload_r2:
-        description: "Upload payload zip and installer_data.json to Cloudflare R2 (download.tunaos.org/asahi)"
-        default: false
-        type: boolean
 
 permissions:
   contents: read
@@ -50,17 +46,13 @@ env:
   # trusts its own builds.
   BOOTSTRAP_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/macos-build-bootstrap-image.yml@refs/heads/main
   BOOTSTRAP_ISSUER: https://token.actions.githubusercontent.com
+  # The URL installer_data.json names. Nothing in this workflow uploads to it.
   PUBLIC_BASE: https://download.tunaos.org/asahi
 
 jobs:
   payload:
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 120
-    # One payload run at a time, so two publishes can never interleave their
-    # release uploads or pointer moves (#132). Queued runs wait; none is cancelled.
-    concurrency:
-      group: asahi-payload
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -123,9 +115,8 @@ jobs:
           PAYLOAD_SIZE_GB: ${{ inputs.bootstrap_size_gb }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          # installer_data.json names this release's own immutable zip URL; the
-          # stable asahi/installer_data.json pointer is a copy of it, written
-          # only after the release is uploaded and verified.
+          # installer_data.json names this release's own versioned zip URL.
+          # No step uploads the zip there (the R2 publish was removed).
           #
           # Variables go through `sudo env`: this runner's sudo ignores -E
           # ("preserving the entire environment is not supported"), so -E
@@ -175,41 +166,3 @@ jobs:
           name: ${{ inputs.name }}-payload
           path: macos/out/
           retention-days: 14
-
-      - name: Publish release to Cloudflare R2 and move the pointer
-        # Runs only after every test above passed, and only from main. Writes
-        # only under asahi/ (the bucket also serves live-isos/) and deletes
-        # nothing; see scripts/publish-payload-r2.sh and
-        # runbooks/r2-payload-rollback.md (#99, #132).
-        if: ${{ inputs.upload_r2 && github.ref == 'refs/heads/main' }}
-        env:
-          RCLONE_CONFIG_R2_TYPE: s3
-          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
-          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          RCLONE_CONFIG_R2_REGION: auto
-          RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          PAYLOAD_NAME: ${{ inputs.name }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          for required in \
-            RCLONE_CONFIG_R2_ACCESS_KEY_ID \
-            RCLONE_CONFIG_R2_SECRET_ACCESS_KEY \
-            RCLONE_CONFIG_R2_ENDPOINT \
-            R2_BUCKET; do
-            if [[ -z "${!required:-}" ]]; then
-              echo "::error::${required} is required when upload_r2=true"
-              exit 1
-            fi
-          done
-          command -v rclone >/dev/null || { sudo apt-get update && sudo apt-get install -y rclone; }
-          ./scripts/publish-payload-r2.sh out "$PAYLOAD_NAME" "$RELEASE_VERSION" \
-            "R2:${R2_BUCKET}/asahi" "$PUBLIC_BASE"
-          {
-            echo "### Published asahi payload ${RELEASE_VERSION}"
-            echo
-            echo "- Pointer: ${PUBLIC_BASE}/installer_data.json"
-            echo "- Payload: ${PUBLIC_BASE}/releases/${RELEASE_VERSION}/${PAYLOAD_NAME}.zip"
-          } >> "$GITHUB_STEP_SUMMARY"
