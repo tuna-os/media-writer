@@ -96,8 +96,8 @@ ROOT_FSTYPE="${ROOT_FSTYPE%-home}"
 E2E_TPM_UNLOCK="${E2E_TPM_UNLOCK:-0}"
 # #167 C2-C4, B7, E3, E4: one knob per cell. composefs-migrate mode only.
 # E2E_FIRMWARE: uefi (default); secureboot (OVMF with the Microsoft keys
-#   enrolled and Secure Boot on: Dakota must boot with it on, or the
-#   migration must refuse before it changes anything); bios (SeaBIOS: the
+#   enrolled and Secure Boot on: the migration must finish, Dakota must boot
+#   with Secure Boot enforcing, and the rollback must work); bios (SeaBIOS: the
 #   migration must refuse and change nothing).
 # E2E_FILL_DISK=1: fill the disk until the migration cannot fit; it must
 #   refuse and change nothing.
@@ -794,11 +794,22 @@ if [ -z "$OVMF_PATH" ] || [ -z "$OVMF_VARS_TEMPLATE" ]; then
     exit 1
 fi
 if [ "$E2E_FIRMWARE" = secureboot ]; then
-    # Ubuntu's ovmf: the SMM build, and VARS with the Microsoft KEK and db
-    # enrolled and Secure Boot on.
-    OVMF_PATH=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
-    OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
-    if [ ! -f "$OVMF_PATH" ] || [ ! -f "$OVMF_VARS_TEMPLATE" ]; then
+    # The SMM build of OVMF, and VARS with the Microsoft KEK and db enrolled
+    # and Secure Boot on. Ubuntu 24.04's build faulted at SMBASE on the
+    # hosted runners (run 48555886581: #UD at 0x30000), while the Windows
+    # E2E boots Secure Boot on the same runners with Debian's build from its
+    # dockurr/windows image. Take that pair from the pinned image.
+    SECBOOT_FW_IMAGE="${E2E_SECBOOT_FW_IMAGE:-docker.io/dockurr/windows:6.02}"
+    SECBOOT_FW_DIR="$WORKSPACE_DIR/secboot-fw"
+    mkdir -p "$SECBOOT_FW_DIR"
+    fw_ctr=$(sudo podman create --entrypoint /bin/true "$SECBOOT_FW_IMAGE")
+    sudo podman cp "$fw_ctr:/usr/share/OVMF/OVMF_CODE_4M.ms.fd" "$SECBOOT_FW_DIR/OVMF_CODE_4M.ms.fd"
+    sudo podman cp "$fw_ctr:/usr/share/OVMF/OVMF_VARS_4M.ms.fd" "$SECBOOT_FW_DIR/OVMF_VARS_4M.ms.fd"
+    sudo podman rm -f "$fw_ctr" >/dev/null
+    sudo chown -R "$(id -u):$(id -g)" "$SECBOOT_FW_DIR"
+    OVMF_PATH="$SECBOOT_FW_DIR/OVMF_CODE_4M.ms.fd"
+    OVMF_VARS_TEMPLATE="$SECBOOT_FW_DIR/OVMF_VARS_4M.ms.fd"
+    if [ ! -s "$OVMF_PATH" ] || [ ! -s "$OVMF_VARS_TEMPLATE" ]; then
         echo "ERROR: E2E_FIRMWARE=secureboot needs $OVMF_PATH and $OVMF_VARS_TEMPLATE" >&2
         exit 1
     fi
@@ -1658,6 +1669,7 @@ if [ -e /dev/kvm ]; then
     # does not provide and the guest aborts with "CPU ISA level is lower
     # than required".
     CPU_FLAG="-cpu host"
+    [ "$E2E_FIRMWARE" = secureboot ] && CPU_FLAG="-cpu host,-vmx"
     echo "KVM acceleration enabled; CPU=host."
 else
     echo "KVM not available. Falling back to emulation mode (TCG); CPU=max."
@@ -1771,8 +1783,11 @@ case "$E2E_FIRMWARE" in
     uefi) FIRMWARE_ARGS=(-machine q35
         -drive "if=pflash,format=raw,readonly=on,file=$OVMF_PATH"
         -drive "if=pflash,format=raw,file=$OVMF_VARS") ;;
+    # As the Windows E2E runs Secure Boot on these runners: no S3, and the
+    # guest sees no VMX (nested SMM entry).
     secureboot) FIRMWARE_ARGS=(-machine "q35,smm=on"
         -global "driver=cfi.pflash01,property=secure,value=on"
+        -global "ICH9-LPC.disable_s3=1"
         -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH"
         -drive "if=pflash,format=raw,unit=1,file=$OVMF_VARS") ;;
     bios) FIRMWARE_ARGS=(-machine q35) ;;
@@ -4219,7 +4234,7 @@ fill=$(( avail - 2 * 1024 * 1024 * 1024 ))
 df -h /sysroot /var
 FILL
 fi
-if [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; then
+if [ "$E2E_EXPECT_REFUSAL" = 1 ]; then
     BOOT_STATE_BEFORE=$(boot_state_snapshot)
     echo "$BOOT_STATE_BEFORE" | sed 's/^/  [boot-state] /' | head -60
 fi
@@ -4314,7 +4329,9 @@ fetch_tui_artifacts() {
     ls -la "$WORKSPACE_DIR"/tui-*.cast "$WORKSPACE_DIR"/tui-snapshots 2>/dev/null || true
 }
 
-if [ "${MIGRATE_RC:-1}" != "0" ] && { [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; }; then
+# Secure Boot (#167 C2) must migrate: most Bluefin machines boot with it on,
+# so a refusal there is a product gap, and the cell fails on it below.
+if [ "${MIGRATE_RC:-1}" != "0" ] && [ "$E2E_EXPECT_REFUSAL" = 1 ]; then
     assert_refusal_changed_nothing "E2E_FIRMWARE=$E2E_FIRMWARE E2E_FILL_DISK=$E2E_FILL_DISK"
 fi
 if [ "${MIGRATE_RC:-1}" = "0" ] && [ "$E2E_EXPECT_REFUSAL" = 1 ]; then
