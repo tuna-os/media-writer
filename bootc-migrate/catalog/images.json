@@ -15,13 +15,13 @@
     },
     {
       "name": "Bluefin",
-      "image": "ghcr.io/projectbluefin/bluefin:stable",
+      "image": "ghcr.io/ublue-os/bluefin:stable",
       "backend": "ostree",
       "published": true
     },
     {
       "name": "Bluefin LTS",
-      "image": "ghcr.io/projectbluefin/bluefin-lts:stable",
+      "image": "ghcr.io/ublue-os/bluefin:lts",
       "backend": "ostree",
       "published": true
     },

@@ -14,7 +14,17 @@ name: macos-move
 #   rehearsal  The shrink-and-box step on an APFS disk image: the real
 #            `diskutil apfs resizeContainer` with TUNAESP and TUNABOX
 #            triplets, through the app's own code
-#            (macos/scripts/mac-move-rehearsal.sh).
+#            (macos/scripts/mac-move-rehearsal.sh). Then the exporter
+#            writes a fixture home folder into TUNABOX
+#            (mac-move-export-box.sh), and the raw exFAT partition is
+#            uploaded.
+#   import   ubuntu-24.04 mounts that box image with the kernel exfat
+#            driver and runs the wootc importers from
+#            windows/payload/migration against it, unchanged
+#            (mac-move-import.sh), then compares the home folder with the
+#            box manifest.
+#   ui       The first screen of the move flow for each generation, in
+#            the real app (MoveWelcomeTests), as screenshots.
 #
 # The dockur/macos VM E2E is a different workflow, with its own
 # concurrency group (D19).
@@ -27,12 +37,16 @@ on:
     paths:
       - "macos/macos-app/MacMove/**"
       - "macos/scripts/mac-move-*"
+      - "windows/payload/migration/**"
+      - "macos/macos-app/Bootsahi/**/Move*"
       - ".github/workflows/macos-move.yml"
   push:
     branches: [main]
     paths:
       - "macos/macos-app/MacMove/**"
       - "macos/scripts/mac-move-*"
+      - "windows/payload/migration/**"
+      - "macos/macos-app/Bootsahi/**/Move*"
       - ".github/workflows/macos-move.yml"
   workflow_dispatch:
 
@@ -138,9 +152,26 @@ jobs:
         run: swift build
       - name: shrink and box on a disk image
         working-directory: macos
+        env:
+          # A small export keeps the box image (and the upload) small.
+          REHEARSAL_EXPORT_BYTES: "200000000"
         run: |
           bin="$(cd macos-app/MacMove && swift build --show-bin-path)/tunaos-mac-move"
           scripts/mac-move-rehearsal.sh "$bin" "$RUNNER_TEMP/rehearsal"
+      - name: export a fixture home into the box
+        working-directory: macos
+        run: |
+          bin="$(cd macos-app/MacMove && swift build --show-bin-path)/tunaos-mac-move"
+          scripts/mac-move-export-box.sh "$bin" "$RUNNER_TEMP/rehearsal"
+          mkdir -p "$RUNNER_TEMP/box"
+          mv "$RUNNER_TEMP/rehearsal/box.img.gz" "$RUNNER_TEMP/box/"
+          rm -rf "$RUNNER_TEMP/rehearsal/home"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mac-move-box-${{ matrix.runner }}
+          path: ${{ runner.temp }}/box/box.img.gz
+          if-no-files-found: error
+          retention-days: 7
       - name: summary
         if: always()
         env:
@@ -168,4 +199,76 @@ jobs:
         with:
           name: mac-move-rehearsal-${{ matrix.runner }}
           path: ${{ runner.temp }}/rehearsal
+          if-no-files-found: warn
+
+  import:
+    needs: rehearsal
+    strategy:
+      fail-fast: false
+      matrix:
+        box: [macos-15, macos-15-intel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: mac-move-box-${{ matrix.box }}
+          path: ${{ runner.temp }}/box
+      - name: import the box with the wootc importers
+        working-directory: macos
+        run: |
+          sudo modprobe exfat || true
+          sudo scripts/mac-move-import.sh "$RUNNER_TEMP/box/box.img.gz" 2>&1 | tee "$RUNNER_TEMP/import.log"
+      - name: summary
+        if: always()
+        env:
+          BOX_FROM: ${{ matrix.box }}
+        run: |
+          {
+            echo "### Linux import of the box from $BOX_FROM"
+            echo
+            echo '```'
+            grep -E '^(RESULT|SUMMARY)' "$RUNNER_TEMP/import.log" || echo "no results"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mac-move-import-${{ matrix.box }}
+          path: ${{ runner.temp }}/import.log
+          if-no-files-found: warn
+
+  ui:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    defaults:
+      run:
+        working-directory: macos/macos-app/Bootsahi
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # The same pre-6.2 toolchain as the app build job.
+      - name: select pre-6.2 Xcode
+        run: |
+          xcode=$(printf '%s\n' /Applications/Xcode_16*.app | sort -V | tail -n1)
+          [ -d "$xcode" ] || { echo "::error::no Xcode 16.x on this runner"; exit 1; }
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+      - name: the move screens for each generation
+        env:
+          BOOTSAHI_MOVE_CAPTURE_DIR: ${{ runner.temp }}/move-screens
+        run: |
+          swift test --filter MoveWelcomeTests
+          ls -l "$BOOTSAHI_MOVE_CAPTURE_DIR"
+          [ "$(find "$BOOTSAHI_MOVE_CAPTURE_DIR" -name 'move-*.png' | wc -l)" -eq 5 ]
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mac-move-screens
+          path: ${{ runner.temp }}/move-screens
           if-no-files-found: warn

@@ -123,6 +123,16 @@ The code is in [`macos-app/MacMove`](macos-app/MacMove), and the
 - [x] The rehearsal on a disk image. The app runs the real
       `diskutil apfs resizeContainer` with TUNAESP and TUNABOX on an APFS
       image. A shrink refuses a container that is not on the named disk.
+- [x] Exporter v1 into the box, in the Windows layout with a
+      `source: macos` manifest (D3): the user folders, Firefox, Chrome
+      bookmarks and history, the fonts that the person added, the wallpaper
+      that the person added (D14), dark mode and accent, the current Wi-Fi
+      network (D8), the account details and the app bundle IDs.
+- [x] The Linux import job. It mounts the box image from each runner and
+      runs the wootc importers against it, with no change to them.
+- [ ] The UI. The first screen for each generation is in Drive mode
+      (`BOOTSAHI_MOVE_PROFILE`). The category list, the space slider and
+      the Apple steps with pictures are not done.
 
 ## Catalog currency contract
 

@@ -107,6 +107,7 @@ fn bootc_bls_entry_targets_verity(entry_path: &Path, verity: &str) -> Result<boo
 
 // ---- Phase 5 ----
 
+#[allow(clippy::too_many_lines)]
 pub fn phase5_setup_bootloader(
     report: &PreflightReport,
     verity: &VerityDigest,
@@ -1469,6 +1470,7 @@ mod tests {
             systemd_boot_binaries_present: true,
             grub_tools_available: true,
             sysroot_was_ro: false,
+            local_package_changes: Default::default(),
         };
         let verity = VerityDigest::from_hex(&"ab".repeat(64));
 

@@ -6,7 +6,7 @@
     "base": "Universal Blue (Fedora)",
     "desktop": "gnome",
     "desktopName": "GNOME",
-    "imageRef": "ghcr.io/projectbluefin/bluefin:stable",
+    "imageRef": "ghcr.io/ublue-os/bluefin:stable",
     "description": "The next generation Linux workstation — Bluefin's current release.",
     "bootloader": "grub2",
     "composeFs": false,
@@ -209,6 +209,20 @@
     "status": "experimental"
   },
   {
+    "id": "dakota-nvidia",
+    "name": "Dakota (NVIDIA)",
+    "emoji": "🐬",
+    "base": "Universal Blue (Fedora, composefs)",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+    "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+    "bootloader": "systemd-boot",
+    "composeFs": true,
+    "family": "fedora",
+    "status": "experimental"
+  },
+  {
     "id": "bonito-xfce",
     "name": "Bonito",
     "emoji": "🎣",
@@ -252,6 +266,36 @@
     "composeFs": true,
     "family": "arch",
     "status": "experimental"
+  },
+  {
+    "id": "bazzite-nvidia-open",
+    "name": "Bazzite (NVIDIA Open)",
+    "emoji": "🎮",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
+    "description": "Bazzite for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue"
+  },
+  {
+    "id": "bazzite-nvidia",
+    "name": "Bazzite (NVIDIA Legacy)",
+    "emoji": "🎮",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
+    "description": "Bazzite for older NVIDIA cards (Pascal, Maxwell and before), with the proprietary driver.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue"
   },
   {
     "id": "bazzite-deck",

@@ -12,7 +12,7 @@ LUKS_MAPPER="e2e-root_${UUID_SUFFIX}"
 LUKS_PASSPHRASE="testpassphrase"
 
 # Configurable parameters
-BASE_IMAGE="${BASE_IMAGE:-ghcr.io/projectbluefin/bluefin:stable}"
+BASE_IMAGE="${BASE_IMAGE:-ghcr.io/ublue-os/bluefin:stable}"
 TARGET_IMAGE="${TARGET_IMAGE:-ghcr.io/projectbluefin/dakota:stable}"
 DISK_SIZE="${DISK_SIZE:-20G}"
 SSH_PORT="${SSH_PORT:-2222}"
@@ -72,15 +72,82 @@ fi
 # container, reproducing a dedicated-/var layout (e.g. anaconda's default).
 # btrfs+crypt is the fisherman desktop layout: ESP + ext4 /boot + btrfs on a
 # passphrase-unlocked LUKS2 root.
+# anaconda-btrfs is the layout the Bluefin ISO's Anaconda installs (#167
+# B2): ESP + ext4 /boot + one btrfs volume with the subvolumes root, home
+# and var, where / is subvol=root and fstab mounts /home and /var from the
+# other two. anaconda-btrfs+crypt puts that btrfs volume in LUKS2 (B3), the
+# ISO's "encrypt my data". See build_anaconda_layout below.
 IS_LUKS=false
 IS_LVM=false
+IS_ANACONDA=false
 case "$FILESYSTEM" in
     xfs+crypt|btrfs+crypt) IS_LUKS=true ;;
     xfs+lvm+crypt) IS_LUKS=true; IS_LVM=true ;;
+    anaconda-btrfs) IS_ANACONDA=true ;;
+    anaconda-btrfs+crypt) IS_ANACONDA=true; IS_LUKS=true ;;
+    # #167 B6: Anaconda custom partitioning with /home on its own ext4
+    # partition instead of the home subvolume.
+    anaconda-btrfs-home) IS_ANACONDA=true; ANACONDA_SEPARATE_HOME=true ;;
 esac
+ANACONDA_SEPARATE_HOME="${ANACONDA_SEPARATE_HOME:-false}"
 # Filesystem made on the root (and dedicated /var) device: "btrfs" for
-# btrfs+crypt, "xfs" for xfs+crypt and xfs+lvm+crypt, FILESYSTEM otherwise.
+# btrfs+crypt and the anaconda layouts, "xfs" for xfs+crypt and
+# xfs+lvm+crypt, FILESYSTEM otherwise.
 ROOT_FSTYPE="${FILESYSTEM%%+*}"
+ROOT_FSTYPE="${ROOT_FSTYPE#anaconda-}"
+ROOT_FSTYPE="${ROOT_FSTYPE%-home}"
+# 1 (anaconda-btrfs+crypt only, #167 B4): after the first boot, enroll a
+# TPM2 key slot with systemd-cryptenroll bound to PCR 7, as
+# `ujust setup-luks-tpm-unlock` does, and require every later boot to
+# unlock without the passphrase.
+E2E_TPM_UNLOCK="${E2E_TPM_UNLOCK:-0}"
+# #167 C2-C4, B7, E3, E4: one knob per cell. composefs-migrate mode only.
+# E2E_FIRMWARE: uefi (default); secureboot (OVMF with the Microsoft keys
+#   enrolled and Secure Boot on: Dakota must boot with it on, or the
+#   migration must refuse before it changes anything); bios (SeaBIOS: the
+#   migration must refuse and change nothing).
+# E2E_FILL_DISK=1: fill the disk until the migration cannot fit; it must
+#   refuse and change nothing.
+# E2E_WINDOWS_ESP=1: put a Windows Boot Manager on the same ESP and in the
+#   NVRAM; both must survive the migration, and systemd-boot must list it.
+# E2E_POWER_LOSS="3 4 5" (or 3,4,5): cut the power (sysrq b: no sync, no unmount) as
+#   each named phase starts, boot Bluefin again, then run the migration to
+#   the end over what the cut left.
+# E2E_RERUN=1: after the migration, run it again; the second run must change
+#   nothing.
+E2E_FIRMWARE="${E2E_FIRMWARE:-uefi}"
+E2E_FILL_DISK="${E2E_FILL_DISK:-0}"
+E2E_WINDOWS_ESP="${E2E_WINDOWS_ESP:-0}"
+E2E_POWER_LOSS="${E2E_POWER_LOSS:-}"
+E2E_POWER_LOSS="${E2E_POWER_LOSS//,/ }"
+E2E_RERUN="${E2E_RERUN:-0}"
+case "$E2E_FIRMWARE" in
+    uefi|secureboot|bios) ;;
+    *) echo "ERROR: unknown E2E_FIRMWARE '$E2E_FIRMWARE' (uefi, secureboot, bios)"; exit 1 ;;
+esac
+if { [ "$E2E_FIRMWARE" != uefi ] || [ "$E2E_FILL_DISK" = 1 ] || [ "$E2E_WINDOWS_ESP" = 1 ] \
+        || [ -n "$E2E_POWER_LOSS" ] || [ "$E2E_RERUN" = 1 ]; } \
+        && [ "$E2E_MODE" != "composefs-migrate" ]; then
+    echo "ERROR: E2E_FIRMWARE, E2E_FILL_DISK, E2E_WINDOWS_ESP, E2E_POWER_LOSS and E2E_RERUN need E2E_MODE=composefs-migrate"
+    exit 1
+fi
+# The cells where the only right outcome is a refusal that changes nothing.
+E2E_EXPECT_REFUSAL=0
+if [ "$E2E_FIRMWARE" = bios ] || [ "$E2E_FILL_DISK" = 1 ]; then
+    E2E_EXPECT_REFUSAL=1
+fi
+# 1: seed the "lived-in Bluefin" fixture (tests/lived-in.sh, #167 D3-D12)
+# before the migration and assert it after: a layered package (with a
+# reboot), a second administrator, rootless containers, NetworkManager
+# profiles, locale settings, /etc edits, dconf, a CUPS printer, SSH host
+# keys and Homebrew. composefs-migrate mode only.
+E2E_LIVED_IN="${E2E_LIVED_IN:-0}"
+if [ "$E2E_LIVED_IN" = "1" ] && [ "$E2E_MODE" != "composefs-migrate" ]; then
+    echo "ERROR: E2E_LIVED_IN=1 needs E2E_MODE=composefs-migrate"; exit 1
+fi
+if [ "$E2E_TPM_UNLOCK" = "1" ] && [ "$FILESYSTEM" != "anaconda-btrfs+crypt" ]; then
+    echo "ERROR: E2E_TPM_UNLOCK=1 needs FILESYSTEM=anaconda-btrfs+crypt"; exit 1
+fi
 # Volume group + logical volume names for the LVM scenario.
 LVM_VG="e2e_vg_${UUID_SUFFIX}"
 # Test variant: "migrate" (default — migrate, commit, rollback round-trip) or
@@ -900,7 +967,17 @@ if [ -z "$OVMF_PATH" ] || [ -z "$OVMF_VARS_TEMPLATE" ]; then
     echo "       from a Fedora container image." >&2
     exit 1
 fi
-echo "Using UEFI firmware:   $OVMF_PATH"
+if [ "$E2E_FIRMWARE" = secureboot ]; then
+    # Ubuntu's ovmf: the SMM build, and VARS with the Microsoft KEK and db
+    # enrolled and Secure Boot on.
+    OVMF_PATH=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+    OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+    if [ ! -f "$OVMF_PATH" ] || [ ! -f "$OVMF_VARS_TEMPLATE" ]; then
+        echo "ERROR: E2E_FIRMWARE=secureboot needs $OVMF_PATH and $OVMF_VARS_TEMPLATE" >&2
+        exit 1
+    fi
+fi
+echo "Using UEFI firmware:   $OVMF_PATH (E2E_FIRMWARE=$E2E_FIRMWARE)"
 echo "Using UEFI VARS:       $OVMF_VARS_TEMPLATE"
 
 # 2. Build the migration binary
@@ -1032,8 +1109,8 @@ CHECKPOINT="$WORKSPACE_DIR/disk.raw.pre-migration"
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
     echo "Package mode: using cloud-init-prepared disk; skipping bootc install and checkpoint restore"
     SKIP_SETUP=true
-elif [ "$IS_LUKS" = true ]; then
-    echo "LUKS mode: skipping pre-migration checkpoint (needs fresh LUKS setup)"
+elif [ "$IS_LUKS" = true ] || [ "$IS_ANACONDA" = true ]; then
+    echo "LUKS or Anaconda layout: skipping pre-migration checkpoint (needs a fresh install)"
     SKIP_SETUP=false
 elif [ -f "$CHECKPOINT" ]; then
     step "=== Restoring pre-migration checkpoint ==="
@@ -1122,6 +1199,219 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Install BASE as the Bluefin ISO's Anaconda does (#167 B2, B3). The facts
+# come from the ISO and Anaconda, not from guesses:
+# - projectbluefin/iso iso_files/configure_iso_anaconda.sh gives the Bluefin
+#   profile: default_scheme = BTRFS, btrfs_compression = zstd:1, and the
+#   mount points /, /home and /var, each one a btrfs subvolume.
+# - Anaconda's EFI platform (pyanaconda/modules/storage/platform.py) adds a
+#   500-600 MiB ESP at /boot/efi and a 2 GiB ext4 /boot. blivet names the
+#   subvolumes after their mount points (root, home, var) and gives the
+#   btrfs partition the plain Linux type: only partitions with a mount point
+#   get a discoverable type, and the btrfs partition has none.
+# - The ostreecontainer payload deploys with `bootc install to-filesystem
+#   --bootloader=grub` into the mounted root subvolume
+#   (pyanaconda/modules/payloads/payload/rpm_ostree/installation.py). The
+#   root mount options become rootflags=; blivet writes fstab lines for
+#   /boot, /boot/efi, /home and /var. Installs made before Anaconda's
+#   2026-11-05 change also have a / line, so this layout keeps it: that is
+#   what nearly every existing Bluefin user has.
+# - With "encrypt my data" the btrfs volume is in LUKS2, crypttab names it
+#   luks-<UUID> with the discard option, and the kernel gets
+#   rd.luks.uuid=luks-<UUID>.
+build_anaconda_layout() {
+    echo "anaconda: partitioning (ESP 600 MiB + ext4 /boot 2 GiB + btrfs)..."
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        # B6: btrfs for / and /var, then 12 GiB of ext4 for /home.
+        local disk_mib root_mib
+        disk_mib=$(( $(sudo blockdev --getsize64 "$LOOP_DEV") / 1048576 ))
+        root_mib=$(( disk_mib - 600 - 2048 - 12288 - 8 ))
+        sudo sfdisk "$LOOP_DEV" <<SFDISK
+label: gpt
+size=600MiB, type=uefi, name="EFI System Partition"
+size=2GiB,   type=linux
+size=${root_mib}MiB, type=linux
+type=linux
+SFDISK
+    else
+        sudo sfdisk "$LOOP_DEV" <<'SFDISK'
+label: gpt
+size=600MiB, type=uefi, name="EFI System Partition"
+size=2GiB,   type=linux
+type=linux
+SFDISK
+    fi
+    sudo partprobe "$LOOP_DEV" 2>/dev/null || true
+    sudo udevadm settle 2>/dev/null || true
+    ESP_PART="${LOOP_DEV}p1"
+    BOOT_PART="${LOOP_DEV}p2"
+    ROOT_PART="${LOOP_DEV}p3"
+    ROOT_DEV="$ROOT_PART"
+    local home_part="${LOOP_DEV}p4"
+    local luks_args="" crypttab_line=""
+    if [ "$IS_LUKS" = true ]; then
+        echo "anaconda: formatting the btrfs partition as LUKS2..."
+        printf '%s' "$LUKS_PASSPHRASE" | sudo cryptsetup luksFormat --batch-mode \
+            --type luks2 --key-file - "$ROOT_PART"
+        LUKS_UUID=$(sudo cryptsetup luksUUID "$ROOT_PART")
+        printf '%s' "$LUKS_PASSPHRASE" | sudo cryptsetup luksOpen \
+            --key-file - "$ROOT_PART" "$LUKS_MAPPER"
+        ROOT_DEV="/dev/mapper/$LUKS_MAPPER"
+        # Plymouth off for the same reason as the other LUKS cells: the
+        # prompt must reach the serial console the injector watches.
+        luks_args="rd.luks.uuid=luks-$LUKS_UUID rd.plymouth=0 plymouth.enable=0"
+        crypttab_line="luks-$LUKS_UUID UUID=$LUKS_UUID none discard"
+    fi
+    sudo podman run --privileged --rm -v /dev:/dev "$INSTALL_IMAGE" bash -c "
+        set -e
+        mkfs.vfat -F32 -n EFI $ESP_PART
+        mkfs.ext4 -F -q $BOOT_PART
+        mkfs.btrfs -f -q -L bluefin $ROOT_DEV
+        if [ $ANACONDA_SEPARATE_HOME = true ]; then mkfs.ext4 -F -q -L home $home_part; fi"
+    sudo udevadm settle 2>/dev/null || true
+    local top=/var/tmp/mnt-e2e-btrfs-top
+    sudo mkdir -p "$top"
+    sudo mount -o compress=zstd:1 "$ROOT_DEV" "$top"
+    sudo btrfs subvolume create "$top/root"
+    [ "$ANACONDA_SEPARATE_HOME" = true ] || sudo btrfs subvolume create "$top/home"
+    sudo btrfs subvolume create "$top/var"
+    sudo umount "$top"
+    sudo rmdir "$top"
+
+    INSTALL_ROOT=/var/tmp/mnt-e2e-install
+    sudo mkdir -p "$INSTALL_ROOT"
+    sudo mount -o subvol=root,compress=zstd:1 "$ROOT_DEV" "$INSTALL_ROOT"
+    sudo mkdir -p "$INSTALL_ROOT/boot"
+    sudo mount "$BOOT_PART" "$INSTALL_ROOT/boot"
+    sudo mkdir -p "$INSTALL_ROOT/boot/efi"
+    sudo mount "$ESP_PART" "$INSTALL_ROOT/boot/efi"
+
+    echo "anaconda: bootc install to-filesystem --bootloader=grub..."
+    # Same container flags as the LUKS path (see there). The kargs are what
+    # Anaconda passes from its bootloader module: rd.luks.uuid for LUKS.
+    local karg_flags=()
+    local karg
+    for karg in $luks_args; do
+        karg_flags+=("--karg=$karg")
+    done
+    sudo podman run --privileged --pid=host --rm \
+        --security-opt label=disable \
+        -v /dev:/dev \
+        -v /sys:/sys \
+        -v /var/tmp:/var/tmp \
+        -v "$WORKSPACE_DIR":/workspace \
+        --mount "type=bind,src=$INSTALL_ROOT,dst=/target,bind-propagation=rslave" \
+        "$INSTALL_IMAGE" \
+        bootc install to-filesystem \
+        --generic-image \
+        --skip-fetch-check \
+        --bootloader=none \
+        --stateroot=default \
+        "${karg_flags[@]}" \
+        --root-ssh-authorized-keys /workspace/test_key.pub \
+        /target
+
+    sudo mount -o remount,rw "$INSTALL_ROOT/boot" 2>/dev/null || true
+    sudo mount -o remount,rw "$INSTALL_ROOT/boot/efi" 2>/dev/null || true
+    sudo mount -o remount,rw "$INSTALL_ROOT" 2>/dev/null || true
+    # Anaconda runs bootupd for the firmware it booted with, so a UEFI
+    # install has GRUB for EFI only and no BIOS boot partition. bootc's
+    # --generic-image would also install GRUB for BIOS, which needs one; and
+    # without --generic-image, bootupd would change the NVRAM of the host
+    # that builds this disk. So bootc installs no bootloader and bootupd
+    # installs only the EFI component, the same files with no firmware
+    # change. The VM boots through the ESP's EFI/BOOT/BOOTX64.EFI fallback.
+    echo "anaconda: bootupctl backend install --component EFI..."
+    sudo podman run --privileged --pid=host --rm \
+        --security-opt label=disable \
+        -v /dev:/dev \
+        --mount "type=bind,src=$INSTALL_ROOT,dst=/target,bind-propagation=rslave" \
+        "$INSTALL_IMAGE" \
+        bootupctl backend install --write-uuid --component EFI \
+        --device "$LOOP_DEV" /target
+    local bls
+    for bls in "$INSTALL_ROOT"/boot/loader/entries/*.conf; do
+        [ -f "$bls" ] || continue
+        echo "anaconda: BLS $(basename "$bls"): $(grep '^options' "$bls")"
+        if ! grep -q 'rootflags=' "$bls"; then
+            echo "ERROR: bootc did not set rootflags= for the root subvolume" >&2
+            return 1
+        fi
+        if [ -n "$luks_args" ] && ! grep -q 'rd.luks.uuid=' "$bls"; then
+            sudo sed -i "s|^\(options .*\)|\1 $luks_args|" "$bls"
+        fi
+    done
+
+    local fs_uuid boot_uuid esp_uuid fstab deploy_dir home_line
+    fs_uuid=$(sudo blkid -o value -s UUID "$ROOT_DEV")
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        home_line="UUID=$(sudo blkid -o value -s UUID "$home_part") /home                   ext4    defaults        1 2"
+    else
+        home_line="UUID=$fs_uuid /home                   btrfs   subvol=home,compress=zstd:1 0 0"
+    fi
+    boot_uuid=$(sudo blkid -o value -s UUID "$BOOT_PART")
+    esp_uuid=$(sudo blkid -o value -s UUID "$ESP_PART")
+    for deploy_dir in "$INSTALL_ROOT"/ostree/deploy/default/deploy/*.0; do
+        [ -d "$deploy_dir/etc" ] || continue
+        fstab="$deploy_dir/etc/fstab"
+        echo "anaconda: fstab from bootc:"; sudo cat "$fstab" 2>/dev/null || true
+        # blivet writes the whole file; the bootc lines are replaced.
+        sudo tee "$fstab" >/dev/null <<FSTAB
+#
+# /etc/fstab
+# Created by anaconda
+#
+UUID=$fs_uuid /                       btrfs   subvol=root,compress=zstd:1 0 0
+UUID=$boot_uuid /boot                   ext4    defaults        1 2
+UUID=$esp_uuid          /boot/efi               vfat    umask=0077,shortname=winnt 0 2
+$home_line
+UUID=$fs_uuid /var                    btrfs   subvol=var,compress=zstd:1 0 0
+FSTAB
+        if [ -n "$crypttab_line" ]; then
+            echo "$crypttab_line" | sudo tee "$deploy_dir/etc/crypttab" >/dev/null
+        fi
+    done
+
+    # Anaconda installs with /var mounted from the var subvolume, so the
+    # deployment's /var content lands there; bootc wrote it to the
+    # stateroot. Copy it, then fill /var/home from the home subvolume's
+    # point of view: it starts empty, as on a fresh install.
+    local top2=/var/tmp/mnt-e2e-btrfs-top
+    sudo mkdir -p "$top2"
+    sudo mount "$ROOT_DEV" "$top2"
+    sudo cp -a "$INSTALL_ROOT/ostree/deploy/default/var/." "$top2/var/"
+    sudo rm -rf "$top2/var/home"
+    sudo mkdir -p "$top2/var/home"
+    # Anaconda relabels what it creates; new subvolume roots have no label.
+    # The labels are plain xattrs here (label=disable), as bootc writes them.
+    sudo podman run --rm --privileged --security-opt label=disable \
+        -v "$top2":/top "$INSTALL_IMAGE" bash -c '
+            set -e
+            setfattr -n security.selinux -v system_u:object_r:var_t:s0 /top/var
+            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/var/home
+            [ ! -d /top/home ] || setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /top/home'
+    echo "anaconda: subvolumes:"; sudo btrfs subvolume list "$top2"
+    sudo umount "$top2"
+    sudo rmdir "$top2"
+    if [ "$ANACONDA_SEPARATE_HOME" = true ]; then
+        local home_top=/var/tmp/mnt-e2e-home
+        sudo mkdir -p "$home_top"
+        sudo mount "$home_part" "$home_top"
+        sudo podman run --rm --privileged --security-opt label=disable \
+            -v "$home_top":/home-fs "$INSTALL_IMAGE" \
+            setfattr -n security.selinux -v system_u:object_r:home_root_t:s0 /home-fs
+        sudo umount "$home_top"
+        sudo rmdir "$home_top"
+    fi
+
+    sudo umount "$INSTALL_ROOT/boot/efi" "$INSTALL_ROOT/boot"
+    sudo umount "$INSTALL_ROOT"
+    if [ "$IS_LUKS" = true ]; then
+        sudo cryptsetup luksClose "$LUKS_MAPPER"
+    fi
+    echo "anaconda layout complete"
+}
+
 if [ "$SKIP_SETUP" = false ]; then
 step "=== Creating disk image ==="
 rm -f disk.raw
@@ -1131,7 +1421,10 @@ echo "Setting up loopback device..."
 LOOP_DEV=$(sudo losetup --show -f -P disk.raw)
 echo "Mounted loopback device: $LOOP_DEV"
 
-if [ "$IS_LUKS" = true ]; then
+if [ "$IS_ANACONDA" = true ]; then
+    build_anaconda_layout
+    SKIP_SETUP=true
+elif [ "$IS_LUKS" = true ]; then
     # Install the GRUB-based source (Bluefin) with a LUKS-encrypted root, then
     # let the migration convert it to systemd-boot + composefs. We drive LUKS
     # ourselves and use `bootc install to-filesystem` (fisherman's process)
@@ -1362,8 +1655,8 @@ fi
 # 5. Inject SSH keys and configuration (skip for LUKS — root is encrypted)
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
     echo "Package mode: cloud-init supplied SSH credentials and the e2e socket"
-elif [ "$IS_LUKS" = true ]; then
-    echo "LUKS mode: SSH key already injected by bootc install, skipping host-side injection"
+elif [ "$IS_LUKS" = true ] || [ "$IS_ANACONDA" = true ]; then
+    echo "LUKS or Anaconda layout: bootc install wrote the SSH key, skipping host-side injection"
 else
 step "=== Injecting SSH credentials to disk image ==="
 # Find the root partition (not the ESP/vfat).
@@ -1608,7 +1901,7 @@ count_luks_prompts() {
     perl -0777 -ne '
         s/\e\[[0-9;?]*[A-Za-z]//g;
         s/\[ *[0-9]+\.[0-9]+\][^\n]*(?:\n|\z)//g;
-        my $n = grep { /enter[ \t]+passphrase[ \t]+for[ \t]+disk[ \t]+root/i } split /\n/;
+        my $n = grep { /enter[ \t]+passphrase[ \t]+for[ \t]+disk/i } split /\n/;
         print $n;
     ' "$1" 2>/dev/null || echo 0
 }
@@ -1651,15 +1944,24 @@ VM_MEMORY_MB=4096
 # never writes them through to the host file — BootOrder changes from inside
 # the VM then vanish on reboot. q35 also matches what modern OVMF builds
 # target (the brew-packaged CODE assumes q35-class chipset).
+# #167 C2/C3: the firmware the VM boots with.
+case "$E2E_FIRMWARE" in
+    uefi) FIRMWARE_ARGS=(-machine q35
+        -drive "if=pflash,format=raw,readonly=on,file=$OVMF_PATH"
+        -drive "if=pflash,format=raw,file=$OVMF_VARS") ;;
+    secureboot) FIRMWARE_ARGS=(-machine "q35,smm=on"
+        -global "driver=cfi.pflash01,property=secure,value=on"
+        -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH"
+        -drive "if=pflash,format=raw,unit=1,file=$OVMF_VARS") ;;
+    bios) FIRMWARE_ARGS=(-machine q35) ;;
+esac
 qemu-system-x86_64 \
-    -machine q35 \
+    "${FIRMWARE_ARGS[@]}" \
     -m "$VM_MEMORY_MB" \
     -smp 2 \
     -nographic \
     $KVM_FLAG \
     $CPU_FLAG \
-    -drive if=pflash,format=raw,readonly=on,file="$OVMF_PATH" \
-    -drive if=pflash,format=raw,file="$OVMF_VARS" \
     -drive file=disk.raw,format=raw,if=virtio \
     "${PACKAGE_QEMU_ARGS[@]}" \
     -netdev user,id=n1,hostfwd=tcp::"$SSH_PORT"-:22 \
@@ -1697,6 +1999,125 @@ assert_boot_id_changed() {
     echo "OK: $label changed boot_id ($before -> $after)."
 }
 
+
+# Reboot the VM and wait until SSH answers from a new boot.
+reboot_vm_and_wait() {
+    local label="$1" before attempt
+    before=$(capture_boot_id)
+    ssh $SSH_OPTS root@localhost "systemctl reboot" 2>/dev/null || true
+    sleep 10
+    for attempt in $(seq 1 100); do
+        if ssh $SSH_OPTS root@localhost true 2>/dev/null \
+            && [ "$(capture_boot_id)" != "$before" ]; then
+            assert_boot_id_changed "$before" "$label"
+            return 0
+        fi
+        sleep 3
+    done
+    echo "FAIL: SSH did not answer after the $label (attempt $attempt)"
+    tail -100 qemu.log
+    exit 1
+}
+
+# #167 B4: a boot after TPM2 enrollment must unlock the root with the TPM.
+# The passphrase injector answers every prompt, so a TPM that does not
+# unlock still boots; the prompt count is what shows it.
+assert_tpm_unlock() {
+    local label="$1" before="$2" after
+    after=$(count_luks_prompts qemu.log)
+    if [ "$after" != "$before" ]; then
+        echo "FAIL: $label asked for the LUKS passphrase ($before -> $after prompts); the TPM2 key slot did not unlock it"
+        ssh $SSH_OPTS root@localhost "journalctl -b --no-pager -o cat | grep -iE 'tpm|cryptsetup|token' | tail -40" || true
+        exit 1
+    fi
+    echo "OK: $label unlocked the root with the TPM2 key slot (no passphrase prompt)."
+}
+
+# #167 B2/B3: on the Anaconda layout, homes come from the home subvolume and
+# /var from the var subvolume, before the migration and after it. -T takes
+# the mount that holds the path, so this holds whether the target mounts
+# the home subvolume at /home or at /var/home. Only an FSROOT is compared:
+# a btrfs subvolume mount reports it as the subvolume path.
+assert_anaconda_mounts() {
+    local label="$1"
+    [ "$IS_ANACONDA" = true ] || return 0
+    ssh $SSH_OPTS root@localhost "IS_LUKS='$IS_LUKS' SEPARATE_HOME='$ANACONDA_SEPARATE_HOME' bash -s" <<'ANAMOUNTS' || { echo "FAIL: Anaconda layout mounts ($label)"; exit 1; }
+set -euo pipefail
+findmnt -T /var/home
+findmnt -T /var/lib
+home_root=$(findmnt -no FSROOT -T /var/home)
+var_root=$(findmnt -no FSROOT -T /var/lib)
+if [ "$SEPARATE_HOME" = true ]; then
+    # #167 B6: homes on the ext4 /home partition.
+    home_fs=$(findmnt -no FSTYPE -T /var/home)
+    [ "$home_fs" = ext4 ] && [ "$home_root" = / ] \
+        || { echo "FAIL: /var/home is on $home_fs '$home_root', not the ext4 /home partition"; exit 1; }
+else
+    [ "$home_root" = /home ] || { echo "FAIL: /var/home is on '$home_root', not the home subvolume"; exit 1; }
+fi
+[ "$var_root" = /var ] || { echo "FAIL: /var is on '$var_root', not the var subvolume"; exit 1; }
+if [ "$IS_LUKS" = true ]; then
+    src=$(findmnt -no SOURCE -T /var/lib)
+    lsblk -no TYPE "${src%%[*}" | grep -qx crypt || { echo "FAIL: /var is not on the LUKS device ($src)"; exit 1; }
+fi
+echo "OK: homes on the home subvolume, /var on the var subvolume"
+ANAMOUNTS
+}
+
+# #167: everything a refused migration must leave as it was, printed in a
+# stable order so that two captures compare with diff: the OSTree
+# deployments, the BLS entries, the GRUB environment, every file on the ESP,
+# the NVRAM boot entries and the composefs state.
+boot_state_snapshot() {
+    ssh $SSH_OPTS root@localhost bash <<'BOOTSTATE'
+set -u
+echo "## ostree"; ostree admin status 2>&1
+echo "## bls"; sha256sum /boot/loader/entries/*.conf 2>/dev/null
+echo "## grubenv"; sha256sum /boot/grub2/grubenv 2>/dev/null
+echo "## esp"
+esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
+if [ -n "$esp" ]; then
+    mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
+    if [ -z "$mnt" ]; then
+        mnt=/run/e2e-esp; mkdir -p "$mnt"; mount -o ro "$esp" "$mnt"
+    fi
+    # OVMF rewrites NvVars (its NVRAM copy on the ESP) on every boot.
+    (cd "$mnt" && find . -type f ! -path ./NvVars -print0 | sort -z | xargs -0 -r sha256sum)
+    [ "$mnt" = /run/e2e-esp ] && umount "$mnt"
+fi
+echo "## nvram"; efibootmgr 2>/dev/null | grep -v '^BootCurrent'
+echo "## composefs"; find /sysroot/composefs /sysroot/state -mindepth 1 -maxdepth 2 2>/dev/null | sort
+BOOTSTATE
+}
+
+# #167 C2, C3, B7: the migration refused. Nothing it touched may differ,
+# and the next boot must be the same Bluefin deployment.
+assert_refusal_changed_nothing() {
+    local label="$1" after
+    echo "OK: $label: the migration refused (rc=${MIGRATE_RC:-?})"
+    after=$(boot_state_snapshot)
+    if ! diff -u <(printf '%s\n' "$BOOT_STATE_BEFORE") <(printf '%s\n' "$after"); then
+        echo "FAIL: $label: the refused migration changed the boot state (diff above)"
+        exit 1
+    fi
+    echo "OK: $label: the refused migration changed nothing"
+    reboot_vm_and_wait "reboot after the refused migration"
+    after=$(boot_state_snapshot)
+    if ! diff -u <(printf '%s\n' "$BOOT_STATE_BEFORE") <(printf '%s\n' "$after"); then
+        echo "FAIL: $label: the boot after the refusal is not the same system (diff above)"
+        exit 1
+    fi
+    [ "$(ssh $SSH_OPTS root@localhost "bootc status --json" | jq -r '.status.booted.ostree != null')" = true ] \
+        || { echo "FAIL: $label: the boot after the refusal is not the OSTree deployment"; exit 1; }
+    assert_system_healthy "after the refused migration"
+    step "=== $label: refusal PASSED ==="
+    exit 0
+}
+
+secure_boot_state() {
+    ssh $SSH_OPTS root@localhost \
+        "od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | awk '{print \$NF}'"
+}
 
 # Stream high-signal qemu serial output to stdout (full log is on disk in qemu.log).
 vm_tail vm-serial &
@@ -1743,6 +2164,36 @@ if [ "$IS_PACKAGE_INSTALL" = true ]; then
         ssh $SSH_OPTS root@localhost "cloud-init status --long; journalctl -u cloud-final --no-pager -n 100" || true
         exit 1
     fi
+fi
+
+assert_anaconda_mounts "source"
+
+case "$E2E_FIRMWARE" in
+    secureboot)
+        [ "$(secure_boot_state)" = 1 ] || { echo "FAIL: the source did not boot with Secure Boot on"; exit 1; }
+        echo "OK: the source booted with Secure Boot on (#167 C2)." ;;
+    bios)
+        ssh $SSH_OPTS root@localhost "test ! -d /sys/firmware/efi" \
+            || { echo "FAIL: the source booted with UEFI, not BIOS"; exit 1; }
+        echo "OK: the source booted with legacy BIOS (#167 C3)." ;;
+esac
+
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    # What `ujust setup-luks-tpm-unlock` does (projectbluefin/common
+    # luks-tpm2-autounlock): a TPM2 key slot bound to PCR 7, no PIN, no
+    # crypttab change. systemd-cryptsetup tries the token by itself.
+    step "=== TPM2 unlock: enrolling a TPM2 key slot (#167 B4) ==="
+    ssh $SSH_OPTS root@localhost "LUKS_PASSPHRASE='$LUKS_PASSPHRASE' bash -s" <<'TPMENROLL'
+set -euo pipefail
+dev=$(blkid -t TYPE=crypto_LUKS -o device | head -n 1)
+test -n "$dev" || { echo "FAIL: no LUKS device"; exit 1; }
+PASSWORD="$LUKS_PASSPHRASE" systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 "$dev"
+cryptsetup luksDump "$dev" | grep -q systemd-tpm2 || { echo "FAIL: no systemd-tpm2 token after enrollment"; exit 1; }
+echo "OK: TPM2 key slot enrolled on $dev"
+TPMENROLL
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
+    reboot_vm_and_wait "TPM2 enrollment reboot"
+    assert_tpm_unlock "source boot after TPM2 enrollment" "$TPM_PROMPTS_BEFORE"
 fi
 
 # 8. The migration pulls the target image directly from its upstream registry
@@ -3593,6 +4044,17 @@ else
     scp $SCP_OPTS target/debug/bootc-migrate root@localhost:/var/tmp/bootc-migrate
 fi
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # Before the harness fixture: seeding sets the hostname and makes
+    # realuser the first administrator, and the fixture below adds to both.
+    step "=== lived-in Bluefin: layering a package (#167 D4) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- layer" < "$SCRIPT_DIR/lived-in.sh"
+    reboot_vm_and_wait "layered-package reboot"
+    step "=== lived-in Bluefin: seeding (#167 D3-D12) ==="
+    ssh $SSH_OPTS root@localhost "bash -s -- seed" < "$SCRIPT_DIR/lived-in.sh"
+    scp $SCP_OPTS root@localhost:/var/lib/e2e-lived-in/expect ./lived-in.expect
+fi
+
 step "=== Injecting /etc fixtures (live, copied by migration) ==="
 ssh $SSH_OPTS root@localhost "E2E_PACKAGE_BASE='$E2E_PACKAGE_BASE' bash -s" <<'ETCFIX'
 set -e
@@ -3800,6 +4262,35 @@ echo "source os-release: $(grep -E '^(ID|ID_LIKE)=' /etc/os-release | tr '\n' ' 
 CROSSFIX
 fi
 
+if [ "$E2E_WINDOWS_ESP" = 1 ]; then
+    # #167 C4: a dual boot as Windows leaves it on the shared ESP: its loader
+    # in EFI/Microsoft/Boot and a "Windows Boot Manager" NVRAM entry after
+    # the Linux one. The loader here is a copy of a real PE file; nothing
+    # boots it.
+    step "=== dual boot: adding a Windows Boot Manager to the ESP (#167 C4) ==="
+    ssh $SSH_OPTS root@localhost bash <<'WINSEED'
+set -euo pipefail
+esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
+mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
+if [ -z "$mnt" ]; then mnt=/run/e2e-esp; mkdir -p "$mnt"; mount "$esp" "$mnt"; fi
+mkdir -p "$mnt/EFI/Microsoft/Boot"
+cp "$mnt/EFI/BOOT/BOOTX64.EFI" "$mnt/EFI/Microsoft/Boot/bootmgfw.efi"
+printf 'e2e BCD store\n' > "$mnt/EFI/Microsoft/Boot/BCD"
+(cd "$mnt" && sha256sum EFI/Microsoft/Boot/bootmgfw.efi EFI/Microsoft/Boot/BCD) > /var/lib/e2e-windows-esp.sha256
+order=$(efibootmgr | sed -n 's/^BootOrder: //p')
+disk=/dev/$(lsblk -no PKNAME "$esp")
+part=$(cat "/sys/class/block/$(basename "$esp")/partition")
+efibootmgr -q -c -d "$disk" -p "$part" -L "Windows Boot Manager" -l '\EFI\Microsoft\Boot\bootmgfw.efi'
+win=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -n 1)
+efibootmgr -q -o "$order,$win"
+efibootmgr -v | grep 'Windows Boot Manager' > /var/lib/e2e-windows-nvram
+[ "$mnt" = /run/e2e-esp ] && umount "$mnt"
+efibootmgr
+echo "OK: Windows Boot Manager on the ESP and last in BootOrder"
+WINSEED
+    scp $SCP_OPTS root@localhost:/var/lib/e2e-windows-esp.sha256 root@localhost:/var/lib/e2e-windows-nvram . 
+fi
+
 seed_ownership_fixture
 capture_health_baseline
 hold_timed_updaters
@@ -3892,11 +4383,79 @@ if [ "$E2E_CROSS_FAMILY" = "1" ] && [ "$IS_PACKAGE_INSTALL" != true ]; then
     MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
 fi
 
+if [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; then
+    # --force waives gates; a cell that tests a refusal must not pass it.
+    MIGRATE_CMD="${MIGRATE_CMD/ --force/}"
+fi
+if [ "$E2E_FILL_DISK" = 1 ]; then
+    # #167 B7: leave 2 GiB free on the filesystem that holds /sysroot,
+    # far below what Bluefin -> Dakota needs, and well above what the
+    # running system needs.
+    step "=== full disk: filling /sysroot's filesystem to 2 GiB free (#167 B7) ==="
+    ssh $SSH_OPTS root@localhost bash <<'FILL'
+set -euo pipefail
+avail=$(df --output=avail -B1 /sysroot | tail -n 1)
+fill=$(( avail - 2 * 1024 * 1024 * 1024 ))
+[ "$fill" -gt 0 ] && fallocate -l "$fill" /var/e2e-fill
+df -h /sysroot /var
+FILL
+fi
+if [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; then
+    BOOT_STATE_BEFORE=$(boot_state_snapshot)
+    echo "$BOOT_STATE_BEFORE" | sed 's/^/  [boot-state] /' | head -60
+fi
+for phase in $E2E_POWER_LOSS; do
+    # #167 E3: start the migration, cut the power as phase $phase starts,
+    # and require the next boot to be the untouched Bluefin. The final run
+    # below starts over what each cut left.
+    step "=== power loss: cutting the power at Phase $phase (#167 E3) ==="
+    timeout 60 ssh $SSH_OPTS root@localhost "echo 1 > /proc/sys/kernel/sysrq; rm -f /var/tmp/e2e-cut.log; nohup sh -c '$MIGRATE_CMD' > /var/tmp/e2e-cut.log 2>&1 < /dev/null &"
+    CUT_BOOT_ID=$(capture_boot_id)
+    cut=false
+    for _ in $(seq 1 1800); do
+        if timeout 20 ssh $SSH_OPTS root@localhost "grep -q '^=== Phase $phase:' /var/tmp/e2e-cut.log" 2>/dev/null; then
+            # The connection dies with the VM, and slirp never closes it:
+            # without a timeout this ssh waits forever (run 48555956154).
+            timeout 15 ssh $SSH_OPTS -o ServerAliveInterval=2 -o ServerAliveCountMax=2 \
+                root@localhost "echo b > /proc/sysrq-trigger" 2>/dev/null || true
+            cut=true
+            break
+        fi
+        if timeout 20 ssh $SSH_OPTS root@localhost "grep -q 'MIGRATION COMPLETED\|^Error\|Migration Failed' /var/tmp/e2e-cut.log" 2>/dev/null; then
+            ssh $SSH_OPTS root@localhost "tail -30 /var/tmp/e2e-cut.log" || true
+            echo "FAIL: the migration ended before Phase $phase started (see its log above)"; exit 1
+        fi
+        sleep 1
+    done
+    [ "$cut" = true ] || {
+        echo "FAIL: Phase $phase never started"
+        timeout 20 ssh $SSH_OPTS root@localhost "tail -40 /var/tmp/e2e-cut.log" || true
+        exit 1
+    }
+    sleep 10
+    for _ in $(seq 1 100); do
+        if timeout 20 ssh $SSH_OPTS root@localhost true 2>/dev/null && [ "$(capture_boot_id)" != "$CUT_BOOT_ID" ]; then
+            break
+        fi
+        sleep 3
+    done
+    assert_boot_id_changed "$CUT_BOOT_ID" "power cut at Phase $phase"
+    [ "$(ssh $SSH_OPTS root@localhost "bootc status --json" | jq -r '.status.booted.ostree != null')" = true ] \
+        || { echo "FAIL: after the power cut at Phase $phase the system did not boot Bluefin's OSTree deployment"; exit 1; }
+    # What the next run finds: the /boot and /sysroot mounts, and fstab.
+    timeout 30 ssh $SSH_OPTS root@localhost "findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS /boot /sysroot /boot/efi; grep -v '^#' /etc/fstab; ls -la /sysroot/composefs /sysroot/state 2>&1 | head -20" || true
+    assert_system_healthy "after the power cut at Phase $phase"
+    echo "OK: the power cut at Phase $phase left Bluefin booting."
+done
+
 if [ "$E2E_MODE" = "gui-migrate" ]; then
     gui_migrate_run
 else
     MIGRATE_START=$SECONDS
     {
+        # errexit would end this subshell on a failed migration before the
+        # rc is written, and the refusal cells (#167) need that rc.
+        set +e
         ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
           | tee /tmp/e2e-migrate.log \
           | awk '{ print "[migrate] " $0; fflush() }'
@@ -3944,6 +4503,13 @@ fetch_tui_artifacts() {
     ls -la "$WORKSPACE_DIR"/tui-*.cast "$WORKSPACE_DIR"/tui-snapshots 2>/dev/null || true
 }
 
+if [ "${MIGRATE_RC:-1}" != "0" ] && { [ "$E2E_EXPECT_REFUSAL" = 1 ] || [ "$E2E_FIRMWARE" = secureboot ]; }; then
+    assert_refusal_changed_nothing "E2E_FIRMWARE=$E2E_FIRMWARE E2E_FILL_DISK=$E2E_FILL_DISK"
+fi
+if [ "${MIGRATE_RC:-1}" = "0" ] && [ "$E2E_EXPECT_REFUSAL" = 1 ]; then
+    echo "FAIL: the migration did not refuse (E2E_FIRMWARE=$E2E_FIRMWARE E2E_FILL_DISK=$E2E_FILL_DISK); it must refuse and change nothing"
+    exit 1
+fi
 if [ "${MIGRATE_RC:-1}" != "0" ]; then
     echo "ERROR: migration binary exited with rc=${MIGRATE_RC:-?}" >&2
     if [ "$E2E_MODE" = "tui-migrate" ]; then
@@ -4173,6 +4739,21 @@ else
 fi
 STAGED_CHECK
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    # #167 D4: the plan named the layered package before the migration
+    # started. The preflight snapshot holds what the readiness report
+    # printed; the sentence itself is not pinned.
+    step "=== lived-in Bluefin: the plan named the layered package (#167 D4) ==="
+    LAYERED=$(sed -n 's/^layered_package=//p' lived-in.expect)
+    ssh $SSH_OPTS root@localhost "LAYERED='$LAYERED' bash -s" <<'PLANCHECK'
+set -euo pipefail
+snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
+jq -e --arg p "$LAYERED" '.local_package_changes.layered_packages | index($p)' "$snap" >/dev/null \
+    || { echo "FAIL: preflight did not name the layered package $LAYERED ($snap)"; jq .local_package_changes "$snap"; exit 1; }
+echo "OK: preflight named the layered package $LAYERED as not carried over"
+PLANCHECK
+fi
+
 step "=== Verifying migration artifacts before reboot ==="
 ssh $SSH_OPTS root@localhost bash <<'DIAG'
 set +e
@@ -4242,6 +4823,7 @@ PRE_MIGRATION_BOOT_ID=$(capture_boot_id)
 if [ "$E2E_MODE" = "gui-migrate" ]; then
     gui_migrate_restart
 else
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
     ssh $SSH_OPTS root@localhost "reboot" || true
 fi
 
@@ -4285,6 +4867,9 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    assert_tpm_unlock "first boot of the migrated system" "$TPM_PROMPTS_BEFORE"
+fi
 
 # 10. Run post-migration validation checks
 step "=== Running post-migration validation checks ==="
@@ -4306,6 +4891,27 @@ fi
 
 assert_system_healthy "post-migration"
 assert_l2_present "post-migration" "/var/tmp/bootc-migrate" "ostree -> composefs via CoreMigration"
+assert_anaconda_mounts "post-migration"
+if [ "$E2E_FIRMWARE" = secureboot ]; then
+    [ "$(secure_boot_state)" = 1 ] || { echo "FAIL: the migrated system did not boot with Secure Boot on"; exit 1; }
+    echo "OK: Dakota booted with Secure Boot on (#167 C2)."
+fi
+if [ "$E2E_WINDOWS_ESP" = 1 ]; then
+    step "=== dual boot: the Windows Boot Manager survived (#167 C4) ==="
+    scp $SCP_OPTS ./e2e-windows-esp.sha256 ./e2e-windows-nvram root@localhost:/run/
+    ssh $SSH_OPTS root@localhost bash <<'WINCHECK'
+set -euo pipefail
+esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
+mnt=$(findmnt -no TARGET "$esp" | head -n 1 || true)
+if [ -z "$mnt" ]; then mnt=/run/e2e-esp; mkdir -p "$mnt"; mount -o ro "$esp" "$mnt"; fi
+(cd "$mnt" && sha256sum -c /run/e2e-windows-esp.sha256) || { echo "FAIL: the Windows loader files changed"; exit 1; }
+efibootmgr -v | grep -qxF "$(cat /run/e2e-windows-nvram)" \
+    || { echo "FAIL: the Windows Boot Manager NVRAM entry changed or is gone"; efibootmgr -v; exit 1; }
+bootctl list --no-pager 2>/dev/null | grep -qi 'windows' \
+    || { echo "FAIL: systemd-boot does not list Windows"; bootctl list --no-pager || true; exit 1; }
+echo "OK: the Windows loader, its NVRAM entry and the systemd-boot Windows entry are there"
+WINCHECK
+fi
 
 # #309: the first-boot repair ran once, logged the ownership fix, and the
 # canary tree is back to its recorded owner and mtime.
@@ -4584,6 +5190,12 @@ if [ "$FLAT_SYS" != "flatpak-system-stub-com.example.SystemApp" ]; then
 fi
 echo "OK: Flatpak user + system installations preserved."
 
+if [ "$E2E_LIVED_IN" = "1" ]; then
+    step "=== lived-in Bluefin: asserting the fixture (#167 D3-D12) ==="
+    scp $SCP_OPTS ./lived-in.expect root@localhost:/run/e2e-lived-in.expect
+    ssh $SSH_OPTS root@localhost "bash -s -- assert" < "$SCRIPT_DIR/lived-in.sh"
+fi
+
 # --- composefs as a migration SOURCE ---
 # Runs in every composefs cell, because every one of them ends here: booted
 # into composefs, which is precisely the state the tool used to refuse. It
@@ -4594,6 +5206,23 @@ echo "OK: Flatpak user + system installations preserved."
 #
 # Free to run: no extra VM, no extra boot, and --dry-run stages nothing. It
 # must come before the undo test below, which takes the composefs state away.
+if [ "$E2E_RERUN" = 1 ]; then
+    # #167 E4: the user starts the tool again on the migrated system. It
+    # must not stage anything or change the boot state.
+    step "=== re-run: a second migration changes nothing (#167 E4) ==="
+    RERUN_BEFORE=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
+    RERUN_RC=0
+    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --skip-import" 2>&1 \
+        | sed 's/^/[rerun] /' || RERUN_RC=$?
+    RERUN_AFTER=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
+    if ! diff -u <(printf '%s\n' "$RERUN_BEFORE") <(printf '%s\n' "$RERUN_AFTER"); then
+        echo "FAIL: the second run changed the boot state or staged a deployment (rc=$RERUN_RC, diff above)"
+        exit 1
+    fi
+    [ "$RERUN_RC" = 0 ] || { echo "FAIL: the second run exited with rc=$RERUN_RC; it must say that there is nothing to do"; exit 1; }
+    echo "OK: the second run staged nothing, changed no boot state and succeeded."
+fi
+
 step "=== Verifying composefs is accepted as a migration source ==="
 
 CFS_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
@@ -4805,11 +5434,17 @@ fi
 # Save the original BootOrder (systemd-boot first) so we can restore it
 # from the OSTree-booted system before returning to composefs.
 ORIG_BOOTORDER=$(ssh $SSH_OPTS root@localhost "efibootmgr 2>/dev/null | awk '/^BootOrder:/ {print \$2}'")
-step "rollback: reordering BootOrder to $FEDORA_BOOTNUM,$SDBOOT_BOOTNUM (was $ORIG_BOOTORDER)"
-
-# Put Fedora shim first, sd-boot second. OVMF honours BootOrder.
+# Put Fedora shim first, sd-boot second, and keep every other entry after
+# them. OVMF honours BootOrder, and it deletes a boot option that BootOrder
+# no longer lists: with only the two entries, a Windows Boot Manager entry
+# (#167 C4) was gone after this boot (run 48569752906).
+ROLLBACK_BOOTORDER="$FEDORA_BOOTNUM,$SDBOOT_BOOTNUM"
+for entry in $(echo "$ORIG_BOOTORDER" | tr ',' ' '); do
+    case ",$ROLLBACK_BOOTORDER," in *",$entry,"*) ;; *) ROLLBACK_BOOTORDER="$ROLLBACK_BOOTORDER,$entry" ;; esac
+done
+step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
 PRE_ROLLBACK_BOOT_ID=$(capture_boot_id)
-ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $FEDORA_BOOTNUM,$SDBOOT_BOOTNUM >/dev/null && systemctl reboot" || true
+ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
 
 sleep 3
 wait_for_ssh_with_msg "OSTree rollback boot SSH" 360 "vm-rollback" || {
@@ -4963,10 +5598,12 @@ if [ "$RPMOSTREE_CRUFT" -ne 0 ]; then
 fi
 echo "OK: no rpm-ostree unit references in /etc/systemd/."
 
-# 3. No Bluefin-specific BLS entries on ESP (bootc composefs only).
-BLUEFIN_ESP=$(ssh $SSH_OPTS root@localhost "find /boot/efi/loader/entries -name '*bluefin*' -o -name '*ostree*' 2>/dev/null | wc -l")
-if [ "$BLUEFIN_ESP" -ne 0 ]; then
-    echo "FAIL: $BLUEFIN_ESP Bluefin/OSTree BLS entries still on ESP"; exit 1
+# 3. Every BLS entry on the ESP boots composefs. Judge an entry by what it
+# boots, not by its file name: Dakota's os-release ID is bluefin-dakota, so
+# bootc names its own entries bootc_bluefin_dakota-*.conf (#167).
+BLUEFIN_ESP=$(ssh $SSH_OPTS root@localhost "for f in /boot/efi/loader/entries/*.conf; do [ -f \"\$f\" ] || continue; grep -q '^options.* composefs=' \"\$f\" || echo \"\$f\"; done")
+if [ -n "$BLUEFIN_ESP" ]; then
+    echo "FAIL: ESP BLS entries that do not boot composefs (Bluefin/OSTree left over): $BLUEFIN_ESP"; exit 1
 fi
 echo "OK: ESP loader entries are composefs-only."
 

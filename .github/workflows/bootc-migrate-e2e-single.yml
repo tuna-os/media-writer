@@ -26,7 +26,7 @@ on:
       base:
         description: Base image the VM installs first
         required: false
-        default: ghcr.io/projectbluefin/bluefin:stable
+        default: ghcr.io/ublue-os/bluefin:stable
       target:
         description: Target image the migration/re-base moves to
         required: false
@@ -42,7 +42,29 @@ on:
         required: false
         default: btrfs
         type: choice
-        options: [btrfs, ext4, xfs, btrfs+crypt, xfs+crypt, xfs+lvm+crypt]
+        options: [btrfs, ext4, xfs, btrfs+crypt, xfs+crypt, xfs+lvm+crypt, anaconda-btrfs, anaconda-btrfs+crypt, anaconda-btrfs-home]
+      tpm_unlock:
+        description: >-
+          anaconda-btrfs+crypt only: enroll a TPM2 key slot after the first
+          boot and require later boots to unlock without the passphrase.
+        required: false
+        default: false
+        type: boolean
+      knobs:
+        description: >-
+          composefs-migrate only (#167): space-separated KEY=VALUE settings
+          for E2E_FIRMWARE (uefi, secureboot, bios), E2E_FILL_DISK (1),
+          E2E_WINDOWS_ESP (1), E2E_POWER_LOSS (phases, comma-separated,
+          e.g. 3,4,5) and E2E_RERUN (1). tests/run-e2e.sh documents each.
+        required: false
+        default: ""
+      lived_in:
+        description: >-
+          composefs-migrate only: seed the lived-in Bluefin fixture
+          (tests/lived-in.sh) before the migration and assert it after.
+        required: false
+        default: false
+        type: boolean
       disk_size:
         description: Guest disk size (ENOSPC shows up as misleading downstream errors)
         required: false
@@ -167,7 +189,7 @@ jobs:
            fromJSON('["self-hosted", "kvm"]') || 'ubuntu-24.04')) }}
     # Match the matrix's per-scenario budget. A cold hosted runner can spend
     # about an hour compiling before the full TUI migration flow starts.
-    timeout-minutes: ${{ (inputs.mode == 'tui-migrate' || inputs.mode == 'gui-migrate') && 150 || 90 }}
+    timeout-minutes: ${{ (inputs.mode == 'tui-migrate' || inputs.mode == 'gui-migrate' || contains(inputs.knobs, 'E2E_POWER_LOSS')) && 150 || 90 }}
     permissions:
       contents: read
       actions: read  # app_flatpak_run: download the Flatpak of another run
@@ -286,6 +308,8 @@ jobs:
           E2E_PACKAGE_COMMIT: ${{ inputs.package_commit && '1' || '0' }}
           E2E_APP_FLATPAK: ${{ inputs.app_flatpak_run != '' && 'app-flatpak/TunaOS-Media-Writer-Linux-x86_64.flatpak' || '' }}
           FILESYSTEM: ${{ inputs.filesystem }}
+          E2E_TPM_UNLOCK: ${{ inputs.tpm_unlock && '1' || '0' }}
+          E2E_LIVED_IN: ${{ inputs.lived_in && '1' || '0' }}
           DISK_SIZE: ${{ inputs.disk_size }}
           E2E_MODE: ${{ inputs.mode }}
           E2E_CROSS_BASE: ${{ inputs.cross_base && '1' || '0' }}
@@ -296,8 +320,17 @@ jobs:
           E2E_DE_FROM: ${{ inputs.de_from }}
           E2E_ALLOWED_FAILED_UNITS: ${{ inputs.allowed_failed_units }}
           E2E_ALLOWED_MISLABELED: ${{ inputs.allowed_mislabeled }}
+          KNOBS: ${{ inputs.knobs }}
         run: |
           set -o pipefail
+          E2E_FIRMWARE=uefi E2E_FILL_DISK=0 E2E_WINDOWS_ESP=0 E2E_POWER_LOSS="" E2E_RERUN=0
+          for knob in $KNOBS; do
+            case "$knob" in
+              E2E_FIRMWARE=*|E2E_FILL_DISK=*|E2E_WINDOWS_ESP=*|E2E_POWER_LOSS=*|E2E_RERUN=*)
+                printf -v "${knob%%=*}" '%s' "${knob#*=}" ;;
+              *) echo "::error::unknown knob '$knob'"; exit 1 ;;
+            esac
+          done
           sudo -E PATH="$PATH" \
             BASE_IMAGE="$BASE_IMAGE" \
             TARGET_IMAGE="$TARGET_IMAGE" \
@@ -307,6 +340,8 @@ jobs:
             E2E_PACKAGE_COMMIT="$E2E_PACKAGE_COMMIT" \
             E2E_APP_FLATPAK="$E2E_APP_FLATPAK" \
             FILESYSTEM="$FILESYSTEM" \
+            E2E_TPM_UNLOCK="$E2E_TPM_UNLOCK" \
+            E2E_LIVED_IN="$E2E_LIVED_IN" \
             DISK_SIZE="$DISK_SIZE" \
             E2E_MODE="$E2E_MODE" \
             E2E_CROSS_BASE="$E2E_CROSS_BASE" \
@@ -317,6 +352,11 @@ jobs:
             E2E_DE_FROM="$E2E_DE_FROM" \
             E2E_ALLOWED_FAILED_UNITS="$E2E_ALLOWED_FAILED_UNITS" \
             E2E_ALLOWED_MISLABELED="$E2E_ALLOWED_MISLABELED" \
+            E2E_FIRMWARE="$E2E_FIRMWARE" \
+            E2E_FILL_DISK="$E2E_FILL_DISK" \
+            E2E_WINDOWS_ESP="$E2E_WINDOWS_ESP" \
+            E2E_POWER_LOSS="$E2E_POWER_LOSS" \
+            E2E_RERUN="$E2E_RERUN" \
             ./tests/run-e2e.sh 2>&1 | tee e2e-run.log
 
       # tui-migrate runs record both interactive flows as asciicast v2

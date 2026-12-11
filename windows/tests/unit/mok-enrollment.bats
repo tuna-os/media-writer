@@ -164,7 +164,7 @@ E2E=tests/e2e/run-e2e.sh
     # v4l2loopback, signed by /etc/pki/akmods/certs/akmods-ublue.der.
     run python3 -I -c '
 import json, sys
-want = {"bluefin", "aurora", "bazzite", "bazzite-deck"}
+want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '
@@ -197,7 +197,7 @@ sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), so
     # The lookup itself: real catalog, both directions, and a missing catalog.
     # shellcheck source=/dev/null
     source tests/e2e/lib/mok.sh
-    [ "$(mok_catalog_enroll app/data/images.json ghcr.io/projectbluefin/bluefin:stable)" = universalblue ]
+    [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/bluefin:stable)" = universalblue ]
     [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/aurora:stable)" = universalblue ]
     [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/bazzite:stable)" = universalblue ]
     [ -z "$(mok_catalog_enroll app/data/images.json ghcr.io/projectbluefin/dakota:stable)" ]

@@ -1092,6 +1092,7 @@ mod tests {
     /// source/current/target, user-modified) → which list it lands in and
     /// whether a sidecar is written.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn etc_policy_table() {
         #[derive(Debug, PartialEq)]
         enum Bucket {

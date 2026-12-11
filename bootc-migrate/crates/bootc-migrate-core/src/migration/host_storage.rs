@@ -32,10 +32,50 @@ const INITRD_HEADROOM_BYTES: u64 = 5 * GIB;
 ///
 /// btrfs and ext4 support fs-verity, which `cfs pull` requires; XFS does not
 /// (as of kernel 6.12), so its composefs store lives in a loopback image.
+///
+/// btrfs on dm-crypt (LUKS, the Bluefin ISO's "encrypt my data") supports
+/// fs-verity, but a store written there fails verification: E2E runs on
+/// kernels 7.2.5, 7.3.4 and 7.3.8 logged "fs-verity … FILE CORRUPTED" on
+/// fresh composefs objects with no btrfs checksum error, and the migration's
+/// integrity check refused (#167 B3/B4). It happened with every btrfs layout
+/// on LUKS and not without LUKS, and it still happened with each object
+/// written back (fdatasync) before verity was enabled. An ext4 loopback on
+/// the same LUKS device verified every object (156,489 on xfs+crypt). So
+/// btrfs on dm-crypt also gets the loopback.
+///
 /// An unknown filesystem is treated as verity-capable — the pull will fail
 /// loudly rather than this silently building a loopback nobody asked for.
-pub fn needs_loopback(fs_type: Option<&str>) -> bool {
-    fs_type.unwrap_or("unknown") == "xfs"
+pub fn needs_loopback(fs_type: Option<&str>, on_dm_crypt: bool) -> bool {
+    match fs_type.unwrap_or("unknown") {
+        "xfs" => true,
+        "btrfs" => on_dm_crypt,
+        _ => false,
+    }
+}
+
+/// Whether `lsblk -nso TYPE <device>` output, which lists the device and
+/// every device below it, has a dm-crypt layer.
+pub fn lsblk_types_include_crypt(lsblk_types: &str) -> bool {
+    lsblk_types.lines().any(|t| t.trim() == "crypt")
+}
+
+/// Whether the filesystem at /sysroot sits on dm-crypt. A btrfs subvolume
+/// mount names its source `/dev/…[/subvol]`; the bracket is not the device.
+fn sysroot_on_dm_crypt() -> bool {
+    let Some(source) = Command::new("findmnt")
+        .args(["-n", "-o", "SOURCE", "/sysroot"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    else {
+        return false;
+    };
+    let device = source.split_once('[').map_or(source.as_str(), |(d, _)| d);
+    Command::new("lsblk")
+        .args(["-n", "-s", "-o", "TYPE", device])
+        .output()
+        .ok()
+        .is_some_and(|o| lsblk_types_include_crypt(&String::from_utf8_lossy(&o.stdout)))
 }
 
 /// Nominal size, in GB, for the ext4 loopback composefs store.
@@ -76,6 +116,58 @@ pub fn required_free_bytes(
         .saturating_add(INITRD_HEADROOM_BYTES)
 }
 
+/// Free space the check may count, adding the target data that an earlier,
+/// interrupted run left and that this run reuses (#167 E3).
+///
+/// The composefs store is content-addressed, so the objects already in it are
+/// not written again, and Phase 2 refreshes the target image in podman storage
+/// in place. Without this credit, a run after a power cut in Phase 3 found
+/// those ~20 GB missing from the free space and refused ("need 31.15 GB, have
+/// 31.13 GB"), so the user could not retry without cleaning up by hand. The
+/// credit is capped at the target's share of the requirement: leftovers never
+/// pay for the source repository or the initrd headroom.
+pub fn usable_free_bytes(
+    free: u64,
+    reusable_target_bytes: u64,
+    target_compressed_bytes: u64,
+) -> u64 {
+    let target_share = target_compressed_bytes.saturating_mul(TARGET_STORAGE_MULTIPLIER);
+    free.saturating_add(reusable_target_bytes.min(target_share))
+}
+
+/// Bytes of target data that an earlier run left for this one: the composefs
+/// store and the target image in podman storage. Best effort: what cannot be
+/// measured counts as nothing.
+fn reusable_target_bytes(target_image: &str) -> u64 {
+    let store = Command::new("/usr/bin/du")
+        .args(["-sb", "/sysroot/composefs"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    let podman_image = target_image
+        .strip_prefix("docker://")
+        .unwrap_or(target_image);
+    let image = Command::new("podman")
+        .args(["image", "inspect", "--format", "{{.Size}}", podman_image])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0);
+    store.saturating_add(image)
+}
+
 pub fn check_free_space(reflink_available: bool, target_image: &str) -> Result<()> {
     let ostree_repo = "/sysroot/ostree/repo";
     if !Path::new(ostree_repo).exists() {
@@ -98,15 +190,25 @@ pub fn check_free_space(reflink_available: bool, target_image: &str) -> Result<(
     let free = crate::preflight::get_free_space("/sysroot/composefs")
         .or_else(|_| crate::preflight::get_free_space("/sysroot"))?;
     let needed = required_free_bytes(ostree_size, target_size, reflink_available);
+    let reusable = reusable_target_bytes(target_image);
+    let free_raw = free;
+    let free = usable_free_bytes(free_raw, reusable, target_size);
 
     println!(
         "Free space check: ostree repo = {:.2} GB, target image = {:.2} GB compressed, free = {:.2} GB, needed ≈ {:.2} GB (reflink: {})",
         ostree_size as f64 / 1e9,
         target_size as f64 / 1e9,
-        free as f64 / 1e9,
+        free_raw as f64 / 1e9,
         needed as f64 / 1e9,
         reflink_available,
     );
+    if free > free_raw {
+        println!(
+            "Free space check: an earlier run left {:.2} GB of target data that this run reuses; counting {:.2} GB as free.",
+            reusable as f64 / 1e9,
+            free as f64 / 1e9,
+        );
+    }
 
     if free < needed {
         return Err(anyhow!(
@@ -130,15 +232,17 @@ pub(crate) fn prepare_composefs_storage(
     report: &PreflightReport,
     dry_run: bool,
 ) -> Result<Option<MountGuard>> {
+    let fs_type = report.fs_type.as_deref();
+    let on_dm_crypt = fs_type == Some("btrfs") && sysroot_on_dm_crypt();
     if dry_run {
         // Report against the same predicate a real run uses, so the dry run
         // cannot disagree with it.
-        if needs_loopback(report.fs_type.as_deref()) {
+        if needs_loopback(fs_type, on_dm_crypt) {
             println!("[DRY RUN] Would set up ext4 loopback at /sysroot/composefs for fs-verity.");
         }
         return Ok(None);
     }
-    if needs_loopback(report.fs_type.as_deref()) {
+    if needs_loopback(fs_type, on_dm_crypt) {
         let target = "/sysroot/composefs";
         let img_path = "/sysroot/composefs-loopback.ext4";
 
@@ -172,8 +276,19 @@ pub(crate) fn prepare_composefs_storage(
         // preflight), not by an arbitrary fixed ceiling.
         let size_gb = loopback_size_gb(report.ostree_repo_size_bytes, report.composefs_free_bytes);
         println!(
-            "XFS detected — setting up {size_gb} GB ext4 loopback for composefs verity support.",
+            "{} — setting up {size_gb} GB ext4 loopback for composefs verity support.",
+            if on_dm_crypt {
+                "btrfs on dm-crypt detected"
+            } else {
+                "XFS detected"
+            },
         );
+        if on_dm_crypt {
+            // Copy-on-write fragments a loop image that is written in place;
+            // the attribute must be set while the file is still empty.
+            fs::File::create(img_path).context("failed to create the composefs loopback image")?;
+            let _ = Command::new("chattr").args(["+C", img_path]).status();
+        }
 
         // Create sparse file (ext4 will allocate blocks on demand).
         let status = Command::new("truncate")
@@ -222,17 +337,41 @@ pub(crate) fn prepare_composefs_storage(
 
 #[cfg(test)]
 mod tests {
+    /// #167 E3: what an interrupted run left counts as free, up to the
+    /// target's share of the requirement.
+    #[test]
+    fn leftovers_of_an_interrupted_run_count_up_to_the_target_share() {
+        const GB: u64 = 1_000_000_000;
+        for (free, reusable, target, want) in [
+            (31 * GB, 0, 4 * GB, 31 * GB),
+            (31 * GB, 20 * GB, 4 * GB, 51 * GB),
+            (31 * GB, 50 * GB, 4 * GB, 51 * GB),
+            (0, 3 * GB, 4 * GB, 3 * GB),
+        ] {
+            assert_eq!(
+                usable_free_bytes(free, reusable, target),
+                want,
+                "free={free} reusable={reusable} target={target}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
-    fn only_xfs_needs_the_loopback_store() {
-        assert!(needs_loopback(Some("xfs")));
-        assert!(!needs_loopback(Some("btrfs")));
-        assert!(!needs_loopback(Some("ext4")));
+    fn loopback_store_for_xfs_and_for_btrfs_on_dm_crypt() {
+        assert!(needs_loopback(Some("xfs"), false));
+        assert!(!needs_loopback(Some("btrfs"), false));
+        assert!(needs_loopback(Some("btrfs"), true));
+        assert!(!needs_loopback(Some("ext4"), false));
+        assert!(!needs_loopback(Some("ext4"), true));
         // Unknown is treated as verity-capable on purpose: the pull fails
         // loudly rather than silently building a loopback nobody asked for.
-        assert!(!needs_loopback(None));
-        assert!(!needs_loopback(Some("unknown")));
+        assert!(!needs_loopback(None, false));
+        assert!(!needs_loopback(Some("unknown"), false));
+        assert!(lsblk_types_include_crypt("crypt\npart\ndisk\n"));
+        assert!(lsblk_types_include_crypt("lvm\ncrypt\npart\ndisk\n"));
+        assert!(!lsblk_types_include_crypt("part\ndisk\n"));
     }
 
     /// #42 sized this wrong three times. The property that matters is that

@@ -20,7 +20,7 @@
       "backend": "ostree",
       "platforms": {
         "windows-x86_64": {
-          "imageRef": "ghcr.io/projectbluefin/bluefin:stable",
+          "imageRef": "ghcr.io/ublue-os/bluefin:stable",
           "status": "green",
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
@@ -30,7 +30,7 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/projectbluefin/bluefin:stable"
+          "imageRef": "ghcr.io/ublue-os/bluefin:stable"
         }
       }
     },
@@ -379,6 +379,27 @@
       }
     },
     {
+      "id": "dakota-nvidia",
+      "name": "Dakota (NVIDIA)",
+      "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "emoji": "🐬",
+      "base": "Universal Blue (Fedora, composefs)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable"
+        }
+      }
+    },
+    {
       "id": "ohio",
       "name": "Ohio",
       "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
@@ -451,6 +472,44 @@
         },
         "linux": {
           "imageRef": "ghcr.io/tuna-os/marlin:gnome"
+        }
+      }
+    },
+    {
+      "id": "bazzite-nvidia-open",
+      "name": "Bazzite (NVIDIA Open)",
+      "description": "Bazzite for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-nvidia",
+      "name": "Bazzite (NVIDIA Legacy)",
+      "description": "Bazzite for older NVIDIA cards (Pascal, Maxwell and before), with the proprietary driver.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
         }
       }
     },
