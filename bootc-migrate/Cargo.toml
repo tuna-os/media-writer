@@ -11,7 +11,7 @@ version = "0.6.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tuna-os/media-writer"
-rust-version = "1.88.0"
+rust-version = "1.89.0"
 
 [workspace.dependencies]
 bootc-migrate-core = { path = "crates/bootc-migrate-core" }
