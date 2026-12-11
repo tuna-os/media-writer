@@ -37,6 +37,17 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
 
+### Changed (Secure Boot key screen, #167 C2)
+- With Secure Boot on, the end of the migration and the TUI's last screen
+  draw each MokManager screen the user sees on the next start, with what to
+  choose and the password.
+- A missed MokManager screen no longer depends on the user knowing mokutil.
+  The old system starts, and a unit in it queues the key again, so the
+  screen comes back on the next restart, up to 3 times. It stops when the
+  key is enrolled or when the new system's entry is no longer first. The
+  key is also on the ESP for MokManager's "Enroll key from disk".
+  `rollback` stops it.
+
 ### Fixed (Secure Boot, #167 C2)
 - With Secure Boot on, a migration to Dakota left a system that the firmware
   could not start through the new boot entry: the migration installed the
