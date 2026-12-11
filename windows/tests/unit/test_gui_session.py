@@ -99,6 +99,16 @@ qga_powershell() {
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("SCHEDULED", result.stdout)
 
+    def test_identity_probe_that_misses_once_is_asked_again(self):
+        # Run 48875876320: one missed 5 s identity probe ended a cell whose
+        # Bluefin install was already healthy.
+        result, _ = self.shell('''n=0
+qga_windows_probe() { n=$((n + 1)); [ "$n" -ge 2 ]; }
+gui_wait_interactive_session; echo "SCHEDULED probes=$n"''',
+                               REPLY="interactive-user=DESKTOP\\wootc\r\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SCHEDULED probes=2", result.stdout)
+
     def test_missing_or_failed_session_blocks_launch(self):
         for reply, rc in [("", "0"), ("a PowerShell error", "0"), ("interactive-user=DESKTOP\\wootc\nextra", "0"),
                           ("interactive-user=DESKTOP\\", "0"),

@@ -64,7 +64,22 @@ gui_wait_interactive_session() {
     deadline=$(deadline_in "$budget")
     remaining=$((deadline - $(date +%s)))
     [ "$remaining" -gt 0 ] || { infra_fail "Interactive Windows identity deadline expired"; return 1; }
-    "${WOOTC_GUI_IDENTITY:?Configure GUI first}" "$remaining" || { infra_fail "Interactive desktop observation requires positive Windows identity"; return 1; }
+    # The identity probe is read-only, so ask again inside the deadline. One
+    # 5 s probe, sent right after the caller's own identity wait closed its
+    # connection, failed run 48875876320 at its last step. Bluefin had
+    # installed, booted, migrated and reported healthy by then.
+    until "${WOOTC_GUI_IDENTITY:?Configure GUI first}" "$remaining"; do
+        if past_deadline "$deadline"; then
+            infra_fail "Interactive desktop observation requires positive Windows identity"
+            return 1
+        fi
+        sleep 5
+        remaining=$((deadline - $(date +%s)))
+        if [ "$remaining" -le 0 ]; then
+            infra_fail "Interactive desktop observation requires positive Windows identity"
+            return 1
+        fi
+    done
     while ! past_deadline "$deadline"; do
         remaining=$((deadline - $(date +%s)))
         [ "$remaining" -gt 0 ] || break
