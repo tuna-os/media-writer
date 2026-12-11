@@ -1029,6 +1029,9 @@ cleanup() {
     if [ -n "${PW_INJECTOR_PID:-}" ]; then
         kill "$PW_INJECTOR_PID" 2>/dev/null || true
     fi
+    if [ -n "${MOK_DRIVER_PID:-}" ]; then
+        kill "$MOK_DRIVER_PID" 2>/dev/null || true
+    fi
     exec 9>&- 2>/dev/null || true
     rm -f /tmp/e2e-qemu-stdin 2>/dev/null || true
     rm -f ./test_key ./test_key.pub
@@ -1770,6 +1773,60 @@ if [ "$IS_LUKS" = true ]; then
         done
     ) &
     PW_INJECTOR_PID=$!
+fi
+
+# #167 C2: Dakota signs systemd-boot and its kernel with its own key, so the
+# migration queues that key in the MOK list and the first start of Dakota
+# stops in MokManager. Answer it over the serial console as a user would:
+# a key, "Enroll MOK", "Continue", "Yes", the password, "Reboot". Each step
+# waits for its screen in the serial log, read past the previous step.
+MOK_PASSWORD=dakota
+serial_text_from() {
+    # The serial log from byte $1 on, without terminal control sequences.
+    tail -c +"$1" qemu.log 2>/dev/null | perl -pe 's/\e\[[0-9;?]*[A-Za-z]//g; s/[\x00-\x08\x0e-\x1f]//g'
+}
+mok_step() {
+    # mok_step <pattern> <keys>: wait up to 120 s for <pattern> past
+    # MOK_OFFSET, then send <keys> (printf format) and move MOK_OFFSET on.
+    local pattern="$1" keys="$2" i
+    for i in $(seq 1 120); do
+        if serial_text_from "$MOK_OFFSET" | grep -aqiE "$pattern"; then
+            sleep 2
+            MOK_OFFSET=$(( $(stat -c %s qemu.log) + 1 ))
+            # shellcheck disable=SC2059
+            printf "$keys" >&9
+            echo "[mok] '$pattern' -> sent keys"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "[mok] WARNING: no '$pattern' on the serial console within 120 s"
+    return 1
+}
+if [ "$E2E_FIRMWARE" = secureboot ]; then
+    if [ "$QEMU_STDIN" = /dev/null ]; then
+        PW_FIFO=/tmp/e2e-qemu-stdin
+        rm -f "$PW_FIFO"
+        mkfifo "$PW_FIFO"
+        exec 9<>"$PW_FIFO"
+        QEMU_STDIN="$PW_FIFO"
+    fi
+    (
+        MOK_OFFSET=1
+        down=$'\e[B'
+        while sleep 2; do
+            serial_text_from "$MOK_OFFSET" | grep -aqi 'Press any key to perform MOK management' || continue
+            echo "[mok] MokManager is waiting; enrolling the queued key (#167 C2)"
+            mok_step 'Press any key to perform MOK management' ' ' &&
+                mok_step 'Enroll MOK' "${down}\r" &&
+                mok_step 'View key 0' "${down}\r" &&
+                mok_step 'Enroll the key' "${down}\r" &&
+                mok_step 'Password' "${MOK_PASSWORD}\r" &&
+                mok_step 'Reboot' '\r' &&
+                echo "[mok] enrolled; MokManager reboots"
+        done
+    ) &
+    MOK_DRIVER_PID=$!
 fi
 
 # Run QEMU in the background
@@ -5268,8 +5325,11 @@ wait_for_ssh_with_msg() {
 
 # Capture the Boot#### entry for the Fedora\shim path and Linux Boot Manager.
 # awk: strip all non-digits from Boot####* → bare hex number (0007, 0008).
-FEDORA_BOOTNUM=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null | awk '/shimx64.efi/ { gsub(/[^0-9]/, \"\", \$1); print \$1; exit }'")
-SDBOOT_BOOTNUM=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null | awk '/Linux Boot Manager/ { gsub(/[^0-9]/, \"\", \$1); print \$1; exit }'")
+# With Secure Boot on (#167 C2) the migrated system starts through Dakota's
+# own shim (\EFI\dakota\shimx64.efi), not through "Linux Boot Manager".
+NVRAM_NOW=$(ssh $SSH_OPTS root@localhost "efibootmgr -v 2>/dev/null")
+FEDORA_BOOTNUM=$(echo "$NVRAM_NOW" | grep -i 'fedora.shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1)
+SDBOOT_BOOTNUM=$(echo "$NVRAM_NOW" | grep -iE 'Linux Boot Manager|dakota.shimx64\.efi' | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n 1)
 if [ -z "$FEDORA_BOOTNUM" ] || [ -z "$SDBOOT_BOOTNUM" ]; then
     echo "FAIL: could not locate shim ($FEDORA_BOOTNUM) or Linux Boot Manager ($SDBOOT_BOOTNUM) in efibootmgr"
     ssh $SSH_OPTS root@localhost "efibootmgr -v" >&2
