@@ -50,7 +50,9 @@ param(
     [string]$SetupBrand = "wootc",
     # Fault-injection axis (#288): injects simulated failure or cancellation
     # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot".
-    [ValidateSet("root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "")]
+    # "deploy-failure" arms normally and hands wootc.fault to the deployer,
+    # which fails after it mounts NTFS (deploy.sh).
+    [ValidateSet("root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure", "")]
     [string]$FaultInject = ""
 )
 
@@ -192,6 +194,9 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
+# The deployer-side fault. Without it the matrix's deploy-failure cell was
+# refused by the ValidateSet above before any setup ran (run 48867596147).
+if ($FaultInject -eq "deploy-failure") { $WootcKargs += " wootc.fault=deploy-failure" }
 # ── BitLocker / FDE (SPEC §3.5) ─────────────────────────────────────────────
 # The deployer mounts the host NTFS from Linux; on a BitLocker-protected C: it
 # would see FVE ciphertext, so root.disk cannot live there. We never force a
