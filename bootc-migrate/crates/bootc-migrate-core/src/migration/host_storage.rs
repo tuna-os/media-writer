@@ -33,49 +33,21 @@ const INITRD_HEADROOM_BYTES: u64 = 5 * GIB;
 /// btrfs and ext4 support fs-verity, which `cfs pull` requires; XFS does not
 /// (as of kernel 6.12), so its composefs store lives in a loopback image.
 ///
-/// btrfs on dm-crypt (LUKS, the Bluefin ISO's "encrypt my data") supports
-/// fs-verity, but a store written there fails verification: E2E runs on
-/// kernels 7.2.5, 7.3.4 and 7.3.8 logged "fs-verity … FILE CORRUPTED" on
-/// fresh composefs objects with no btrfs checksum error, and the migration's
-/// integrity check refused (#167 B3/B4). It happened with every btrfs layout
-/// on LUKS and not without LUKS, and it still happened with each object
-/// written back (fdatasync) before verity was enabled. An ext4 loopback on
-/// the same LUKS device verified every object (156,489 on xfs+crypt). So
-/// btrfs on dm-crypt also gets the loopback.
+/// btrfs supports fs-verity, but the source kernels do not read it reliably.
+/// On btrfs over dm-crypt (LUKS, the Bluefin ISO's "encrypt my data"), E2E
+/// runs on kernels 7.2.5, 7.3.4 and 7.3.8 logged "fs-verity … FILE
+/// CORRUPTED" on fresh composefs objects with no btrfs checksum error, and
+/// the integrity check refused (#167 B3/B4). An ext4 loopback on the same
+/// LUKS device verified every object. Without LUKS the kernel logged the
+/// same reports in every E2E run on plain btrfs that reached Phase 3 (12 of
+/// 12, 6 to 109 each, for example run 48769570598). There the retried reads
+/// succeeded, so the read-back check passed over them (#167). So every btrfs
+/// root gets the loopback, as XFS does.
 ///
 /// An unknown filesystem is treated as verity-capable — the pull will fail
 /// loudly rather than this silently building a loopback nobody asked for.
-pub fn needs_loopback(fs_type: Option<&str>, on_dm_crypt: bool) -> bool {
-    match fs_type.unwrap_or("unknown") {
-        "xfs" => true,
-        "btrfs" => on_dm_crypt,
-        _ => false,
-    }
-}
-
-/// Whether `lsblk -nso TYPE <device>` output, which lists the device and
-/// every device below it, has a dm-crypt layer.
-pub fn lsblk_types_include_crypt(lsblk_types: &str) -> bool {
-    lsblk_types.lines().any(|t| t.trim() == "crypt")
-}
-
-/// Whether the filesystem at /sysroot sits on dm-crypt. A btrfs subvolume
-/// mount names its source `/dev/…[/subvol]`; the bracket is not the device.
-fn sysroot_on_dm_crypt() -> bool {
-    let Some(source) = Command::new("findmnt")
-        .args(["-n", "-o", "SOURCE", "/sysroot"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    else {
-        return false;
-    };
-    let device = source.split_once('[').map_or(source.as_str(), |(d, _)| d);
-    Command::new("lsblk")
-        .args(["-n", "-s", "-o", "TYPE", device])
-        .output()
-        .ok()
-        .is_some_and(|o| lsblk_types_include_crypt(&String::from_utf8_lossy(&o.stdout)))
+pub fn needs_loopback(fs_type: Option<&str>) -> bool {
+    matches!(fs_type.unwrap_or("unknown"), "xfs" | "btrfs")
 }
 
 /// Nominal size, in GB, for the ext4 loopback composefs store.
@@ -233,16 +205,16 @@ pub(crate) fn prepare_composefs_storage(
     dry_run: bool,
 ) -> Result<Option<MountGuard>> {
     let fs_type = report.fs_type.as_deref();
-    let on_dm_crypt = fs_type == Some("btrfs") && sysroot_on_dm_crypt();
+    let on_btrfs = fs_type == Some("btrfs");
     if dry_run {
         // Report against the same predicate a real run uses, so the dry run
         // cannot disagree with it.
-        if needs_loopback(fs_type, on_dm_crypt) {
+        if needs_loopback(fs_type) {
             println!("[DRY RUN] Would set up ext4 loopback at /sysroot/composefs for fs-verity.");
         }
         return Ok(None);
     }
-    if needs_loopback(fs_type, on_dm_crypt) {
+    if needs_loopback(fs_type) {
         let target = "/sysroot/composefs";
         let img_path = "/sysroot/composefs-loopback.ext4";
 
@@ -277,13 +249,13 @@ pub(crate) fn prepare_composefs_storage(
         let size_gb = loopback_size_gb(report.ostree_repo_size_bytes, report.composefs_free_bytes);
         println!(
             "{} — setting up {size_gb} GB ext4 loopback for composefs verity support.",
-            if on_dm_crypt {
-                "btrfs on dm-crypt detected"
+            if on_btrfs {
+                "btrfs detected"
             } else {
                 "XFS detected"
             },
         );
-        if on_dm_crypt {
+        if on_btrfs {
             // Copy-on-write fragments a loop image that is written in place;
             // the attribute must be set while the file is still empty.
             fs::File::create(img_path).context("failed to create the composefs loopback image")?;
@@ -359,19 +331,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loopback_store_for_xfs_and_for_btrfs_on_dm_crypt() {
-        assert!(needs_loopback(Some("xfs"), false));
-        assert!(!needs_loopback(Some("btrfs"), false));
-        assert!(needs_loopback(Some("btrfs"), true));
-        assert!(!needs_loopback(Some("ext4"), false));
-        assert!(!needs_loopback(Some("ext4"), true));
+    fn loopback_store_for_xfs_and_every_btrfs() {
+        assert!(needs_loopback(Some("xfs")));
+        assert!(needs_loopback(Some("btrfs")));
+        assert!(!needs_loopback(Some("ext4")));
         // Unknown is treated as verity-capable on purpose: the pull fails
         // loudly rather than silently building a loopback nobody asked for.
-        assert!(!needs_loopback(None, false));
-        assert!(!needs_loopback(Some("unknown"), false));
-        assert!(lsblk_types_include_crypt("crypt\npart\ndisk\n"));
-        assert!(lsblk_types_include_crypt("lvm\ncrypt\npart\ndisk\n"));
-        assert!(!lsblk_types_include_crypt("part\ndisk\n"));
+        assert!(!needs_loopback(None));
+        assert!(!needs_loopback(Some("unknown")));
     }
 
     /// #42 sized this wrong three times. The property that matters is that
