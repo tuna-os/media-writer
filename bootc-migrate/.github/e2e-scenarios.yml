@@ -179,8 +179,9 @@
 # #167 C2-C4, B7, E3, E4: firmware, a full disk, power loss and a second
 # run, each in its own cell (tests/run-e2e.sh documents the knobs).
 # Non-gating until each has three green nightly runs in a row.
-# C2 boots the OVMF build the Windows E2E boots with Secure Boot on these
-# runners (tests/run-e2e.sh: Debian's OVMF_CODE_4M.ms.fd, no S3, no VMX).
+# C2 runs the QEMU 10 and OVMF that the Windows E2E boots with Secure Boot
+# on hosted runners (dockurr/windows; tests/run-e2e.sh). The runners' own
+# QEMU 8.2 faults at SMBASE with SMM on.
 - name: "bluefin -> dakota with Secure Boot on (#167 C2)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable

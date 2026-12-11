@@ -795,10 +795,12 @@ if [ -z "$OVMF_PATH" ] || [ -z "$OVMF_VARS_TEMPLATE" ]; then
 fi
 if [ "$E2E_FIRMWARE" = secureboot ]; then
     # The SMM build of OVMF, and VARS with the Microsoft KEK and db enrolled
-    # and Secure Boot on. Ubuntu 24.04's build faulted at SMBASE on the
-    # hosted runners (run 48555886581: #UD at 0x30000), while the Windows
-    # E2E boots Secure Boot on the same runners with Debian's build from its
-    # dockurr/windows image. Take that pair from the pinned image.
+    # and Secure Boot on. On the hosted runners, Ubuntu 24.04's QEMU 8.2
+    # faulted at SMBASE with its own build and with Debian's (runs
+    # 48555886581, 48749880295: #UD at 0x30000). The Windows E2E boots
+    # Secure Boot on hosted runners with the QEMU 10 and OVMF of its
+    # dockurr/windows image, so this cell runs QEMU from that pinned image
+    # too (QEMU_CMD below).
     SECBOOT_FW_IMAGE="${E2E_SECBOOT_FW_IMAGE:-docker.io/dockurr/windows:6.02}"
     SECBOOT_FW_DIR="$WORKSPACE_DIR/secboot-fw"
     mkdir -p "$SECBOOT_FW_DIR"
@@ -1849,7 +1851,17 @@ case "$E2E_FIRMWARE" in
         -drive "if=pflash,format=raw,unit=1,file=$OVMF_VARS") ;;
     bios) FIRMWARE_ARGS=(-machine q35) ;;
 esac
-qemu-system-x86_64 \
+QEMU_CMD=(qemu-system-x86_64)
+if [ "$E2E_FIRMWARE" = secureboot ]; then
+    # Host network: hostfwd binds the SSH port on the runner. The workspace
+    # (disk, firmware) and /tmp (swtpm socket) keep their paths inside.
+    QEMU_CMD=(sudo podman run --rm -i --network host --device /dev/kvm
+        --security-opt label=disable
+        -v "$WORKSPACE_DIR:$WORKSPACE_DIR" -v /tmp:/tmp -w "$PWD"
+        --entrypoint qemu-system-x86_64 "$SECBOOT_FW_IMAGE")
+    "${QEMU_CMD[@]}" --version | head -n 1
+fi
+"${QEMU_CMD[@]}" \
     "${FIRMWARE_ARGS[@]}" \
     -m 4096 \
     -smp 2 \
