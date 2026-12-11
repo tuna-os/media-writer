@@ -1,25 +1,13 @@
 name: Native configuration observations
 on:
-  pull_request:
-    paths:
-      - 'windows/app/native_configuration*'
-      - 'windows/app/native_storage*'
-      - 'windows/app/serve.go'
-      - 'windows/app/status_location_windows.go'
-      - 'windows/app/app.go'
-      - 'windows/app/catalog.go'
-      - 'windows/app/native_serve_windows.go'
-      - 'windows/app/go.mod'
-      - 'windows/app/go.sum'
-      - 'windows/tests/native_configuration_controls.py'
-      - 'windows/shell/Wootc.Shell.Native/NativeEngineSession.cs'
-      - '.github/workflows/windows-native-configuration.yml'
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-native-configuration-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

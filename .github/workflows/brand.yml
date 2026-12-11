@@ -5,7 +5,8 @@ name: brand
 # Cheap and repository-wide, so it runs on every pull request.
 
 on:
-  pull_request:
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: brand-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

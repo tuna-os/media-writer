@@ -42,7 +42,11 @@ class WorkflowSafety(unittest.TestCase):
         for name in ('windows-ci.yml',):
             with self.subTest(workflow=name):
                 concurrency = block((WORKFLOWS / name).read_text(), 'concurrency:')
-                self.assertIn('${{ github.workflow }}-${{ github.event_name }}', concurrency)
+                # A fixed prefix, not ${{ github.workflow }}: pr.yml calls this
+                # workflow, and a called workflow in its caller's group is
+                # cancelled as a deadlock.
+                self.assertIn('windows-ci-${{ github.event_name }}', concurrency)
+                self.assertNotIn('github.workflow', concurrency)
                 self.assertIn('${{ github.event.pull_request.number || github.run_id }}', concurrency)
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
 

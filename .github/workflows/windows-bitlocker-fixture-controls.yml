@@ -1,11 +1,8 @@
 name: BitLocker fixture controls
 
 on:
-  pull_request:
-    paths:
-      - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
-      - 'windows/tests/lint-ps1.ps1'
-      - '.github/workflows/windows-bitlocker-fixture-controls.yml'
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -18,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-bitlocker-fixture-controls-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

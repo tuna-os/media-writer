@@ -1,25 +1,15 @@
 name: VM guest observer source controls
 
 on:
-  pull_request:
-    paths:
-      - 'windows/app/vm_guest*.go'
-      - 'windows/app/vm_qmp.go'
-      - 'windows/app/vm_display.go'
-      - 'windows/app/native_peer_windows.go'
-      - 'windows/app/go.mod'
-      - 'windows/app/go.sum'
-      - 'windows/tests/e2e/phase3_ancestry.py'
-      - 'windows/payload/vm-observer/**'
-      - 'windows/tests/unit/test_vm_guest_probe.py'
-      - '.github/workflows/windows-vm-guest-observer-controls.yml'
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-vm-guest-observer-controls-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

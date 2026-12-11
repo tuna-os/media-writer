@@ -7,13 +7,11 @@ on:
         description: Exact reviewed 40-hex source commit (must match selected ref)
         required: true
         type: string
-  # A PR runs this only when the workflow itself changes. Its `controls` job is
+  # Pull requests reach this workflow through pr.yml, and run it only when the
+  # workflow itself changes. Its `controls` job is
   # a strict subset of `source` in linux-package-runtime.yml, which already runs
   # on every change to the package-runtime sources and tests.
-  pull_request:
-    paths:
-      - .github/workflows/windows-linux-package-execute.yml
-
+  workflow_call:
 permissions:
   contents: read
 

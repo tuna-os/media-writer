@@ -1,49 +1,6 @@
 name: WinUI preview
 
 on:
-  pull_request:
-    paths:
-      - 'windows/shell/**'
-      - 'windows/packaging/brand.py'
-      - 'windows/packaging/shim-authorities.py'
-      - 'windows/app/branding/**'
-      - 'windows/tests/unit/test_native_release.py'
-      - 'windows/tests/unit/brand-blessings.bats'
-      - 'windows/tests/unit/release-pipeline.bats'
-      - 'windows/tests/unit/fixtures/e2e-drive/**'
-      - 'windows/app/native_install*'
-      - 'windows/tests/unit/fixtures/install-progress/**'
-      - 'windows/app/native_maintenance*'
-      - 'windows/tests/unit/fixtures/native-maintenance/**'
-      - 'windows/app/native_vm*'
-      - 'windows/tests/unit/fixtures/native-vm/**'
-      - 'windows/tests/unit/fixtures/native-gallery/**'
-      - 'windows/tests/unit/fixtures/install-recovery/**'
-      - 'windows/app/status_install_recovery*'
-      - 'windows/tests/native_configuration_flush_controls.py'
-      - 'windows/tests/windows_owned_process.py'
-      - 'windows/app/serve*'
-      - 'windows/app/native_peer*'
-      - 'windows/app/native_pipe*'
-      - 'windows/app/native_handshake*'
-      - 'windows/app/native_package*'
-      - 'windows/app/native_serve*'
-      - 'windows/app/native_readiness*'
-      - 'windows/app/native_audit*'
-      - 'windows/app/native_configuration*'
-      - 'windows/app/native_storage*'
-      - 'windows/app/main.go'
-      - 'windows/app/status_location*'
-      - 'windows/app/tools/gendto/**'
-      - '.github/workflows/windows-winui-preview.yml'
-      # The writer mode bundles the media helper built from this tree.
-      - 'helper/**'
-      # The shared catalog: native-build runs the app module's go test.
-      - 'catalog/**'
-      # The MSI: its Group Policy templates and its release file name.
-      - 'windows/packaging/admx.py'
-      - 'windows/tests/unit/test_msi_ids.py'
-      - 'brand/brand.json'
   # A release published by a person triggers this directly. Releases cut by
   # release.yml use GITHUB_TOKEN, which never triggers other workflows, so
   # those are attached by dispatching this workflow at the release tag with
@@ -60,6 +17,8 @@ on:
   # named <assetPrefix>-Windows-x64.msi from brand/brand.json, and
   # signing-windows-x64 (helper/PROTOCOL.md "Release assets"). A call runs
   # only the package job for that brand, without the preview setup tests.
+  # pr.yml calls it with no brand for a pull request: that is the old
+  # pull_request run (a rotating brand slice plus the preview setup tests).
   workflow_call:
     inputs:
       version:
@@ -68,9 +27,10 @@ on:
         required: false
         default: ''
       brand:
-        description: 'The brand to package (app/branding/<brand>).'
+        description: 'The brand to package (app/branding/<brand>). Empty = the pull request run (pr.yml).'
         type: string
-        required: true
+        required: false
+        default: ''
       release_tag:
         description: >-
           A media-writer release tag (media-writer-vX.Y.Z). With

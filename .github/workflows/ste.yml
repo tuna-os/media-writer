@@ -17,12 +17,8 @@ permissions:
 # to make a pull request pass.
 
 on:
-  pull_request:
-    paths:
-      - '**.md'
-      - '**.mdx'
-      - '**/.ste-budget'
-      - .github/workflows/ste.yml
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -33,7 +29,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ste-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

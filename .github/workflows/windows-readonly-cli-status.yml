@@ -1,21 +1,15 @@
 name: Read-only CLI status controls
 
 on:
-  pull_request:
-    paths:
-      - 'windows/app/main.go'
-      - 'windows/app/headless*.go'
-      - 'windows/app/status_*.go'
-      - 'windows/app/state_trust*.go'
-      - 'windows/tests/e2e/state-trust-standard-user.ps1'
-      - '.github/workflows/windows-readonly-cli-status.yml'
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-readonly-cli-status-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

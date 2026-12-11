@@ -1,11 +1,8 @@
 name: Linux-only package runtime prerequisites
 
 on:
-  pull_request:
-    paths:
-      - windows/tests/e2e/package-runtime/**
-      - windows/tests/unit/test_linux_package_*.py
-      - .github/workflows/windows-linux-package-runtime.yml
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
     inputs:
       stage:

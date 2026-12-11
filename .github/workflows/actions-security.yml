@@ -3,17 +3,13 @@ name: actions-security
 # One copy for the whole monorepo: the lockfile and the workflows live at the
 # repository root, and zizmor scans every workflow.
 on:
-  # Only a pull request that touches a workflow, an action or the lockfile can
-  # change what this checks. On every pull request it was one of the two
-  # small checks (with Ratchet) behind ~1,700 org-wide runs a week. A pin that
-  # stops verifying upstream without a change here is still caught by the push
-  # to main and a dispatch.
-  pull_request:
-    paths:
-      - '.github/**'
-      - '**/.github/**'
-      - '**/action.yml'
-      - '**/action.yaml'
+  # Pull requests reach this workflow through pr.yml, and only when they touch
+  # a workflow, an action or the lockfile (its `actions-security` filter):
+  # nothing else can change what this checks. On every pull request it was
+  # one of the two small checks (with Ratchet) behind ~1,700 org-wide runs a
+  # week. A pin that stops verifying upstream without a change here is still
+  # caught by the push to main and a dispatch.
+  workflow_call:
   push:
     branches:
       - main
@@ -22,7 +18,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: actions-security-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

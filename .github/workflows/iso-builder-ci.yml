@@ -52,8 +52,8 @@ on:
   push:
     branches: [main]
     paths: ['iso-builder/**', '.github/workflows/iso-builder-*.yml']
-  pull_request:
-    paths: ['iso-builder/**', '.github/workflows/iso-builder-*.yml']
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
     inputs:
       run_full:
@@ -133,7 +133,7 @@ on:
 # schedule) always finishes: a cancelled push run would leave main unchecked
 # or skip a deploy, and the next main run queues behind it instead.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.head_ref || github.ref }}
+  group: iso-builder-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

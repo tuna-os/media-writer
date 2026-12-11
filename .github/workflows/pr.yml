@@ -1,0 +1,582 @@
+name: PR
+
+# The one entry workflow for pull requests (tuna-os/.github docs/WORKFLOWS.md,
+# reusable-pr-changes). Each workflow below used to trigger on pull_request
+# itself, with its own `on.paths`. This workflow detects the changed paths
+# once, calls each of them as a reusable workflow gated on the result, and
+# skips drafts: `ready_for_review` starts the full run.
+#
+# Each filter below is the `pull_request.paths` list the called workflow used
+# to carry, so every lane runs for the same pull requests as before. A filter
+# in a `changes` job, not `on.paths`: a workflow that a path filter skips does
+# not report at all, and a job skipped by its `if:` reports Skipped, which
+# satisfies a required check.
+#
+# push, merge_group, schedule, release and workflow_dispatch are not handled
+# here. The called workflows keep those triggers and run exactly as before.
+# drop-bot-review-requests.yml stays on its own pull_request trigger: it is
+# housekeeping on opened/reopened/ready_for_review, not a check.
+#
+# Check names. A job in a called workflow reports as `<caller job> / <job>`,
+# for example `bootc-migrate-ci / required-checks`. The `required-checks` job
+# at the end of this file reports one context for the whole pull request. It
+# is skipped (and Skipped passes) when every lane succeeded or was skipped,
+# and runs and fails when a lane failed or was cancelled. So the passing path
+# costs no runner. It uses `!cancelled()`, not `always()`: when a newer push
+# cancels a run, an `always()` job still waits for a runner, and the newer run
+# waits in the concurrency group behind it.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# Only a pull request's run is superseded by a newer push to it. The called
+# workflows use their own fixed-prefix groups: a called workflow that shares
+# its caller's group is cancelled as a deadlock.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    # A failed or skipped detection leaves `detected` empty, which runs every
+    # gated job rather than skipping it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: tuna-os/.github/.github/workflows/reusable-pr-changes.yml@ed1224ffb366a0f30c1a65d7f2d2074f24b3662a # main; Renovate bumps the digest
+    with:
+      # Filter names are the called workflows' file names. The patterns are
+      # matched by picomatch, where `**.md` matches only the top directory, so
+      # GitHub's `**.md` is written `**/*.md` here.
+      filters: |
+        actionlint:
+          - '.github/**'
+        actions-security:
+          - '.github/**'
+          - '**/.github/**'
+          - '**/action.yml'
+          - '**/action.yaml'
+        bootc-migrate-catalog:
+          - 'bootc-migrate/catalog/**'
+          - '.github/workflows/bootc-migrate-catalog.yml'
+        bootc-migrate-ci:
+          - 'bootc-migrate/**'
+          - '.github/workflows/bootc-migrate-*.yml'
+        catalog:
+          - 'catalog/**'
+          - '.github/workflows/catalog.yml'
+        govulncheck:
+          - 'helper/**'
+          - 'iso-builder/safedrives/**'
+          - 'windows/app/**'
+          - 'windows/slurp/**'
+          - '.github/workflows/govulncheck.yml'
+        helper:
+          - 'helper/**'
+          # safedrives (go.mod replace), the tacklebox pin to match, the catalog source
+          - 'iso-builder/safedrives/**'
+          - 'iso-builder/native/go.mod'
+          - 'iso-builder/app/public/**'
+          - '.github/workflows/helper.yml'
+        iso-builder-ci:
+          - 'iso-builder/**'
+          - '.github/workflows/iso-builder-*.yml'
+        linux:
+          - 'linux/**'
+          - 'helper/**'
+          # helper/go.mod builds the helper against the in-repo safedrives module.
+          - 'iso-builder/safedrives/**'
+          # The Flatpak builds /app/libexec/bootc-rebase from this tree.
+          - 'bootc-migrate/**'
+          # tunaos_media_writer/data/catalog.json must stay equal to it (tests/test_migrate.py).
+          - 'catalog/**'
+          - 'brand/**'
+          - '.github/workflows/linux.yml'
+        macos-bootsahi-app-build:
+          - 'macos/macos-app/**'
+          - 'helper/**'
+          - 'brand/**'
+          - 'macos/scripts/build-media-helper.sh'
+          - 'macos/scripts/build-app.sh'
+          - 'macos/scripts/make-dmg.sh'
+          - '.github/workflows/macos-bootsahi-app-build.yml'
+        macos-bootstrap-x86_64:
+          - 'macos/bootstrap-x86_64/**'
+          - 'macos/components/bootsahi-agent/**'
+          - 'macos/bootstrap-image/fisherman.rev'
+          - 'macos/scripts/build-bootstrap-x86_64.sh'
+          - 'macos/scripts/test-bootstrap-x86_64-boot.sh'
+          - 'macos/scripts/fisherman-rev.sh'
+          - '.github/workflows/macos-bootstrap-x86_64.yml'
+        macos-move:
+          - 'macos/macos-app/MacMove/**'
+          - 'macos/scripts/mac-move-*'
+          - 'windows/payload/migration/**'
+          - 'macos/macos-app/Bootsahi/**/Move*'
+          - '.github/workflows/macos-move.yml'
+        macos-selftest:
+          - 'macos/**'
+          - '.github/workflows/macos-*.yml'
+          # scripts/sync-catalog.py projects catalog/catalog.json into the app's catalog.
+          - 'catalog/**'
+          - 'brand/brand.json'
+        ste:
+          - '**/*.md'
+          - '**/*.mdx'
+          - '**/.ste-budget'
+          - '.github/workflows/ste.yml'
+        windows-bitlocker-fixture-controls:
+          - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
+          - 'windows/tests/lint-ps1.ps1'
+          - '.github/workflows/windows-bitlocker-fixture-controls.yml'
+        windows-ci:
+          # catalog/: the shared catalog feeds the fast tier's Windows projection check.
+          - 'windows/**'
+          - 'catalog/**'
+          - '.github/workflows/windows-*.yml'
+        windows-linux-package-execute:
+          # Its `controls` job is a strict subset of windows-linux-package-runtime.
+          - '.github/workflows/windows-linux-package-execute.yml'
+        windows-linux-package-runtime:
+          - 'windows/tests/e2e/package-runtime/**'
+          - 'windows/tests/unit/test_linux_package_*.py'
+          - '.github/workflows/windows-linux-package-runtime.yml'
+        windows-msix-spike:
+          - 'windows/shell/Wootc.Shell/Package.appxmanifest'
+          - 'windows/shell/Wootc.Shell/Assets/**'
+          - 'windows/shell/Wootc.Shell/Wootc.Shell.csproj'
+          - 'windows/shell/packaging/msix/**'
+          - '.github/workflows/windows-msix-spike.yml'
+        windows-native-configuration:
+          - 'windows/app/native_configuration*'
+          - 'windows/app/native_storage*'
+          - 'windows/app/serve.go'
+          - 'windows/app/status_location_windows.go'
+          - 'windows/app/app.go'
+          - 'windows/app/catalog.go'
+          - 'windows/app/native_serve_windows.go'
+          - 'windows/app/go.mod'
+          - 'windows/app/go.sum'
+          - 'windows/tests/native_configuration_controls.py'
+          - 'windows/shell/Wootc.Shell.Native/NativeEngineSession.cs'
+          - '.github/workflows/windows-native-configuration.yml'
+        windows-native-original-user:
+          - 'windows/app/native_peer_windows.go'
+          - 'windows/app/native_pipe_windows.go'
+          - 'windows/app/native_original_user_windows*.go'
+          - 'windows/app/native_knownfolders_windows.go'
+          - 'windows/app/native_install_authorization_windows.go'
+          - 'windows/app/install_contract.go'
+          - 'windows/app/native_handshake.go'
+          - 'windows/app/knownfolders*.go'
+          - 'windows/app/go.mod'
+          - 'windows/app/go.sum'
+          - 'windows/tests/native_original_user_controls.py'
+          - 'windows/app/native_install_session*'
+          - 'windows/app/native_install_progress*'
+          - 'windows/tests/unit/fixtures/install-progress/**'
+          - 'windows/app/native_maintenance*'
+          - 'windows/tests/unit/fixtures/native-maintenance/**'
+          - 'windows/app/native_vm*'
+          - 'windows/tests/unit/fixtures/native-vm/**'
+          - 'windows/app/native_install_plan.go'
+          - 'windows/app/native_serve_windows.go'
+          - '.github/workflows/windows-native-original-user.yml'
+        windows-native-rpc-capabilities:
+          - 'windows/app/serve.go'
+          - 'windows/app/serve_assessment_test.go'
+          - '.github/workflows/windows-native-rpc-capabilities.yml'
+        windows-offline-image-bundle:
+          - 'windows/payload/bundle/**'
+          - 'windows/payload/deployer/offline-bundle.sh'
+          - 'windows/payload/deployer/deploy.sh'
+          - 'windows/payload/deployer/module-setup.sh'
+          - 'windows/payload/json-check/**'
+          - 'windows/tests/offline-release/**'
+          - 'windows/tests/unit/test_offline_release_plan.py'
+          - '.github/workflows/windows-offline-release-plan.yml'
+          - 'windows/tests/offline-image-native.py'
+          - 'windows/tests/unit/test_offline_image_bundle.py'
+          - '.github/workflows/windows-offline-image-bundle.yml'
+        windows-readonly-cli-status:
+          - 'windows/app/main.go'
+          - 'windows/app/headless*.go'
+          - 'windows/app/status_*.go'
+          - 'windows/app/state_trust*.go'
+          - 'windows/tests/e2e/state-trust-standard-user.ps1'
+          - '.github/workflows/windows-readonly-cli-status.yml'
+        windows-vm-first-hosted:
+          - 'windows/tests/e2e/vm-first/**'
+          - 'windows/tests/unit/test_vm_first_host.py'
+          - '.github/workflows/windows-vm-first-hosted.yml'
+        windows-vm-guest-observer-controls:
+          - 'windows/app/vm_guest*.go'
+          - 'windows/app/vm_qmp.go'
+          - 'windows/app/vm_display.go'
+          - 'windows/app/native_peer_windows.go'
+          - 'windows/app/go.mod'
+          - 'windows/app/go.sum'
+          - 'windows/tests/e2e/phase3_ancestry.py'
+          - 'windows/payload/vm-observer/**'
+          - 'windows/tests/unit/test_vm_guest_probe.py'
+          - '.github/workflows/windows-vm-guest-observer-controls.yml'
+        windows-vm-qmp-controls:
+          - 'windows/app/vm_qmp*.go'
+          - 'windows/app/vm_display*.go'
+          - 'windows/app/vm_process*.go'
+          - '.github/workflows/windows-vm-qmp-controls.yml'
+        windows-winui-preview:
+          - 'windows/shell/**'
+          - 'windows/packaging/brand.py'
+          - 'windows/packaging/shim-authorities.py'
+          - 'windows/app/branding/**'
+          - 'windows/tests/unit/test_native_release.py'
+          - 'windows/tests/unit/brand-blessings.bats'
+          - 'windows/tests/unit/release-pipeline.bats'
+          - 'windows/tests/unit/fixtures/e2e-drive/**'
+          - 'windows/app/native_install*'
+          - 'windows/tests/unit/fixtures/install-progress/**'
+          - 'windows/app/native_maintenance*'
+          - 'windows/tests/unit/fixtures/native-maintenance/**'
+          - 'windows/app/native_vm*'
+          - 'windows/tests/unit/fixtures/native-vm/**'
+          - 'windows/tests/unit/fixtures/native-gallery/**'
+          - 'windows/tests/unit/fixtures/install-recovery/**'
+          - 'windows/app/status_install_recovery*'
+          - 'windows/tests/native_configuration_flush_controls.py'
+          - 'windows/tests/windows_owned_process.py'
+          - 'windows/app/serve*'
+          - 'windows/app/native_peer*'
+          - 'windows/app/native_pipe*'
+          - 'windows/app/native_handshake*'
+          - 'windows/app/native_package*'
+          - 'windows/app/native_serve*'
+          - 'windows/app/native_readiness*'
+          - 'windows/app/native_audit*'
+          - 'windows/app/native_configuration*'
+          - 'windows/app/native_storage*'
+          - 'windows/app/main.go'
+          - 'windows/app/status_location*'
+          - 'windows/app/tools/gendto/**'
+          - '.github/workflows/windows-winui-preview.yml'
+          - 'helper/**'
+          - 'catalog/**'
+          - 'windows/packaging/admx.py'
+          - 'windows/tests/unit/test_msi_ids.py'
+          - 'brand/brand.json'
+
+  actionlint:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"actionlint"'))
+    uses: $/.github/workflows/actionlint.yml
+
+  actions-security:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"actions-security"'))
+    uses: $/.github/workflows/actions-security.yml
+
+  bootc-migrate-catalog:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"bootc-migrate-catalog"'))
+    permissions:
+      # The ceiling for the called workflow. Only its `publish` job takes
+      # contents: write, and that job runs on main only, never here.
+      contents: write
+    uses: $/.github/workflows/bootc-migrate-catalog.yml
+
+  # Holds the heavy QEMU E2E lanes (bluefin LTS -> dakota and the rest) in
+  # its `e2e` job. They run for the same pull requests as before, never on a
+  # draft. The base-branch test is the old `branches: [main]`.
+  bootc-migrate-ci:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      github.base_ref == 'main' &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"bootc-migrate-ci"'))
+    uses: $/.github/workflows/bootc-migrate-ci.yml
+
+  # Cheap and repository-wide, so it runs on every ready pull request.
+  brand:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    uses: $/.github/workflows/brand.yml
+
+  catalog:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"catalog"'))
+    uses: $/.github/workflows/catalog.yml
+
+  govulncheck:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"govulncheck"'))
+    uses: $/.github/workflows/govulncheck.yml
+
+  helper:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"helper"'))
+    uses: $/.github/workflows/helper.yml
+
+  iso-builder-ci:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"iso-builder-ci"'))
+    permissions:
+      # The ceiling for the called workflow: native-linux and full-matrix
+      # declare these. full-matrix is dispatch-only and never runs here.
+      contents: read
+      id-token: write
+      attestations: write
+    uses: $/.github/workflows/iso-builder-ci.yml
+
+  linux:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"linux"'))
+    uses: $/.github/workflows/linux.yml
+
+  macos-bootsahi-app-build:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"macos-bootsahi-app-build"'))
+    uses: $/.github/workflows/macos-bootsahi-app-build.yml
+    # The secrets its pull_request run read before. They are empty for a fork
+    # pull request, as they were, and the package job then builds unsigned.
+    secrets:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      AC_API_KEY: ${{ secrets.AC_API_KEY }}
+      AC_API_KEY_ID: ${{ secrets.AC_API_KEY_ID }}
+      AC_API_ISSUER_ID: ${{ secrets.AC_API_ISSUER_ID }}
+
+  macos-bootstrap-x86_64:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"macos-bootstrap-x86_64"'))
+    uses: $/.github/workflows/macos-bootstrap-x86_64.yml
+
+  macos-move:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"macos-move"'))
+    uses: $/.github/workflows/macos-move.yml
+
+  macos-selftest:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"macos-selftest"'))
+    uses: $/.github/workflows/macos-selftest.yml
+
+  ste:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"ste"'))
+    uses: $/.github/workflows/ste.yml
+
+  windows-bitlocker-fixture-controls:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-bitlocker-fixture-controls"'))
+    uses: $/.github/workflows/windows-bitlocker-fixture-controls.yml
+
+  windows-ci:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-ci"'))
+    uses: $/.github/workflows/windows-ci.yml
+
+  windows-linux-package-execute:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-linux-package-execute"'))
+    uses: $/.github/workflows/windows-linux-package-execute.yml
+
+  windows-linux-package-runtime:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-linux-package-runtime"'))
+    uses: $/.github/workflows/windows-linux-package-runtime.yml
+
+  windows-msix-spike:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-msix-spike"'))
+    uses: $/.github/workflows/windows-msix-spike.yml
+
+  windows-native-configuration:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-native-configuration"'))
+    uses: $/.github/workflows/windows-native-configuration.yml
+
+  windows-native-original-user:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-native-original-user"'))
+    uses: $/.github/workflows/windows-native-original-user.yml
+
+  windows-native-rpc-capabilities:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-native-rpc-capabilities"'))
+    uses: $/.github/workflows/windows-native-rpc-capabilities.yml
+
+  windows-offline-image-bundle:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-offline-image-bundle"'))
+    uses: $/.github/workflows/windows-offline-image-bundle.yml
+
+  windows-readonly-cli-status:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-readonly-cli-status"'))
+    uses: $/.github/workflows/windows-readonly-cli-status.yml
+
+  windows-vm-first-hosted:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-first-hosted"'))
+    uses: $/.github/workflows/windows-vm-first-hosted.yml
+
+  windows-vm-guest-observer-controls:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-guest-observer-controls"'))
+    uses: $/.github/workflows/windows-vm-guest-observer-controls.yml
+
+  windows-vm-qmp-controls:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-vm-qmp-controls"'))
+    uses: $/.github/workflows/windows-vm-qmp-controls.yml
+
+  windows-winui-preview:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-winui-preview"'))
+    permissions:
+      # The ceiling for the called workflow. Only its publish-preview job
+      # declares these, and it runs on a release or a dispatch, never here.
+      contents: write
+      actions: write
+    uses: $/.github/workflows/windows-winui-preview.yml
+    # No brand input: the pull request run. Empty for a fork, as before.
+    secrets:
+      WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+  # One context for the whole pull request: skipped (passes) unless a lane
+  # failed or was cancelled; then it runs and fails, naming the lane. It folds
+  # in the logic of bootc-migrate-ci's `required-checks`, which still gates
+  # that workflow's push runs and reports as `bootc-migrate-ci /
+  # required-checks` here.
+  required-checks:
+    name: required-checks
+    needs:
+      - actionlint
+      - actions-security
+      - bootc-migrate-catalog
+      - bootc-migrate-ci
+      - brand
+      - catalog
+      - govulncheck
+      - helper
+      - iso-builder-ci
+      - linux
+      - macos-bootsahi-app-build
+      - macos-bootstrap-x86_64
+      - macos-move
+      - macos-selftest
+      - ste
+      - windows-bitlocker-fixture-controls
+      - windows-ci
+      - windows-linux-package-execute
+      - windows-linux-package-runtime
+      - windows-msix-spike
+      - windows-native-configuration
+      - windows-native-original-user
+      - windows-native-rpc-capabilities
+      - windows-offline-image-bundle
+      - windows-readonly-cli-status
+      - windows-vm-first-hosted
+      - windows-vm-guest-observer-controls
+      - windows-vm-qmp-controls
+      - windows-winui-preview
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Report the failed lanes
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | select(.value.result | IN("success","skipped") | not) | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          exit 1
