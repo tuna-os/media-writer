@@ -175,6 +175,8 @@ pub fn build_new_boot_order(current_order: &str, target_id: &str) -> String {
 pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     if !dry_run {
         verify_rollback_prerequisites()?;
+        // Going back on purpose: stop queuing the target's Secure Boot key.
+        super::shim_chain::disarm_requeue();
     }
 
     if dry_run {
