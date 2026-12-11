@@ -6,10 +6,8 @@ on:
     paths:
       - bootc-migrate/catalog/**
       - .github/workflows/bootc-migrate-catalog.yml
-  pull_request:
-    paths:
-      - bootc-migrate/catalog/**
-      - .github/workflows/bootc-migrate-catalog.yml
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch: {}
   schedule:
     - cron: '17 3 * * *'

@@ -9,15 +9,8 @@ name: Intel bootstrap (build and boot)
 # artifact is the input of the Intel VM E2E (dockur/macos).
 
 on:
-  pull_request:
-    paths:
-      - "macos/bootstrap-x86_64/**"
-      - "macos/components/bootsahi-agent/**"
-      - "macos/bootstrap-image/fisherman.rev"
-      - "macos/scripts/build-bootstrap-x86_64.sh"
-      - "macos/scripts/test-bootstrap-x86_64-boot.sh"
-      - "macos/scripts/fisherman-rev.sh"
-      - ".github/workflows/macos-bootstrap-x86_64.yml"
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -39,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: macos-bootstrap-x86_64-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

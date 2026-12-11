@@ -14,14 +14,8 @@ name: media-writer-helper
 #          smallest catalog desktop with the shipped binaries on each OS.
 
 on:
-  pull_request:
-    paths:
-      - helper/**
-      # safedrives (go.mod replace), the tacklebox pin to match, the catalog source
-      - iso-builder/safedrives/**
-      - iso-builder/native/go.mod
-      - iso-builder/app/public/**
-      - .github/workflows/helper.yml
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths:

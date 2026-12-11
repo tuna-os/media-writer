@@ -5,17 +5,18 @@ name: Selftest
 # verdicts on real payloads can be trusted.
 
 on:
-  # catalog/** is here because scripts/sync-catalog.py projects
-  # catalog/catalog.json into the app's catalog; a catalog change must
-  # re-validate that projection.
-  pull_request:
-    paths: ["macos/**", ".github/workflows/macos-*.yml", "catalog/**", "brand/brand.json"]
+  # Pull requests reach this workflow through pr.yml (its `macos-selftest`
+  # filter, the same paths as push below).
+  workflow_call:
   workflow_dispatch:
     inputs:
       install_target_image:
         description: "Image the real-install selftest deploys. Empty (default) builds a small fedora-bootc + systemd-boot stand-in; set to ghcr.io/tuna-os/bonito:gnome-asahi for the true target."
         default: ""
         type: string
+  # catalog/** is here because scripts/sync-catalog.py projects
+  # catalog/catalog.json into the app's catalog; a catalog change must
+  # re-validate that projection.
   push:
     branches: [main]
     paths: ["macos/**", ".github/workflows/macos-*.yml", "catalog/**", "brand/brand.json"]
@@ -28,7 +29,7 @@ defaults:
     working-directory: macos
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: macos-selftest-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

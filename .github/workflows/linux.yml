@@ -6,18 +6,6 @@ name: media-writer-linux
 # the GNOME runtime it ships with. See linux/README.md.
 
 on:
-  pull_request:
-    paths:
-      - linux/**
-      - helper/**
-      # helper/go.mod builds the helper against the in-repo safedrives module.
-      - iso-builder/safedrives/**
-      # The Flatpak builds /app/libexec/bootc-rebase from this tree.
-      - bootc-migrate/**
-      # tunaos_media_writer/data/catalog.json must stay equal to it (tests/test_migrate.py).
-      - catalog/**
-      - brand/**
-      - .github/workflows/linux.yml
   push:
     branches: [main]
     paths:

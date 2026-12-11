@@ -33,13 +33,8 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - "macos/macos-app/MacMove/**"
-      - "macos/scripts/mac-move-*"
-      - "windows/payload/migration/**"
-      - "macos/macos-app/Bootsahi/**/Move*"
-      - ".github/workflows/macos-move.yml"
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -51,7 +46,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: macos-move-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

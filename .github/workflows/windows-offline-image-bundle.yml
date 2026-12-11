@@ -1,24 +1,13 @@
 name: Offline image bundle byte contracts
 on:
-  pull_request:
-    paths:
-      - windows/payload/bundle/**
-      - windows/payload/deployer/offline-bundle.sh
-      - windows/payload/deployer/deploy.sh
-      - windows/payload/deployer/module-setup.sh
-      - windows/payload/json-check/**
-      - windows/tests/offline-release/**
-      - windows/tests/unit/test_offline_release_plan.py
-      - .github/workflows/windows-offline-release-plan.yml
-      - windows/tests/offline-image-native.py
-      - windows/tests/unit/test_offline_image_bundle.py
-      - .github/workflows/windows-offline-image-bundle.yml
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-offline-image-bundle-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

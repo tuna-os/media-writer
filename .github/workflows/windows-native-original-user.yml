@@ -1,34 +1,13 @@
 name: Native original-user binding controls
 on:
-  pull_request:
-    paths:
-      - 'windows/app/native_peer_windows.go'
-      - 'windows/app/native_pipe_windows.go'
-      - 'windows/app/native_original_user_windows*.go'
-      - 'windows/app/native_knownfolders_windows.go'
-      - 'windows/app/native_install_authorization_windows.go'
-      - 'windows/app/install_contract.go'
-      - 'windows/app/native_handshake.go'
-      - 'windows/app/knownfolders*.go'
-      - 'windows/app/go.mod'
-      - 'windows/app/go.sum'
-      - 'windows/tests/native_original_user_controls.py'
-      - 'windows/app/native_install_session*'
-      - 'windows/app/native_install_progress*'
-      - 'windows/tests/unit/fixtures/install-progress/**'
-      - 'windows/app/native_maintenance*'
-      - 'windows/tests/unit/fixtures/native-maintenance/**'
-      - 'windows/app/native_vm*'
-      - 'windows/tests/unit/fixtures/native-vm/**'
-      - 'windows/app/native_install_plan.go'
-      - 'windows/app/native_serve_windows.go'
-      - '.github/workflows/windows-native-original-user.yml'
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-native-original-user-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

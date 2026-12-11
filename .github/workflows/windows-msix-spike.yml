@@ -4,7 +4,7 @@ name: MSIX spike (Store package)
 # setup.iss and the MSI package — also packs as an MSIX under the Store
 # identity reserved for "Escape Hatch".
 #
-# - Pull requests and a plain dispatch: the package is signed with a
+# - Pull requests (through pr.yml) and a plain dispatch: the package is signed with a
 #   one-run development certificate (build-msix.ps1) and uploaded with its
 #   .cer for a person to install on a test machine. That certificate must
 #   never ship.
@@ -21,13 +21,6 @@ name: MSIX spike (Store package)
 # install job below runs the checklist items a hosted runner can do.
 
 on:
-  pull_request:
-    paths:
-      - 'windows/shell/Wootc.Shell/Package.appxmanifest'
-      - 'windows/shell/Wootc.Shell/Assets/**'
-      - 'windows/shell/Wootc.Shell/Wootc.Shell.csproj'
-      - 'windows/shell/packaging/msix/**'
-      - '.github/workflows/windows-msix-spike.yml'
   workflow_dispatch:
     inputs:
       version:

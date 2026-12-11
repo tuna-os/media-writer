@@ -1,8 +1,8 @@
 name: Native assessment RPC controls
 
 on:
-  pull_request:
-    paths: ['windows/app/serve.go', 'windows/app/serve_assessment_test.go', '.github/workflows/windows-native-rpc-capabilities.yml']
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths: ['windows/app/serve.go', 'windows/app/serve_assessment_test.go', '.github/workflows/windows-native-rpc-capabilities.yml']
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-native-rpc-capabilities-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

@@ -8,17 +8,13 @@ on:
         required: true
         default: 'host,+vmx'
         type: string
-  pull_request:
-    paths:
-      - 'windows/tests/e2e/vm-first/**'
-      - 'windows/tests/unit/test_vm_first_host.py'
-      - '.github/workflows/windows-vm-first-hosted.yml'
-
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-vm-first-hosted-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

@@ -2,8 +2,8 @@ name: Workflow lint
 
 # Lints every workflow in the monorepo with the root .github/actionlint.yaml.
 on:
-  pull_request:
-    paths: [".github/**"]
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
   push:
     branches: [main]
     paths: [".github/**"]

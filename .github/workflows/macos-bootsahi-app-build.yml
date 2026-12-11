@@ -35,6 +35,8 @@ on:
       - "macos/scripts/make-dmg.sh"
       - ".github/workflows/macos-bootsahi-app-build.yml"
   # ...and on PRs that touch the app, or the gate arrives too late to be one.
+  # pr.yml calls this workflow for them (its `macos-bootsahi-app-build`
+  # filter, the same paths as push above).
   # Running only on push-to-main means a Swift change is compile-checked AFTER
   # it has already landed: the first sign of a break is a red main, not a red
   # PR. That is exactly what happened to the change that added this trigger —
@@ -43,15 +45,7 @@ on:
   #
   # The same paths filter applies, so macOS-runner use stays sparing: PRs that
   # do not touch the app, the helper or its packaging still cost nothing.
-  pull_request:
-    paths:
-      - "macos/macos-app/**"
-      - "helper/**"
-      - "brand/**"
-      - "macos/scripts/build-media-helper.sh"
-      - "macos/scripts/build-app.sh"
-      - "macos/scripts/make-dmg.sh"
-      - ".github/workflows/macos-bootsahi-app-build.yml"
+  #
   # release.yml takes TunaOS-Media-Writer-macOS.dmg and signing-macos from
   # the `package` job (helper/PROTOCOL.md "Release assets").
   workflow_call:
