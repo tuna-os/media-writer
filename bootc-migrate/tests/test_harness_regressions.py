@@ -333,3 +333,20 @@ class KnownFlakeSignature(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DakotaGeoclueAllowance(unittest.TestCase):
+    """#167: geoclue's timeout on Dakota is reported, not counted, and only that."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+
+    def test_the_exception_is_narrow(self):
+        block = self.HEALTH[self.HEALTH.index("target_id=$(") : self.HEALTH.index("permitted=0")]
+        # Only geoclue, only a timeout, only a Dakota image, and it says so.
+        self.assertIn('[ "$unit" = geoclue.service ]', block)
+        self.assertIn("systemctl show -p Result --value geoclue.service", block)
+        self.assertIn("= timeout ]", block)
+        self.assertIn("*dakota*)", block)
+        self.assertIn("WARNING:", block)
+        self.assertIn("#368", block)
+        self.assertNotIn("DEFAULT_ALLOWED_FAILED_UNITS=\"geoclue", self.HEALTH)
