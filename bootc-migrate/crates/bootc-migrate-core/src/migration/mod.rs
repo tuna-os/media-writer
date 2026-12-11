@@ -154,10 +154,19 @@ pub fn run_migration(
     // Hold the mutation guards for the whole run; a dry run holds none.
     let _lifecycle = MigrationLifecycle::acquire(dry_run)?;
 
+    // Phase 3 compares the kernel's fs-verity reports with this point.
+    if !dry_run {
+        crate::kmsg::record_baseline();
+    }
+
     // ---- Phase 0: preflight free-space check ----
     println!("=== Phase 0: Free-space check ===");
     if !dry_run {
-        host_storage::check_free_space(report.supports_reflink, target_image)?;
+        // The ext4 loopback store cannot share extents with the source
+        // filesystem, so objects are full copies there.
+        let reflink_into_store =
+            report.supports_reflink && !host_storage::needs_loopback(report.fs_type.as_deref());
+        host_storage::check_free_space(reflink_into_store, target_image)?;
     } else {
         println!("[DRY RUN] Would check free space on /sysroot/composefs.");
     }
