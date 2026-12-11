@@ -1828,6 +1828,15 @@ if [ "$E2E_FIRMWARE" = secureboot ]; then
         down=$'\e[B'
         misses=0
         while sleep 2; do
+            if serial_text_from "$MOK_OFFSET" | grep -aq 'Verification failed'; then
+                # shim could not start systemd-boot (no key enrolled) and
+                # shows an ERROR box with one button, OK. A user presses Enter.
+                sleep 2
+                MOK_OFFSET=$(( $(stat -c %s qemu.log) + 1 ))
+                printf '\r' >&9
+                echo "[mok] shim: 'Verification failed: (0x1A) Security Violation': chose OK"
+                continue
+            fi
             serial_text_from "$MOK_OFFSET" | grep -aqi 'Perform MOK management' || continue
             # Let the whole menu arrive, then read it once.
             sleep 3
