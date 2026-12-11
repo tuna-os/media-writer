@@ -24,6 +24,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (TPM2 unlock, #167 B4)
+- The readiness report and the TUI name a LUKS root that unlocks with a
+  TPM2 key slot when the migration switches to systemd-boot. Shim measures
+  itself into PCR 7 and systemd-boot does not, so the first boot asks for
+  the disk passphrase. The report gives the command that enrolls the TPM
+  again. The preflight snapshot records the devices under
+  `tpm2_unlocked_luks`.
+
 ### Fixed (a run after a power cut, #167 E3)
 - The free-space check counts the target data that an interrupted run left
   (the composefs store and the target image in podman storage) as free,
