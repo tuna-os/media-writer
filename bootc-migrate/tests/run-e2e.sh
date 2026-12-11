@@ -4666,6 +4666,10 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    # #167 B4: the temporary TPM2 slot unlocks the first boot.
+    assert_tpm_unlock "first boot of the migrated system" "$TPM_PROMPTS_BEFORE"
+fi
 
 # 10. Run post-migration validation checks
 step "=== Running post-migration validation checks ==="
@@ -4903,27 +4907,35 @@ echo "OK: User account from /etc/passwd preserved: $REALUSER_ENT"
 
 # --- Full-fat user state assertions (#23) ---
 if [ "$E2E_TPM_UNLOCK" = "1" ]; then
-    # #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
-    # the source's TPM2 key slot cannot unlock the first boot of the
-    # migrated system: it asks for the passphrase once, as the plan said.
-    # Then the user enrolls the TPM again, and later boots unlock with it.
-    # After the first-boot repair checks, which read this boot's journal.
-    step "=== TPM2 unlock: the plan named the re-enrollment; enrolling again on the target (#167 B4) ==="
+    # #167 B4: the migration added a temporary TPM2 slot bound to no PCRs,
+    # so the first boot unlocked with no prompt (checked after the migration
+    # reboot), and a first-boot unit replaced it with a PCR 7 slot for
+    # systemd-boot. The second boot must unlock with no prompt too, and the
+    # temporary slot must be gone. After the first-boot repair checks,
+    # which read the first boot's journal.
+    step "=== TPM2 unlock: the second boot, and the temporary slot is gone (#167 B4) ==="
     ssh $SSH_OPTS root@localhost bash <<'TPMPLAN' || { echo "FAIL: preflight did not name the TPM2-unlocked disk"; exit 1; }
 set -euo pipefail
 snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
 jq -e '.tpm2_unlocked_luks | length > 0' "$snap" >/dev/null
 echo "OK: preflight named the TPM2-unlocked disk: $(jq -c .tpm2_unlocked_luks "$snap")"
+journalctl -b -u bootc-migrate-tpm-reenroll.service --no-pager | tail -5 || true
 TPMPLAN
-    ssh $SSH_OPTS root@localhost "LUKS_PASSPHRASE='$LUKS_PASSPHRASE' bash -s" <<'TPMREENROLL'
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
+    reboot_vm_and_wait "second boot of the migrated system"
+    assert_tpm_unlock "second boot of the migrated system" "$TPM_PROMPTS_BEFORE"
+    ssh $SSH_OPTS root@localhost bash <<'TPMSLOTS' || { echo "FAIL: TPM2 key slots after the hand-over"; exit 1; }
 set -euo pipefail
 dev=$(blkid -t TYPE=crypto_LUKS -o device | head -n 1)
-PASSWORD="$LUKS_PASSPHRASE" systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 "$dev"
-echo "OK: TPM2 key slot enrolled again on the migrated system ($dev)"
-TPMREENROLL
-    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
-    reboot_vm_and_wait "TPM2 re-enrollment reboot on the migrated system"
-    assert_tpm_unlock "migrated system after enrolling the TPM again" "$TPM_PROMPTS_BEFORE"
+json=$(cryptsetup luksDump --dump-json-metadata "$dev")
+echo "$json" | jq -c '[.tokens[] | select(.type == "systemd-tpm2") | {keyslots, pcrs: .["tpm2-pcrs"]}]'
+test ! -e /etc/bootc-migrate/tpm-bridge || { echo "FAIL: the temporary-slot record is still there"; exit 1; }
+echo "$json" | jq -e '[.tokens[] | select(.type == "systemd-tpm2" and ((.["tpm2-pcrs"] // []) | length == 0))] | length == 0' >/dev/null \
+    || { echo "FAIL: a TPM2 slot bound to no PCRs is still on $dev"; exit 1; }
+echo "$json" | jq -e '[.tokens[] | select(.type == "systemd-tpm2" and ((.["tpm2-pcrs"] // []) | index(7)))] | length >= 2' >/dev/null \
+    || { echo "FAIL: no new PCR 7 TPM2 slot beside the source's on $dev"; exit 1; }
+echo "OK: the temporary TPM2 slot is gone and a PCR 7 slot for the new boot chain is enrolled"
+TPMSLOTS
 fi
 
 step "=== Running full-fat user state validation ==="
