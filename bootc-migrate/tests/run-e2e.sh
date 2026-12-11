@@ -4666,28 +4666,6 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"
-if [ "$E2E_TPM_UNLOCK" = "1" ]; then
-    # #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
-    # the source's TPM2 key slot cannot unlock the first boot of the
-    # migrated system: it asks for the passphrase once, as the plan said.
-    # Then the user enrolls the TPM again, and later boots unlock with it.
-    step "=== TPM2 unlock: the plan named the re-enrollment; enrolling again on the target (#167 B4) ==="
-    ssh $SSH_OPTS root@localhost bash <<'TPMPLAN' || { echo "FAIL: preflight did not name the TPM2-unlocked disk"; exit 1; }
-set -euo pipefail
-snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
-jq -e '.tpm2_unlocked_luks | length > 0' "$snap" >/dev/null
-echo "OK: preflight named the TPM2-unlocked disk: $(jq -c .tpm2_unlocked_luks "$snap")"
-TPMPLAN
-    ssh $SSH_OPTS root@localhost "LUKS_PASSPHRASE='$LUKS_PASSPHRASE' bash -s" <<'TPMREENROLL'
-set -euo pipefail
-dev=$(blkid -t TYPE=crypto_LUKS -o device | head -n 1)
-PASSWORD="$LUKS_PASSPHRASE" systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 "$dev"
-echo "OK: TPM2 key slot enrolled again on the migrated system ($dev)"
-TPMREENROLL
-    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
-    reboot_vm_and_wait "TPM2 re-enrollment reboot on the migrated system"
-    assert_tpm_unlock "migrated system after enrolling the TPM again" "$TPM_PROMPTS_BEFORE"
-fi
 
 # 10. Run post-migration validation checks
 step "=== Running post-migration validation checks ==="
@@ -4924,6 +4902,30 @@ fi
 echo "OK: User account from /etc/passwd preserved: $REALUSER_ENT"
 
 # --- Full-fat user state assertions (#23) ---
+if [ "$E2E_TPM_UNLOCK" = "1" ]; then
+    # #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
+    # the source's TPM2 key slot cannot unlock the first boot of the
+    # migrated system: it asks for the passphrase once, as the plan said.
+    # Then the user enrolls the TPM again, and later boots unlock with it.
+    # After the first-boot repair checks, which read this boot's journal.
+    step "=== TPM2 unlock: the plan named the re-enrollment; enrolling again on the target (#167 B4) ==="
+    ssh $SSH_OPTS root@localhost bash <<'TPMPLAN' || { echo "FAIL: preflight did not name the TPM2-unlocked disk"; exit 1; }
+set -euo pipefail
+snap=$(ls -t /var/log/bootc-migrate/preflight-*.json | head -n 1)
+jq -e '.tpm2_unlocked_luks | length > 0' "$snap" >/dev/null
+echo "OK: preflight named the TPM2-unlocked disk: $(jq -c .tpm2_unlocked_luks "$snap")"
+TPMPLAN
+    ssh $SSH_OPTS root@localhost "LUKS_PASSPHRASE='$LUKS_PASSPHRASE' bash -s" <<'TPMREENROLL'
+set -euo pipefail
+dev=$(blkid -t TYPE=crypto_LUKS -o device | head -n 1)
+PASSWORD="$LUKS_PASSPHRASE" systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 "$dev"
+echo "OK: TPM2 key slot enrolled again on the migrated system ($dev)"
+TPMREENROLL
+    TPM_PROMPTS_BEFORE=$(count_luks_prompts qemu.log)
+    reboot_vm_and_wait "TPM2 re-enrollment reboot on the migrated system"
+    assert_tpm_unlock "migrated system after enrolling the TPM again" "$TPM_PROMPTS_BEFORE"
+fi
+
 step "=== Running full-fat user state validation ==="
 
 # /etc/sudoers.d/<name> — per-machine privilege drift
