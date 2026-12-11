@@ -76,8 +76,9 @@ Why this wins:
   deploying.
 - The asahi-installer payload zip wraps: ESP tree (m1n1 boot.bin + U-Boot +
   bootloader) + the bootstrap root filesystem image + installer metadata.
-  Produced by CI (adapt `make-asahi-installer-package.sh`), uploaded to R2
-  (download.tunaos.org), referenced by our `installer_data.json`.
+  Produced by CI (adapt `make-asahi-installer-package.sh`), kept as a
+  workflow artifact, referenced by our `installer_data.json`. No step
+  publishes it to Cloudflare R2 or to a different location.
 
 ### 3. Boot.bin lifecycle (shared engineering, already scoped)
 - The installed OS needs the update-m1n1-on-change systemd unit (the piece
@@ -97,12 +98,11 @@ Why this wins:
   handles it; the bootstrap's dracut module consumes it).
 
 ## Milestones
-1. **D0** — *(payload pipeline + QEMU boot-gate proven; R2 publish live
-   since #216: each release goes to `asahi/releases/<version>/`, then the
-   `installer_data.json` pointer moves, see
-   [`runbooks/r2-payload-rollback.md`](../runbooks/r2-payload-rollback.md))* CI job builds
-   `bootsahi-boot` (bonito-asahi minimal) + payload zip + installer_data.json
-   to R2; manual install with stock asahi-installer TUI pointed at our URL;
+1. **D0** — *(payload pipeline + QEMU boot-gate proven; the payload is a
+   workflow artifact with no public URL)* CI
+   job builds `bootsahi-boot` (bonito-asahi minimal) + payload zip +
+   installer_data.json; manual install with stock asahi-installer TUI pointed
+   at our URL;
    QEMU boot-gate the bootstrap on every build.
 2. **D1** — *(done, #7)* first-boot agent: install-config.json → unattended
    `bootc install` of a chosen ref; headless/ssh path proven (this is also

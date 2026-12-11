@@ -65,7 +65,7 @@ Never post account credentials or API keys in issues or pull requests.
 - [x] Design (docs/DESIGN.md)
 - [x] D0 scaffold: `scripts/make-payload.sh` + `macos-build-payload.yml` — package
       any asahi-capable bootc image as an asahi-installer zip +
-      `installer_data.json` (wired with R2 upload step for `download.tunaos.org/asahi`)
+      `installer_data.json` (kept as a workflow artifact; no publish step)
 - [x] D0 validated against a real asahi image (`bonito:gnome-asahi`, tunaOS#774)
 - [x] D1 agent config for fisherman at first boot (`install-config.json` → unattended `bootc install`)
 - [x] D2 `--json` machine mode for asahi-installer (upstreamable)
