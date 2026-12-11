@@ -1,0 +1,141 @@
+name: E2E macOS Intel base image (prime → GHCR/ORAS)
+
+# Primes the macOS base image of the Intel VM E2E (#141) and pushes it to GHCR
+# as an ORAS artifact, as windows-e2e-snapshot.yml does for Windows. dockur/macos
+# installs macOS unattended from Apple's recovery image, which takes an hour or
+# more, so the E2E restores this image instead.
+#
+# The tag is a cache key: a hash of the dockur commit, VERSION, MODEL,
+# DISK_SIZE and every priming file (macos/tests/e2e-intel/prime.sh). A run whose
+# key is already in GHCR stops after the check, so a pull request that does not
+# change priming costs a minute.
+#
+# The package is private by policy: it is a macOS disk image, and it holds the
+# private harness key of that image.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "dockur VERSION (13; 15 needs a dockur fix, see the README)", default: "13" }
+      force: { description: "Prime again even if the key is in GHCR", type: boolean, default: false }
+  pull_request:
+    paths:
+      - "macos/tests/e2e-intel/prime.sh"
+      - "macos/tests/e2e-intel/prime/**"
+      - "macos/tests/e2e-intel/lib/dockur.sh"
+      - "macos/tests/e2e-intel/lib/mac-ssh.sh"
+      - "macos/tests/e2e-intel/dockur.env"
+      - ".github/workflows/macos-e2e-intel-base.yml"
+
+permissions:
+  contents: read
+
+# The Mac E2E has its own group, so it never waits on or cancels the Windows
+# nightly (decision D19 on #141).
+concurrency:
+  group: e2e-macos
+  cancel-in-progress: false
+
+jobs:
+  prime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    permissions:
+      contents: read
+      packages: write
+    env:
+      MAC_VERSION: ${{ inputs.version || '13' }}
+      PKG: ghcr.io/${{ github.repository_owner }}/escape-hatch-macbase
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm KVM and install tools
+        run: |
+          ls -l /dev/kvm || { echo "::error::no /dev/kvm on this runner"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd openssh-client python3
+
+      - name: Install ORAS
+        run: |
+          VERSION=1.2.0
+          curl -fsSL -o oras.tar.gz \
+            "https://github.com/oras-project/oras/releases/download/v${VERSION}/oras_${VERSION}_linux_amd64.tar.gz"
+          echo "5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336  oras.tar.gz" | sha256sum -c -
+          tar -xzf oras.tar.gz oras
+          sudo install -m 0755 oras /usr/local/bin/oras
+          rm -f oras oras.tar.gz
+
+      - name: Compute the cache key
+        id: key
+        env:
+          E2E_DIR: ${{ github.workspace }}/macos/tests/e2e-intel
+        run: |
+          . macos/tests/e2e-intel/lib/dockur.sh
+          key=$(base_key)
+          tag="v${MAC_VERSION}-${key}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Base image tag: $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Check GHCR for the key
+        id: hit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.key.outputs.tag }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if [ "$FORCE" != "true" ] && oras manifest fetch "$PKG:$TAG" >/dev/null 2>&1; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "$PKG:$TAG is in GHCR; nothing to prime." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reclaim disk
+        if: steps.hit.outputs.hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" /usr/local/lib/node_modules || true
+          docker image prune -af >/dev/null 2>&1 || true
+          sudo mkdir -p /mnt/mac /var/tmp/macbase
+          sudo chown "$USER" /mnt/mac /var/tmp/macbase
+          df -h / /mnt
+
+      - name: Prime macOS ${{ env.MAC_VERSION }}
+        if: steps.hit.outputs.hit != 'true'
+        run: ./macos/tests/e2e-intel/prime.sh /mnt/mac /var/tmp/macbase
+
+      - name: Push the base image to GHCR via ORAS
+        if: steps.hit.outputs.hit != 'true'
+        env:
+          TAG: ${{ steps.key.outputs.tag }}
+        working-directory: /var/tmp/macbase
+        run: |
+          set -euo pipefail
+          parts=()
+          for f in base.tar.zst.part-*; do
+            parts+=("$f:application/vnd.tunaos.escape-hatch.macbase.part")
+          done
+          oras push "$PKG:$TAG" \
+            --artifact-type application/vnd.tunaos.escape-hatch.macbase.v1 \
+            base.json:application/json \
+            harness_ed25519:application/octet-stream \
+            "${parts[@]}"
+          echo "Pushed $PKG:$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload prime evidence (probe, serial, screens)
+        if: always() && steps.hit.outputs.hit != 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: macbase-prime-${{ env.MAC_VERSION }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            /var/tmp/macbase/base.json
+            /var/tmp/macbase/serial.log
+            /var/tmp/macbase/screens/
+            /var/tmp/macbase/installstate/
+            /var/tmp/macbase/guest-logs/
