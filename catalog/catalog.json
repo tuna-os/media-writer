@@ -20,7 +20,7 @@
       "backend": "ostree",
       "platforms": {
         "windows-x86_64": {
-          "imageRef": "ghcr.io/projectbluefin/bluefin:stable",
+          "imageRef": "ghcr.io/ublue-os/bluefin:stable",
           "status": "green",
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
@@ -30,7 +30,7 @@
           }
         },
         "linux": {
-          "imageRef": "ghcr.io/projectbluefin/bluefin:stable"
+          "imageRef": "ghcr.io/ublue-os/bluefin:stable"
         }
       }
     },
@@ -375,6 +375,27 @@
         },
         "linux": {
           "imageRef": "ghcr.io/projectbluefin/dakota:stable"
+        }
+      }
+    },
+    {
+      "id": "dakota-nvidia",
+      "name": "Dakota (NVIDIA)",
+      "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "emoji": "🐬",
+      "base": "Universal Blue (Fedora, composefs)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable"
         }
       }
     },

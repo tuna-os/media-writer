@@ -197,7 +197,7 @@ sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), so
     # The lookup itself: real catalog, both directions, and a missing catalog.
     # shellcheck source=/dev/null
     source tests/e2e/lib/mok.sh
-    [ "$(mok_catalog_enroll app/data/images.json ghcr.io/projectbluefin/bluefin:stable)" = universalblue ]
+    [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/bluefin:stable)" = universalblue ]
     [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/aurora:stable)" = universalblue ]
     [ "$(mok_catalog_enroll app/data/images.json ghcr.io/ublue-os/bazzite:stable)" = universalblue ]
     [ -z "$(mok_catalog_enroll app/data/images.json ghcr.io/projectbluefin/dakota:stable)" ]
