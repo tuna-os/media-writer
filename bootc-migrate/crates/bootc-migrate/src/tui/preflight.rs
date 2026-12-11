@@ -214,8 +214,8 @@ impl PreflightTuiState {
         if bootc_migrate_core::preflight::readiness::tpm2_slots_need_reenrolling(report) {
             for dev in &report.tpm2_unlocked_luks {
                 checks.push((
-                    format!("TPM unlock of {dev} needs enrolling again after the first boot"),
-                    Readiness::Tight,
+                    format!("{dev} stays encrypted and keeps its TPM unlock (moved at first boot)"),
+                    Readiness::Pass,
                 ));
             }
         }

@@ -79,11 +79,15 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   migration stopped before it changed anything.
 
 ### Fixed (TPM2 unlock, #167 B4)
-- The readiness report and the TUI name a LUKS root that unlocks with a
-  TPM2 key slot when the migration switches to systemd-boot. Shim measures
-  itself into PCR 7 and systemd-boot does not, so the first boot asks for
-  the disk passphrase. The report gives the command that enrolls the TPM
-  again. The preflight snapshot records the devices under
+- A LUKS root that unlocks with the TPM keeps unlocking with it after the
+  switch to systemd-boot, with no passphrase prompt. Shim measures itself
+  into PCR 7 and systemd-boot does not. So the migration adds a temporary
+  TPM2 key slot bound to no PCRs, and a one-shot unit on the new system
+  enrolls a slot bound to PCR 7 as systemd-boot measures it and then removes
+  the temporary slot. When a step fails, the unit keeps the temporary slot
+  and tries again on the next boot. The source's slot stays for a boot back.
+  The readiness report and the TUI say that the disk stays encrypted and
+  keeps its TPM unlock. The preflight snapshot records the devices under
   `tpm2_unlocked_luks`.
 
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)

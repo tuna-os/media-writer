@@ -196,14 +196,14 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
         ));
     }
     // #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
-    // a TPM2 key slot bound to PCR 7 stops working after the switch.
+    // a TPM2 key slot bound to PCR 7 stops working after the switch. The
+    // migration hands over to a new slot (tpm_bridge); say so.
     if tpm2_slots_need_reenrolling(report) {
         for dev in &report.tpm2_unlocked_luks {
             issues.push(format!(
-                "The disk {dev} unlocks with the TPM today. The switch to systemd-boot \
-                 changes PCR 7, so the first boot asks for the disk passphrase. Then \
-                 enroll the TPM again: systemd-cryptenroll --wipe-slot=tpm2 \
-                 --tpm2-device=auto --tpm2-pcrs=7 {dev}"
+                "The disk {dev} unlocks with the TPM today. It stays encrypted and keeps \
+                 unlocking with the TPM: the migration adds a temporary TPM key slot, and \
+                 the first boot of the new system replaces it with one for the new boot chain."
             ));
         }
     }
