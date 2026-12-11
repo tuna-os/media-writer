@@ -795,11 +795,8 @@ if [ -z "$OVMF_PATH" ] || [ -z "$OVMF_VARS_TEMPLATE" ]; then
 fi
 if [ "$E2E_FIRMWARE" = secureboot ]; then
     # The SMM build of OVMF, and VARS with the Microsoft KEK and db enrolled
-    # and Secure Boot on, as the Windows E2E boots them: the QEMU 10 and
-    # OVMF of its pinned dockurr/windows image (QEMU_CMD below), on an
-    # ubuntu-26.04 runner. On ubuntu-24.04 runners, SMM firmware faults at
-    # SMBASE (#UD at 0x30000) with the runner's QEMU 8.2 and with this one
-    # (runs 48555886581, 48749880295, 48754124338).
+    # and Secure Boot on: the pair the Windows E2E boots, from its pinned
+    # dockurr/windows image (Debian's build).
     SECBOOT_FW_IMAGE="${E2E_SECBOOT_FW_IMAGE:-docker.io/dockurr/windows:6.02}"
     SECBOOT_FW_DIR="$WORKSPACE_DIR/secboot-fw"
     mkdir -p "$SECBOOT_FW_DIR"
@@ -814,40 +811,6 @@ if [ "$E2E_FIRMWARE" = secureboot ]; then
         echo "ERROR: E2E_FIRMWARE=secureboot needs $OVMF_PATH and $OVMF_VARS_TEMPLATE" >&2
         exit 1
     fi
-fi
-if [ "$E2E_FIRMWARE" = secureboot ] && [ "${E2E_SECBOOT_PROBE:-1}" = 1 ]; then
-    # TEMPORARY (#167 C2): find the QEMU options under which this firmware
-    # gets past SMM setup on the runner. Each variant boots with no disk for
-    # 40 s; a "#UD" in its serial output means it faulted.
-    step "=== Secure Boot firmware probe (#167 C2) ==="
-    PROBE_DIR="$WORKSPACE_DIR/secboot-probe"
-    mkdir -p "$PROBE_DIR"
-    PODMAN_QEMU=(sudo podman run --rm -i --network host --device /dev/kvm
-        --security-opt label=disable -v "$WORKSPACE_DIR:$WORKSPACE_DIR"
-        --entrypoint qemu-system-x86_64 "$SECBOOT_FW_IMAGE")
-    grep -m1 -E 'model name|vendor_id' /proc/cpuinfo || true
-    uname -r
-    probe_variant() {
-        local name="$1"; shift
-        cp "$OVMF_VARS_TEMPLATE" "$PROBE_DIR/$name.vars"
-        timeout 30 "$@" \
-            -global "driver=cfi.pflash01,property=secure,value=on" \
-            -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH" \
-            -drive "if=pflash,format=raw,unit=1,file=$PROBE_DIR/$name.vars" \
-            </dev/null >"$PROBE_DIR/$name.log" 2>&1 || true
-        if grep -aq '#UD' "$PROBE_DIR/$name.log"; then
-            echo "[probe] $name: #UD"
-        else
-            echo "[probe] $name: no fault; serial tail:"
-            tail -c 400 "$PROBE_DIR/$name.log" | perl -pe 's/\e\[[0-9;?]*[A-Za-z]//g' | tr -cd '[:print:]\n' | tail -n 5 | sed 's/^/    /'
-        fi
-    }
-    # shellcheck disable=SC2054
-    base_m=(-machine q35,smm=on,accel=kvm -global ICH9-LPC.disable_s3=1)
-    probe_variant host-smp2 qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic "${base_m[@]}"
-    cp "$OVMF_VARS_TEMPLATE" "$PROBE_DIR/padded.vars"
-    truncate -s "$(stat -c %s "$OVMF_PATH")" "$PROBE_DIR/padded.vars"
-    OVMF_VARS_TEMPLATE="$PROBE_DIR/padded.vars" probe_variant host-smp2-padded-vars qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic "${base_m[@]}"
 fi
 echo "Using UEFI firmware:   $OVMF_PATH (E2E_FIRMWARE=$E2E_FIRMWARE)"
 echo "Using UEFI VARS:       $OVMF_VARS_TEMPLATE"
@@ -1707,11 +1670,6 @@ if [ -e /dev/kvm ]; then
     # does not provide and the guest aborts with "CPU ISA level is lower
     # than required".
     CPU_FLAG="-cpu host"
-    # The CPU the Windows E2E gives its Secure Boot guest on the same
-    # runners (dockurr/windows on AMD hosts, without the Hyper-V
-    # enlightenments that only Windows guests use).
-    [ "$E2E_FIRMWARE" = secureboot ] &&
-        CPU_FLAG="-cpu host,kvm=on,l3-cache=on,+hypervisor,migratable=no,-vmx,+invtsc,arch_capabilities=off"
     echo "KVM acceleration enabled; CPU=host."
 else
     echo "KVM not available. Falling back to emulation mode (TCG); CPU=max."
@@ -1736,9 +1694,10 @@ if [ "$SKIP_SETUP" = false ] || [ ! -f "$OVMF_VARS" ]; then
     chmod u+w "$OVMF_VARS"
     # OVMF expects VARS to match the pflash region size; the template may be
     # smaller than the runtime size (e.g. 528 KB header vs 4 MB pflash). Pad.
-    # Not for Secure Boot (#167 C2): the SMM build's 4M CODE+VARS pair
-    # fills the 4 MiB flash region as it is, and padded VARS moved the
-    # variable store out from under the SMM variable driver.
+    # Not for Secure Boot (#167 C2): the SMM build's 4M CODE+VARS pair fills
+    # the flash region as it is. Padded VARS faulted the firmware during SMM
+    # setup (#UD at 0x30000; runs 48555886581 to 48763478031, which blamed
+    # the runners), and unpadded it boots (run 48769570598).
     if [ "$E2E_FIRMWARE" != secureboot ]; then
         CODE_SIZE=$(stat -c %s "$OVMF_PATH")
         truncate -s "$CODE_SIZE" "$OVMF_VARS"
@@ -1822,7 +1781,7 @@ fi
 # #167 C2: Dakota signs systemd-boot and its kernel with its own key, so the
 # migration queues that key in the MOK list and the first start of Dakota
 # stops in MokManager. Answer it over the serial console as a user would:
-# a key, "Enroll MOK", "Continue", "Yes", the password, "Reboot". Each step
+# "Enroll MOK", "Continue", "Yes", the password, "Reboot". Each step
 # waits for its screen in the serial log, read past the previous step.
 MOK_PASSWORD=dakota
 serial_text_from() {
@@ -1859,10 +1818,11 @@ if [ "$E2E_FIRMWARE" = secureboot ]; then
         MOK_OFFSET=1
         down=$'\e[B'
         while sleep 2; do
-            serial_text_from "$MOK_OFFSET" | grep -aqi 'Press any key to perform MOK management' || continue
+            serial_text_from "$MOK_OFFSET" | grep -aqi 'Perform MOK management' || continue
             echo "[mok] MokManager is waiting; enrolling the queued key (#167 C2)"
-            mok_step 'Press any key to perform MOK management' ' ' &&
-                mok_step 'Enroll MOK' "${down}\r" &&
+            # With "mokutil --timeout -1" shim opens the menu at once, on
+            # "Continue boot"; one down selects "Enroll MOK".
+            mok_step 'Perform MOK management' "${down}\r" &&
                 mok_step 'View key 0' "${down}\r" &&
                 mok_step 'Enroll the key' "${down}\r" &&
                 mok_step 'Password' "${MOK_PASSWORD}\r" &&
@@ -1884,27 +1844,15 @@ case "$E2E_FIRMWARE" in
     uefi) FIRMWARE_ARGS=(-machine q35
         -drive "if=pflash,format=raw,readonly=on,file=$OVMF_PATH"
         -drive "if=pflash,format=raw,file=$OVMF_VARS") ;;
-    # As the Windows E2E runs Secure Boot on these runners: no S3, and the
-    # guest sees no VMX (nested SMM entry).
-    secureboot) FIRMWARE_ARGS=(-machine "type=q35,smm=on,vmport=off,hpet=off,accel=kvm"
-        -global "kvm-pit.lost_tick_policy=discard"
+    # SMM keeps the variable store out of the guest OS's reach, which is
+    # what makes Secure Boot enforce.
+    secureboot) FIRMWARE_ARGS=(-machine "q35,smm=on"
         -global "driver=cfi.pflash01,property=secure,value=on"
-        -global "ICH9-LPC.disable_s3=1" -global "ICH9-LPC.disable_s4=1"
         -drive "if=pflash,format=raw,unit=0,readonly=on,file=$OVMF_PATH"
         -drive "if=pflash,format=raw,unit=1,file=$OVMF_VARS") ;;
     bios) FIRMWARE_ARGS=(-machine q35) ;;
 esac
-QEMU_CMD=(qemu-system-x86_64)
-if [ "$E2E_FIRMWARE" = secureboot ] && [ "${E2E_SECBOOT_QEMU:-host}" = container ]; then
-    # Host network: hostfwd binds the SSH port on the runner. The workspace
-    # (disk, firmware) and /tmp (swtpm socket) keep their paths inside.
-    QEMU_CMD=(sudo podman run --rm -i --network host --device /dev/kvm
-        --security-opt label=disable
-        -v "$WORKSPACE_DIR:$WORKSPACE_DIR" -v /tmp:/tmp -w "$PWD"
-        --entrypoint qemu-system-x86_64 "$SECBOOT_FW_IMAGE")
-    "${QEMU_CMD[@]}" --version | head -n 1
-fi
-"${QEMU_CMD[@]}" \
+qemu-system-x86_64 \
     "${FIRMWARE_ARGS[@]}" \
     -m 4096 \
     -smp 2 \
