@@ -23,9 +23,23 @@ wootc_layer_reset_observed() {
     wootc_layer_record assertion infrastructure fixture-reset reset-completed
 }
 
+# guest-info is read-only, so asking again replays nothing (#40). One 5 s
+# try was not enough on a Windows 10 guest that had just booted from a
+# months-old base image: the agent answered the identity probe and the clock
+# set, then missed the 5 s guest-info window, and the cell ended inconclusive
+# before any product step (runs 48738489666, 48744462617).
 wootc_layer_qga() {
-    local observed
-    if ! observed=$(WOOTC_QGA_CALL_TIMEOUT=5 qga_call info 2>/dev/null); then
+    local observed="" attempt
+    local tries="${WOOTC_LAYER_QGA_TRIES:-6}" per_try="${WOOTC_LAYER_QGA_TIMEOUT:-10}"
+    local pause="${WOOTC_LAYER_QGA_PAUSE:-5}"
+    for ((attempt = 1; attempt <= tries; attempt++)); do
+        if observed=$(WOOTC_QGA_CALL_TIMEOUT="$per_try" qga_call info 2>/dev/null); then
+            break
+        fi
+        observed=""
+        if [ "$attempt" -lt "$tries" ] && [ "$pause" -gt 0 ]; then sleep "$pause"; fi
+    done
+    if [ -z "$observed" ]; then
         wootc_layer_failure qga-control infrastructure guest-info-unavailable || return 1
         return 1
     fi

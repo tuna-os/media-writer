@@ -28,3 +28,10 @@ setup() {
     [ "$_state_raw" = '{"state":"deployed"}' ]
     [ ! -s "$ARTIFACT_DIR/status-deployed.stderr" ]
 }
+
+@test "lifecycle capture waits past the 60 s default for a slow first boot" {
+    qga_powershell() { printf '{"budget":"%s"}\n' "$WOOTC_QGA_CALL_TIMEOUT"; }
+    capture_lifecycle_status deployed
+    [ "$_state_exit" -eq 0 ]
+    [ "$_state_raw" = '{"budget":"300"}' ]
+}

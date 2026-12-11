@@ -975,7 +975,12 @@ qga_sync_oem() {
 # process into the next attempt.  Do not remove C: or the Windows disk.
 reset_oem_attempt() {
     step "Resetting prior OEM handoff state..."
-    qga_powershell '$ErrorActionPreference = "Stop"
+    # This is the first CIM-heavy call after Windows boots. It took 33-34 s
+    # of the default 60 s on Win11 and Win10 (runs 48644467603, 46713463949)
+    # and ran out at 60 s on a freshly restored Win10 base (run 48744462617,
+    # exit 124). The reset is idempotent, so give it room instead of a
+    # verdict-free abort.
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_RESET_TIMEOUT:-300}" qga_powershell '$ErrorActionPreference = "Stop"
 cmd.exe /d /c "schtasks.exe /Delete /TN wootc-e2e-setup /F >NUL 2>&1"
 $holders = { $_.ProcessId -ne $PID -and ($_.CommandLine -like "*run-wootc-e2e.ps1*" -or $_.CommandLine -like "*setup-wootc.ps1*") }
 Get-CimInstance Win32_Process | Where-Object $holders | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
@@ -4252,8 +4257,13 @@ fi
 capture_lifecycle_status() {
     local phase="$1"
     _state_exit=0
+    # status is read-only. The first call lands on the Windows boot right
+    # after the deployer, and on Win10 that ran past the default 60 s with
+    # no output (run 48738489666: exit 124, empty stderr). A slow answer is
+    # not a wrong answer, so wait for it.
     # shellcheck disable=SC2016
-    qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_STATUS_TIMEOUT:-300}" \
+        qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
         > "$ARTIFACT_DIR/status-$phase.stdout" \
         2> "$ARTIFACT_DIR/status-$phase.stderr" || _state_exit=$?
     printf '%s\n' "$_state_exit" > "$ARTIFACT_DIR/status-$phase.exit"
