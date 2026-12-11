@@ -117,6 +117,25 @@ MATRIX_WF="$ROOT/../.github/workflows/windows-e2e-matrix.yml"
     [ "$rec" -lt "$off" ]
 }
 
+@test "setup-wootc.ps1 records hibernation the way the app does" {
+    # HibernateEnabled alone wrote "hibernate=" on guests that have only the
+    # default, and uninstall then refused the record as incomplete.
+    grep -q 'HibernateEnabledDefault' "$SETUP_WOOTC"
+    grep -q 'GetPwrCapabilities' "$SETUP_WOOTC"
+    grep -q 'HibernateEnabledDefault' "$ROOT/app/power_state.go"
+    grep -q 'func priorHibernateToRecord' "$ROOT/app/power_state.go"
+}
+
+@test "every matrix fault is accepted by setup-wootc.ps1" {
+    # The deploy-failure cell was refused by FaultInject's ValidateSet before
+    # any setup ran (run 48867596147).
+    set_line=$(grep -n 'ValidateSet("root-disk"' "$SETUP_WOOTC")
+    for fault in $(grep -oE 'fault=[a-z-]+' "$ROOT/tests/e2e/matrix.tsv" | cut -d= -f2 | sort -u); do
+        [[ "$set_line" == *"\"$fault\""* ]] || { echo "missing $fault"; return 1; }
+    done
+    grep -q 'wootc.fault=deploy-failure' "$SETUP_WOOTC"
+}
+
 @test "recovery_check keeps evidence and records a failure on every early exit" {
     body=$(awk '/^recovery_check\(\) \{/,/^\}/' "$RUN_E2E")
     [ "$(printf '%s\n' "$body" | grep -c 'recovery_evidence')" -ge 3 ]

@@ -50,7 +50,9 @@ param(
     [string]$SetupBrand = "wootc",
     # Fault-injection axis (#288): injects simulated failure or cancellation
     # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot".
-    [ValidateSet("root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "")]
+    # "deploy-failure" arms normally and hands wootc.fault to the deployer,
+    # which fails after it mounts NTFS (deploy.sh).
+    [ValidateSet("root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure", "")]
     [string]$FaultInject = ""
 )
 
@@ -192,6 +194,9 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
+# The deployer-side fault. Without it the matrix's deploy-failure cell was
+# refused by the ValidateSet above before any setup ran (run 48867596147).
+if ($FaultInject -eq "deploy-failure") { $WootcKargs += " wootc.fault=deploy-failure" }
 # ── BitLocker / FDE (SPEC §3.5) ─────────────────────────────────────────────
 # The deployer mounts the host NTFS from Linux; on a BitLocker-protected C: it
 # would see FVE ciphertext, so root.disk cannot live there. We never force a
@@ -850,7 +855,29 @@ if (Test-Path $exeCopy) {
 # must not record "off" as the state to go back to (#288).
 $priorPowerPath = "$installDir\prior-power.txt"
 if (-not (Test-Path $priorPowerPath)) {
-    $priorHibernate = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power" -Name HibernateEnabled -ErrorAction SilentlyContinue).HibernateEnabled
+    # Record what the app records (recordPriorPowerState): the effective
+    # setting, HibernateEnabled else HibernateEnabledDefault, and "0" when the
+    # firmware positively offers no S4 state (priorHibernateToRecord). Reading
+    # HibernateEnabled alone wrote "hibernate=" on the E2E guests, which have
+    # only the default, and every uninstall from this path then stopped with
+    # "saved Windows power settings are incomplete" (runs 46427339786,
+    # 48860901034, recovery cells).
+    $powerKey = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power" -ErrorAction SilentlyContinue
+    $priorHibernate = "$($powerKey.HibernateEnabled)"
+    if ($priorHibernate -eq "") { $priorHibernate = "$($powerKey.HibernateEnabledDefault)" }
+    if ($priorHibernate -eq "1") {
+        try {
+            Add-Type -Namespace WootcE2E -Name PowerCaps -MemberDefinition '[DllImport("powrprof.dll")] public static extern bool GetPwrCapabilities(byte[] capabilities);' -ErrorAction Stop
+            $caps = New-Object byte[] 128
+            # SYSTEM_POWER_CAPABILITIES: SystemS4 is byte 6.
+            if ([WootcE2E.PowerCaps]::GetPwrCapabilities($caps) -and $caps[6] -eq 0) {
+                Write-Host "[wootc] hibernation is set on, but the firmware offers no S4 sleep state; recording it as off"
+                $priorHibernate = "0"
+            }
+        } catch {
+            Write-Host "[wootc] Warning: could not read firmware power capabilities; keeping the registry value"
+        }
+    }
     $priorHiberboot = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" -Name HiberbootEnabled -ErrorAction SilentlyContinue).HiberbootEnabled
     Set-Content -Force -Path $priorPowerPath -Value "hibernate=$priorHibernate`nhiberboot=$priorHiberboot" -Encoding ASCII
     Write-Host "[wootc] Recorded prior power state: hibernate=$priorHibernate hiberboot=$priorHiberboot"
