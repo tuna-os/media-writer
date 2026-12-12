@@ -42,3 +42,25 @@ func TestBazziteNvidiaImage(t *testing.T) {
 		t.Error("a Pascal card in the mix needs the legacy image")
 	}
 }
+
+// The steering warning tells the user which image to choose, so each image it
+// can name must be one the embedded catalog offers. Without this, a catalog
+// edit that renames a Bazzite NVIDIA image passes every test above while the
+// warning names an image the picker no longer lists.
+func TestGPUSteeringNamesCatalogImages(t *testing.T) {
+	if embeddedCatalogErr != nil {
+		t.Fatal(embeddedCatalogErr)
+	}
+	offered := map[string]bool{}
+	for _, image := range embeddedCatalog {
+		offered[image.ImageRef] = true
+	}
+	for _, ref := range []string{bazziteNvidiaOpen, bazziteNvidia} {
+		if !offered[ref] {
+			t.Errorf("GPU steering names %s, which the embedded catalog does not offer", ref)
+		}
+		if !isBazziteRef(ref) {
+			t.Errorf("GPU steering names %s, outside the Bazzite repositories it checks (%s)", ref, bazziteRepoPrefix)
+		}
+	}
+}
