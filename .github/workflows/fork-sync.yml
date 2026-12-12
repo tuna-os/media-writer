@@ -1,0 +1,72 @@
+name: Fork sync watch
+
+# Watches projectbluefin/media-writer for merged pull requests that have not
+# landed in this repository yet, filters out Bluefin-local changes, and files
+# one port-candidate issue per PR with classification and port difficulty.
+on:
+  schedule:
+    # Every 6 hours at minute 17 (odd minute to dodge cron herds).
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List planned issues without creating them
+        type: boolean
+        default: false
+      max_issues:
+        description: Maximum number of issues to create in one run
+        type: string
+        default: '10'
+
+permissions: {}
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Run fork-sync unit tests
+        run: node --test 'scripts/**/*.test.mjs'
+
+      - name: Fetch fork head for patch-ID deduplication
+        run: git fetch --no-tags https://github.com/projectbluefin/media-writer.git main
+
+      - name: Watch projectbluefin/media-writer for port candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MAX_ISSUES: ${{ inputs.max_issues }}
+        run: |
+          set -euo pipefail
+          max_issues="${MAX_ISSUES:-10}"
+          if ! [[ "$max_issues" =~ ^[0-9]+$ ]]; then
+            echo "::error::max_issues must be a non-negative integer" >&2
+            exit 1
+          fi
+          args=(--limit 150 --max-issues "$max_issues" --source-ref FETCH_HEAD)
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          node scripts/fork-sync.mjs watch "${args[@]}" | tee fork-sync.log
+          {
+            echo "### Fork sync watch"
+            echo '```'
+            cat fork-sync.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
