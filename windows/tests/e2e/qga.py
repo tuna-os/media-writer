@@ -33,8 +33,10 @@ class GuestAgent:
         # socket data, and once a buffered reader has joined them onto the head
         # of our first real response there is no un-joining them.
         self.drained = self._drain(drain_grace)
-        self.file = self.sock.makefile("rwb")
+        # Sync on the raw socket, before makefile(): the sync re-sends, and a
+        # buffered reader that has timed out once cannot be read again.
         self._sync()
+        self.file = self.sock.makefile("rwb")
 
     def _drain(self, grace=0.0):
         """Discard whatever a previous client left in the channel.
@@ -70,31 +72,65 @@ class GuestAgent:
             self.sock.settimeout(self.timeout)
         return discarded
 
+    # How long one guest-sync-delimited may go unanswered before it is sent
+    # again with a new ID.
+    SYNC_RESEND_S = 2.0
+
     def _sync(self):
         """Synchronize with QGA using guest-sync-delimited.
 
-        Generates a random 64-bit ID, sends the 0xFF-delimited sync command,
-        and discards all input until the matching response is observed.
-        This ensures stale data from a previous timed-out client is never
-        attributed to this connection's requests (#41).
+        Each attempt sends the 0xFF-delimited sync with a fresh random 64-bit
+        ID and discards all input until the reply to the LATEST ID arrives.
+        Stale data from a previous timed-out client is never attributed to
+        this connection's requests (#41).
+
+        The sync is re-sent every SYNC_RESEND_S until the client's timeout.
+        A request written while the guest agent is reopening the
+        virtio-serial port is lost, not queued. A single sync then waited out
+        the whole budget, and "cannot open ... timed out" ended the Win10 cells
+        right after a successful call (runs 48744462617, 48862698637,
+        48870365775). The agent answers requests in order, so a reply to the
+        latest ID means every earlier sync reply is already behind us.
         """
-        sync_id = random.randint(0, 2**63 - 1)
-        cmd = json.dumps(
-            {"execute": "guest-sync-delimited", "arguments": {"id": sync_id}}
-        )
-        self.file.write(b"\xff" + cmd.encode("utf-8") + b"\n")
-        self.file.flush()
-        while True:
-            raw = self.file.readline()
-            if not raw:
-                raise RuntimeError("QGA socket closed during sync")
-            if raw and raw[0:1] == b"\xff":
+        deadline = time.monotonic() + self.timeout
+        sync_id = None
+        next_send = 0.0
+        buffer = b""
+        try:
+            while True:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise socket.timeout("timed out")
+                if now >= next_send:
+                    sync_id = random.randint(0, 2**63 - 1)
+                    cmd = json.dumps(
+                        {"execute": "guest-sync-delimited", "arguments": {"id": sync_id}}
+                    )
+                    self.sock.sendall(b"\xff" + cmd.encode("utf-8") + b"\n")
+                    next_send = now + self.SYNC_RESEND_S
+                wait = min(next_send, deadline) - time.monotonic()
+                self.sock.settimeout(max(wait, 0.01))
                 try:
-                    response = json.loads(raw[1:])
-                except (json.JSONDecodeError, ValueError):
+                    chunk = self.sock.recv(65536)
+                except socket.timeout:
                     continue
-                if response.get("return") == sync_id:
-                    return
+                if not chunk:
+                    raise RuntimeError("QGA socket closed during sync")
+                buffer += chunk
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    # A dead client's half line can sit in front of the 0xFF.
+                    marker = line.rfind(b"\xff")
+                    if marker < 0:
+                        continue
+                    try:
+                        response = json.loads(line[marker + 1:])
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    if isinstance(response, dict) and response.get("return") == sync_id:
+                        return
+        finally:
+            self.sock.settimeout(self.timeout)
 
     def close(self):
         try:
@@ -112,6 +148,8 @@ class GuestAgent:
             line = self.file.readline()
             if not line:
                 raise RuntimeError("QGA socket closed")
+            if b"\xff" in line:
+                continue  # a late reply to an earlier sync, never an answer
             response = json.loads(line)
             # QGA can emit asynchronous events; the command response has a
             # return or error member and is the only response callers need.
@@ -319,8 +357,15 @@ def main():
     # guest command that ran and returned 1, so qga_call_retry refused to retry
     # it (#40 forbids replaying guest exit codes) and every caller read a dead
     # socket as a real, guest-side failure — the masquerade #220 is about.
+    # The socket wait (connect, sync and each reply) follows the caller's
+    # budget too. With it fixed at 60 s, a 300 s qga_call still failed at 60 s
+    # with "cannot open ... timed out" while the just-booted Win10 guest's
+    # agent was slow to answer the sync (run 48862698637).
+    socket_timeout = 60.0
+    if args.exec_timeout is not None and args.exec_timeout > socket_timeout:
+        socket_timeout = args.exec_timeout
     try:
-        agent = GuestAgent(args.socket)
+        agent = GuestAgent(args.socket, timeout=socket_timeout)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"QGA: cannot open {args.socket}: {error}", file=sys.stderr)
         return TRANSPORT_EXIT

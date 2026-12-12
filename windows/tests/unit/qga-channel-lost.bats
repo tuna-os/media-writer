@@ -222,7 +222,7 @@ PYTIMEOUT
     # ran and returned 1, so qga_call_retry refused to retry it (#40 forbids
     # replaying guest exit codes) and callers read the dead channel as a real
     # product failure — the masquerade this issue is about.
-    run bash -c "grep -A5 'agent = GuestAgent(args.socket)' $QGA"
+    run bash -c "grep -A5 'agent = GuestAgent(args.socket' $QGA"
     [ "$status" -eq 0 ]
     [[ "$output" == *"cannot open"* ]]
     [[ "$output" == *"TRANSPORT_EXIT"* ]]

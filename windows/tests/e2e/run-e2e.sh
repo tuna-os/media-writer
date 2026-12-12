@@ -973,9 +973,29 @@ qga_sync_oem() {
 # Windows installation.  Reset just the handoff-owned guest state so failures
 # cannot leak root.disk/root.vhdx, failure markers, or a still-running setup
 # process into the next attempt.  Do not remove C: or the Windows disk.
+# A fault-injected deploy failure is the expected outcome: run the recovery
+# checks and finish the run on their verdict.
+finish_expected_deploy_fault() {
+    info "Observed expected deploy failure and return to Windows ($FAULT_INJECT)"
+    recovery_check || true   # failures are in the ledger
+    if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
+        _wootc_n=$(wc -l < "$WOOTC_FAILURE_LEDGER" | tr -d '[:space:]')
+        fail "$_wootc_n failure(s) recorded in recovery run"
+        exit 1
+    fi
+    wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
+    pass "All recovery checks PASSED for fault-injection ($FAULT_INJECT)"
+    exit 0
+}
+
 reset_oem_attempt() {
     step "Resetting prior OEM handoff state..."
-    qga_powershell '$ErrorActionPreference = "Stop"
+    # This is the first CIM-heavy call after Windows boots. It took 33-34 s
+    # of the default 60 s on Win11 and Win10 (runs 48644467603, 46713463949)
+    # and ran out at 60 s on a freshly restored Win10 base (run 48744462617,
+    # exit 124). The reset is idempotent, so give it room instead of a
+    # verdict-free abort.
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_RESET_TIMEOUT:-300}" qga_powershell '$ErrorActionPreference = "Stop"
 cmd.exe /d /c "schtasks.exe /Delete /TN wootc-e2e-setup /F >NUL 2>&1"
 $holders = { $_.ProcessId -ne $PID -and ($_.CommandLine -like "*run-wootc-e2e.ps1*" -or $_.CommandLine -like "*setup-wootc.ps1*") }
 Get-CimInstance Win32_Process | Where-Object $holders | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
@@ -2781,6 +2801,7 @@ if qga_call settime >/dev/null 2>&1; then
 else
     warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
 fi
+qga_wait_settled
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
@@ -3887,6 +3908,13 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             DEPLOY_COMPLETE=true
             pass "wootc: deployer rebooted and Windows QGA returned"
             break
+        elif [ -n "$FAULT_INJECT" ] && [ "$KERNEL_REBOOT_SEEN" = true ] \
+            && printf '%s\n' "$DEPLOYER_LOG" | grep -q 'Simulated fault injected'; then
+            # The deploy-failure fault exits the deployer on purpose, and the
+            # box resets just as it does after a real failure. Its own log
+            # says so. Before this branch the cell took the watchdog verdict
+            # below and never reached its recovery checks (run 48875893578).
+            finish_expected_deploy_fault
         elif [ "$KERNEL_REBOOT_SEEN" = true ]; then
             # The box rebooted but the deployer never said it meant to, and the
             # persisted log carries no VERIFICATION_SUMMARY. That is the
@@ -3908,16 +3936,7 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             # gone and the persisted log is the whole story.
             if [ "$WINDOWS_BACK_STREAK" -ge 12 ]; then
                 if [ -n "$FAULT_INJECT" ]; then
-                    info "Observed expected deploy failure and return to Windows ($FAULT_INJECT)"
-                    recovery_check || true   # failures are in the ledger
-                    if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
-                        _wootc_n=$(wc -l < "$WOOTC_FAILURE_LEDGER" | tr -d '[:space:]')
-                        fail "$_wootc_n failure(s) recorded in recovery run"
-                        exit 1
-                    fi
-                    wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
-            pass "All recovery checks PASSED for fault-injection ($FAULT_INJECT)"
-                    exit 0
+                    finish_expected_deploy_fault
                 fi
                 fail "Deployer is gone: Windows QGA is answering but the deploy never completed"
                 info "  No VERIFICATION_SUMMARY in C:\\wootc\\logs\\deployer.log, and no"
@@ -4252,8 +4271,13 @@ fi
 capture_lifecycle_status() {
     local phase="$1"
     _state_exit=0
+    # status is read-only. The first call lands on the Windows boot right
+    # after the deployer, and on Win10 that ran past the default 60 s with
+    # no output (run 48738489666: exit 124, empty stderr). A slow answer is
+    # not a wrong answer, so wait for it.
     # shellcheck disable=SC2016
-    qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_STATUS_TIMEOUT:-300}" \
+        qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
         > "$ARTIFACT_DIR/status-$phase.stdout" \
         2> "$ARTIFACT_DIR/status-$phase.stderr" || _state_exit=$?
     printf '%s\n' "$_state_exit" > "$ARTIFACT_DIR/status-$phase.exit"

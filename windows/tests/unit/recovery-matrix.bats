@@ -117,6 +117,35 @@ MATRIX_WF="$ROOT/../.github/workflows/windows-e2e-matrix.yml"
     [ "$rec" -lt "$off" ]
 }
 
+@test "setup-wootc.ps1 records hibernation the way the app does" {
+    # HibernateEnabled alone wrote "hibernate=" on guests that have only the
+    # default, and uninstall then refused the record as incomplete.
+    grep -q 'HibernateEnabledDefault' "$SETUP_WOOTC"
+    grep -q 'GetPwrCapabilities' "$SETUP_WOOTC"
+    grep -q 'HibernateEnabledDefault' "$ROOT/app/power_state.go"
+    grep -q 'func priorHibernateToRecord' "$ROOT/app/power_state.go"
+}
+
+@test "every matrix fault is accepted by setup-wootc.ps1" {
+    # The deploy-failure cell was refused by FaultInject's ValidateSet before
+    # any setup ran (run 48867596147).
+    set_line=$(grep -n 'ValidateSet("root-disk"' "$SETUP_WOOTC")
+    for fault in $(grep -oE 'fault=[a-z-]+' "$ROOT/tests/e2e/matrix.tsv" | cut -d= -f2 | sort -u); do
+        [[ "$set_line" == *"\"$fault\""* ]] || { echo "missing $fault"; return 1; }
+    done
+    grep -q 'wootc.fault=deploy-failure' "$SETUP_WOOTC"
+}
+
+@test "a fault-injected deployer exit reaches the recovery checks, not the watchdog verdict" {
+    # deploy-failure exits the deployer and the box resets, exactly like a
+    # real failure; run 48875893578 took the watchdog verdict instead.
+    fault=$(grep -n "grep -q 'Simulated fault injected'" "$RUN_E2E" | head -1 | cut -d: -f1)
+    watchdog=$(grep -n 'Deployer did NOT complete: kernel reboot with no verification summary' "$RUN_E2E" | cut -d: -f1)
+    [ -n "$fault" ] && [ -n "$watchdog" ] && [ "$fault" -lt "$watchdog" ]
+    grep -q 'Simulated fault injected: deploy-failure' "$DEPLOY_SH"
+    [ "$(grep -c '^ *finish_expected_deploy_fault$' "$RUN_E2E")" -eq 2 ]
+}
+
 @test "recovery_check keeps evidence and records a failure on every early exit" {
     body=$(awk '/^recovery_check\(\) \{/,/^\}/' "$RUN_E2E")
     [ "$(printf '%s\n' "$body" | grep -c 'recovery_evidence')" -ge 3 ]

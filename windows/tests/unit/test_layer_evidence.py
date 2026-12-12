@@ -36,7 +36,7 @@ wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" full-cycle
         return subprocess.run(['bash', '-c', script], env={**os.environ, 'LIB': str(LIB),
             'WOOTC_RESULT_LEDGER': str(self.ledger), 'RUN_ID': 'current-run', 'IMAGE_REF': 'image-ref',
             'RUN_STARTED_AT': self.earliest, 'STARTED': str(self.started), 'STATE': str(self.state),
-            **environment}, capture_output=True, text=True, timeout=10)
+            'WOOTC_LAYER_QGA_PAUSE': '0', **environment}, capture_output=True, text=True, timeout=10)
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
@@ -69,6 +69,32 @@ wootc_layer_qga
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.rows()[-1]['kind'], 'failure')
         self.assertEqual(self.rows()[-1]['domain'], 'infrastructure')
+
+    def test_slow_guest_info_is_asked_again_with_a_wider_budget(self):
+        # A just-booted Win10 guest missed one 5 s window (run 48738489666).
+        result = self.shell('''calls="$WORK/calls"
+qga_call() {
+    echo "$WOOTC_QGA_CALL_TIMEOUT" >> "$calls"
+    [ "$(wc -l < "$calls")" -ge 3 ] || return 124
+    printf '%s' "$INFO"
+}
+wootc_layer_qga
+''', INFO=self.qga_info(), WORK=str(self.folder))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        budgets = (self.folder / 'calls').read_text().split()
+        self.assertEqual(budgets, ['10', '10', '10'])
+        self.assertEqual(self.rows()[-1]['kind'], 'assertion')
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_guest_info_that_never_answers_is_bounded_and_recorded(self):
+        result = self.shell('''calls="$WORK/calls"
+qga_call() { echo x >> "$calls"; return 124; }
+wootc_layer_qga
+''', WORK=str(self.folder))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len((self.folder / 'calls').read_text().split()), 6)
+        self.assertEqual(self.rows()[-1]['kind'], 'failure')
+        self.assertIn('guest-info-unavailable', self.rows()[-1]['message'])
 
     def test_ping_or_disabled_command_inventory_is_not_transport_contract(self):
         result = self.shell('''qga_call() { printf '%s' '{"version":"10","supported_commands":[{"name":"guest-ping","enabled":true}]}'; }

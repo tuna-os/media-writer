@@ -39,10 +39,12 @@ $StagedEspFiles = @(
     "efi/wootc/deployer-vmlinuz", "efi/wootc/deployer-initramfs.img", "efi/wootc/wootc-owned.txt"
 )
 
-# Every bcdedit call rewrites the BCD hive on the ESP, so its bytes are not
-# evidence of anything. A missing hive still counts.
+# Every bcdedit call rewrites the BCD hive on the ESP, and Windows Boot
+# Manager rewrites bootstat.dat on every boot, so their bytes are not
+# evidence of anything. A missing file still counts. bootstat.dat failed
+# every recovery cell's ESP check (runs 46427339786, 48860901034).
 function Test-VolatileEspFile([string]$Path) {
-    return ($Path -match '^efi/microsoft/(boot|recovery)/bcd(\.log\d*)?$')
+    return ($Path -match '^efi/microsoft/(boot|recovery)/(bcd(\.log\d*)?|bootstat\.dat)$')
 }
 
 # ── parsing ──────────────────────────────────────────────────────────────────

@@ -47,6 +47,8 @@ class FakeQGA(threading.Thread):
                there, the agent behind it is not)
       poison   writes a dead client's leftovers — including a half line with
                no terminator — the instant it accepts, then serves normally
+      lossy    drops the first guest-sync-delimited it is sent, as the agent
+               does while it reopens the virtio-serial port, then serves
     """
 
     daemon = True
@@ -105,6 +107,7 @@ class FakeQGA(threading.Thread):
                 self.stop.wait(5)
                 return
             stream = conn.makefile("rwb")
+            dropped = behaviour != "lossy"
             while not self.stop.is_set():
                 line = stream.readline()
                 if not line:
@@ -112,6 +115,9 @@ class FakeQGA(threading.Thread):
                 delimited = line[0:1] == b"\xff"
                 message = json.loads(line[1:] if delimited else line)
                 execute = message.get("execute")
+                if execute == "guest-sync-delimited" and not dropped:
+                    dropped = True
+                    continue
                 if execute == "guest-sync-delimited":
                     reply = {"return": message["arguments"]["id"]}
                     stream.write(b"\xff" + json.dumps(reply).encode() + b"\n")
@@ -167,6 +173,28 @@ def main():
             "healthy channel: took %d connections, expected 1" % server.connections,
         )
     finally:
+        server.shutdown()
+
+    # 1b. A sync the agent never received is sent again (runs 48744462617,
+    #     48862698637, 48870365775): the client syncs on the re-send, well
+    #     inside its timeout, instead of waiting the whole budget out.
+    path = _sock_path(tmp, "lossy.sock")
+    server = FakeQGA(path, ["lossy"])
+    server.start()
+    saved = qga.GuestAgent.SYNC_RESEND_S
+    qga.GuestAgent.SYNC_RESEND_S = 0.3
+    try:
+        started = time.monotonic()
+        agent = qga.GuestAgent(path, timeout=5.0)
+        try:
+            pong = agent.request("guest-ping")
+        finally:
+            agent.close()
+        elapsed = time.monotonic() - started
+        check(pong == {}, "lost sync: guest-ping after the re-sent sync got %r" % (pong,))
+        check(elapsed < 3, "lost sync: took %.1fs, so the sync was not re-sent" % elapsed)
+    finally:
+        qga.GuestAgent.SYNC_RESEND_S = saved
         server.shutdown()
 
     # 2. THE CHANNEL KILL. A socket that accepts and then answers nothing is
