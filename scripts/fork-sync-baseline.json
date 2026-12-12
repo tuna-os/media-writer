@@ -1,0 +1,478 @@
+{
+  "since": "2026-12-04T00:00:00Z",
+  "divergence": {
+    "commit": "ba8d0be4",
+    "date": "2026-12-04"
+  },
+  "landed": {
+    "140": {
+      "target": "tuna-os/media-writer#86",
+      "commit": "15b245a4",
+      "note": "Check first-boot summary against saved record"
+    },
+    "141": {
+      "target": "tuna-os/media-writer#93",
+      "commit": "bd274c32",
+      "note": "Product display name docs"
+    },
+    "143": {
+      "target": "tuna-os/media-writer#88",
+      "commit": "97ca9dca",
+      "note": "Count distinct contents in Phase 1 completeness check"
+    },
+    "144": {
+      "target": "tuna-os/media-writer#76",
+      "commit": "67f6ebf3",
+      "note": "Parallel Phase 4 /var copy"
+    },
+    "145": {
+      "target": "tuna-os/media-writer#90",
+      "commit": "fbcf6c02",
+      "note": "Uninstall removes emptied EFI\\wootc directory"
+    },
+    "147": {
+      "target": "tuna-os/media-writer#28",
+      "commit": "732bfa42",
+      "note": "OEM clock handoff"
+    },
+    "148": {
+      "target": "tuna-os/media-writer#97",
+      "commit": "54219028",
+      "note": "Resolve helpers when /usr/local is not a symlink"
+    },
+    "149": {
+      "target": "tuna-os/media-writer#53",
+      "commit": "224b1574",
+      "note": "Make room on C: for Replace Windows stage 1"
+    },
+    "150": {
+      "target": "tuna-os/media-writer#94",
+      "commit": "dcd69812",
+      "note": "Reconcile recovery tasks at recovery start"
+    },
+    "151": {
+      "target": "tuna-os/media-writer#85",
+      "commit": "569ad5a9",
+      "note": "Migrate user-added Windows wallpapers to Linux picker"
+    },
+    "152": {
+      "target": "tuna-os/media-writer#84",
+      "commit": "62216412",
+      "note": "Read-only inventory of non-Steam games"
+    },
+    "154": {
+      "target": "tuna-os/media-writer#98",
+      "commit": "80cab11b",
+      "note": "Check OEM first-boot summary in shipped native shell"
+    },
+    "160": {
+      "target": "tuna-os/media-writer#93",
+      "commit": "bd274c32",
+      "note": "Keep former name during brand rename"
+    },
+    "173": {
+      "target": "tuna-os/media-writer#99",
+      "commit": "cafb7837",
+      "note": "Move Linux into Replace Windows partitions (stage 3)"
+    },
+    "205": {
+      "target": "tuna-os/media-writer#102",
+      "commit": "a13660e7",
+      "note": "E2E waits for long drive cleanup"
+    },
+    "206": {
+      "target": "tuna-os/media-writer#103",
+      "commit": "c0c005a0",
+      "note": "Make Replace Windows /boot partition 2 GiB"
+    },
+    "207": {
+      "target": "tuna-os/media-writer#106",
+      "commit": "165f1c63",
+      "note": "Eject installer ISO before BitLocker TPM enrollment"
+    },
+    "208": {
+      "target": "tuna-os/media-writer#104",
+      "commit": "436b92e0",
+      "note": "Treat clear-key BitLocker C: as encrypted"
+    },
+    "216": {
+      "target": "tuna-os/media-writer#108",
+      "commit": "1b07a853",
+      "note": "Windows Fluent design audit fixes"
+    },
+    "217": {
+      "target": "tuna-os/media-writer#109",
+      "commit": "89e889a5",
+      "note": "Linux GNOME HIG audit fixes"
+    },
+    "228": {
+      "target": "tuna-os/media-writer#115",
+      "commit": "06a1283f",
+      "note": "Add govulncheck for shipped Go programs"
+    },
+    "229": {
+      "target": "tuna-os/media-writer#110",
+      "commit": "fc2d54d0",
+      "note": "Describe both jobs in Linux desktop entry and AppStream metadata"
+    },
+    "240": {
+      "target": "tuna-os/media-writer#107",
+      "commit": "051765aa",
+      "note": "macOS Apple HIG audit fixes"
+    },
+    "252": {
+      "target": "tuna-os/media-writer#122",
+      "commit": "b5dcee0f",
+      "note": "Bring BitLocker users files and app data across"
+    },
+    "261": {
+      "target": "tuna-os/media-writer#125",
+      "commit": "e7c91c26",
+      "note": "Ignore setup/service accounts and read Steam from unlocked C: on BitLocker"
+    },
+    "277": {
+      "target": "tuna-os/media-writer#128",
+      "commit": "4baa3af2",
+      "note": "Soak ledger reads prerequisite issues from tuna-os/wootc"
+    },
+    "278": {
+      "target": "tuna-os/media-writer#127",
+      "commit": "44505582",
+      "note": "Pick real migrating user in Wi-Fi import and go-native"
+    },
+    "279": {
+      "target": "tuna-os/media-writer#129",
+      "commit": "fdf61cb7",
+      "note": "Answer LUKS prompt split by kernel line in e2e"
+    },
+    "280": {
+      "target": "tuna-os/media-writer#130",
+      "commit": "ea23c558",
+      "note": "Convert folder when image has no rsync"
+    },
+    "282": {
+      "target": "tuna-os/media-writer#131",
+      "commit": "2a0756bc",
+      "note": "Follow /etc symlink chains through deployment"
+    },
+    "284": {
+      "target": "tuna-os/media-writer#137",
+      "commit": "de69c0d8",
+      "note": "Bump serde_json to 1.0.157"
+    },
+    "287": {
+      "target": "tuna-os/media-writer#131",
+      "commit": "2a0756bc",
+      "note": "Keep valid /etc links during migration"
+    },
+    "293": {
+      "target": "tuna-os/media-writer#132",
+      "commit": "2be05b81",
+      "note": "Start first-boot repair through /usr/bin/env"
+    },
+    "301": {
+      "target": "tuna-os/media-writer#134",
+      "commit": "dd2f2b0d",
+      "note": "Omit target account colliding with source person UID"
+    },
+    "306": {
+      "target": "tuna-os/media-writer#136",
+      "commit": "1d727129",
+      "note": "Harden launch link handling and cleanup prompt lookup"
+    },
+    "309": {
+      "target": "tuna-os/media-writer#136",
+      "commit": "1d727129",
+      "note": "Refuse installer images outside catalog/trusted host"
+    },
+    "338": {
+      "target": "tuna-os/media-writer#138",
+      "commit": "a327a9b7",
+      "note": "Ask Windows users to check download checksum first"
+    },
+    "339": {
+      "target": "tuna-os/media-writer#139",
+      "commit": "d47c96ff",
+      "note": "Stop with plain message when an app keeps a folder open"
+    },
+    "340": {
+      "target": "tuna-os/media-writer#147",
+      "commit": "d8d75b3a",
+      "note": "No taskbar pins must not empty the dock"
+    },
+    "341": {
+      "target": "tuna-os/media-writer#145",
+      "commit": "daaeddd1",
+      "note": "Teach bootsahi-agent Intel Mac platform"
+    },
+    "343": {
+      "target": "tuna-os/media-writer#140",
+      "commit": "62218ba9",
+      "note": "One user-facing name per system"
+    },
+    "344": {
+      "target": "tuna-os/media-writer#154",
+      "commit": "e82bff89",
+      "note": "macOS space planner with dry run"
+    },
+    "349": {
+      "target": "tuna-os/media-writer#101",
+      "commit": "60f00e62",
+      "note": "Stage 3 mixed disk formats, Windows permissions, refused drive moves"
+    },
+    "350": {
+      "target": "tuna-os/media-writer#102",
+      "commit": "a13660e7",
+      "note": "Stage 3 bundles e2fsprogs and skips later checks if move fails"
+    },
+    "351": {
+      "target": "tuna-os/media-writer#105",
+      "commit": "e2986388",
+      "note": "Give back graduated room whose native root grew"
+    },
+    "352": {
+      "target": "tuna-os/media-writer#114",
+      "commit": "859c0220",
+      "note": "Stage 4 engine to remove Windows"
+    },
+    "354": {
+      "target": "tuna-os/media-writer#113",
+      "commit": "e7728218",
+      "note": "Refuse every uninstall while Linux runs from graduated room"
+    },
+    "358": {
+      "target": "tuna-os/media-writer#138",
+      "commit": "a327a9b7",
+      "note": "Ask for checksum check before Run anyway"
+    },
+    "368": {
+      "target": "tuna-os/media-writer#149",
+      "commit": "056f773f",
+      "note": "macOS bundle IDs in app catalog (D13)"
+    },
+    "369": {
+      "target": "tuna-os/media-writer#144",
+      "commit": "eb047425",
+      "note": "macOS disk-image rehearsal of shrink and moving box"
+    },
+    "375": {
+      "target": "tuna-os/media-writer#189",
+      "commit": "d4962b94",
+      "note": "Superseded by #189 which warns on Dakota geoclue timeout instead of retrying"
+    },
+    "376": {
+      "target": "tuna-os/media-writer#116",
+      "commit": "a2955fab",
+      "note": "Linux app dialog to remove Windows (stage 4 part b)"
+    },
+    "382": {
+      "target": "tuna-os/media-writer#166",
+      "commit": "d0245328",
+      "note": "Accept moved dtolnay/rust-toolchain@stable pin"
+    },
+    "383": {
+      "target": "tuna-os/media-writer#159",
+      "commit": "9b35b83c",
+      "note": "Cover screenshot gallery collector"
+    },
+    "384": {
+      "target": "tuna-os/media-writer#151",
+      "commit": "1e36f28f",
+      "note": "First Mac move screen in Drive mode"
+    },
+    "386": {
+      "target": "tuna-os/media-writer#160",
+      "commit": "bb46a5a1",
+      "note": "Intel shrink makes TUNAROOT and records PARTUUIDs"
+    },
+    "387": {
+      "target": "tuna-os/media-writer#100",
+      "commit": "e4920a53",
+      "note": "Stage 3 checks only boot menus wootc claims"
+    },
+    "388": {
+      "target": "tuna-os/media-writer#157",
+      "commit": "209d4f38",
+      "note": "Add NVIDIA Bazzite variants and steer by GPU"
+    },
+    "391": {
+      "target": "tuna-os/media-writer#161",
+      "commit": "0ab39f5a",
+      "note": "Add function-length ratchet to bootc-migrate clippy"
+    },
+    "407": {
+      "target": "tuna-os/media-writer#162",
+      "commit": "d57f2599",
+      "note": "Hash-pin boto3 and shim RPM checks"
+    },
+    "410": {
+      "target": "tuna-os/media-writer#174",
+      "commit": "686239db",
+      "note": "Judge ESP entries by what they boot, not their name"
+    },
+    "416": {
+      "target": "tuna-os/media-writer#173",
+      "commit": "b2989ca4",
+      "note": "Seed and check lived-in Bluefin across migration"
+    },
+    "417": {
+      "target": "tuna-os/media-writer#156",
+      "commit": "fd5e8947",
+      "note": "Readable report of non-Steam game inventory"
+    },
+    "418": {
+      "target": "tuna-os/media-writer#168",
+      "commit": "7ed4a595",
+      "note": "Link OpenSSL statically on every target"
+    },
+    "419": {
+      "target": "tuna-os/media-writer#175",
+      "commit": "c6360be7",
+      "note": "Refuse composefs migration on legacy BIOS"
+    },
+    "420": {
+      "target": "tuna-os/media-writer#177",
+      "commit": "026d1621",
+      "note": "Count interrupted run target data as free on retry"
+    },
+    "432": {
+      "target": "tuna-os/media-writer#176",
+      "commit": "1a8f9786",
+      "note": "Second run no-op, /boot remount (#179), LUKS btrfs (#185)"
+    },
+    "433": {
+      "target": "tuna-os/media-writer#172",
+      "commit": "50c9f98d",
+      "note": "Bluefin user image cells, firmware, dual-boot, power-loss, re-run e2e"
+    },
+    "435": {
+      "target": "tuna-os/media-writer#169",
+      "commit": "5157b0df",
+      "note": "Name rpm-ostree changes that migration loses"
+    },
+    "453": {
+      "target": "tuna-os/media-writer#180",
+      "commit": "514fe81e",
+      "note": "Clear stale SELinux labels on carried podman containers"
+    },
+    "454": {
+      "target": "tuna-os/media-writer#188",
+      "commit": "cfca66be",
+      "note": "Cut zero-value workflow triggers"
+    },
+    "455": {
+      "target": "tuna-os/media-writer#189",
+      "commit": "d4962b94",
+      "note": "Report Dakota geoclue timeout as warning"
+    },
+    "456": {
+      "target": "tuna-os/media-writer#187",
+      "commit": "14546ad1",
+      "note": "Keep TPM2 auto-unlock across switch to systemd-boot"
+    },
+    "472": {
+      "target": "tuna-os/media-writer#193",
+      "commit": "bb1532a2",
+      "note": "ISO builder reaper cleans up shared pr.yml runs"
+    },
+    "473": {
+      "target": "tuna-os/media-writer#190",
+      "commit": "4d83f8b6",
+      "note": "Start Dakota through its shim with Secure Boot on"
+    },
+    "488": {
+      "target": "tuna-os/media-writer#194",
+      "commit": "c4a41d6c",
+      "note": "ext4 loopback store on every btrfs and check kernel verity logs"
+    },
+    "489": {
+      "target": "tuna-os/media-writer#197",
+      "commit": "c7c1a5da",
+      "note": "Add Hive coexistence guidance for non-Hive agents"
+    },
+    "490": {
+      "target": "tuna-os/media-writer#195",
+      "commit": "5e4d7bf5",
+      "note": "Walk users through MokManager (#195) and skip counting unimported data (#196)"
+    },
+    "497": {
+      "target": "tuna-os/media-writer#201",
+      "commit": "014757be",
+      "note": "Remove Cloudflare R2 paths from workflows"
+    },
+    "506": {
+      "target": "tuna-os/media-writer#164",
+      "commit": "9114eb32",
+      "note": "Give README former name and all four release files"
+    }
+  },
+  "declined": {
+    "4": { "reason": "Bluefin-local Renovate root config" },
+    "5": { "reason": "Bluefin-local PR workflow lint setup" },
+    "6": { "reason": "Bluefin-local CI alert workflow" },
+    "62": { "reason": "Superseded by tuna-os#133 (00495b87)" },
+    "63": { "reason": "Bluefin-local CI required-check config" },
+    "64": { "reason": "Bluefin-local helper workflow config" },
+    "65": { "reason": "Bluefin-local workflow display names" },
+    "67": { "reason": "Bluefin-local PR template" },
+    "68": { "reason": "Bluefin-local contributor guide" },
+    "69": { "reason": "Bluefin-local nightly compliance workflow" },
+    "70": { "reason": "Bluefin-local issue template" },
+    "71": { "reason": "Bluefin-local labeler workflow" },
+    "72": { "reason": "Superseded by tuna-os#80 (ee18f516)" },
+    "73": { "reason": "Bluefin-local auto issue generation script" },
+    "74": { "reason": "Bluefin-local AI audit workflow" },
+    "75": { "reason": "Bluefin-local agent review docs" },
+    "76": { "reason": "Bluefin-local multi-agent docs" },
+    "77": { "reason": "Bluefin-local editorconfig" },
+    "78": { "reason": "Bluefin-local codecov config" },
+    "81": { "reason": "Bluefin-local agent prompts catalog" },
+    "82": { "reason": "Bluefin-local agent feedback docs" },
+    "83": { "reason": "Bluefin-local test metrics dashboard docs" },
+    "84": { "reason": "Bluefin-local PR metrics script" },
+    "85": { "reason": "Bluefin-local Claude permission config" },
+    "86": { "reason": "Bluefin-local PR review rubric docs" },
+    "88": { "reason": "Bluefin-local .claude/settings.json" },
+    "89": { "reason": "Bluefin-local workflow permission policy" },
+    "90": { "reason": "Bluefin-local reflection log docs" },
+    "91": { "reason": "Bluefin-local metrics docs" },
+    "92": { "reason": "Bluefin-local risk-config.json" },
+    "93": { "reason": "Bluefin-local .agent/boundaries.yml" },
+    "94": { "reason": "Bluefin-local CI failure guide" },
+    "95": { "reason": "Bluefin-local agent-tasks.md" },
+    "96": { "reason": "Bluefin-local brand/name update docs" },
+    "97": { "reason": "Bluefin-local risk-tiers docs" },
+    "98": { "reason": "Bluefin-local public activity docs" },
+    "102": { "reason": "Bluefin-local Linux catalog copy sync" },
+    "105": { "reason": "Bluefin-local helper instruction wording" },
+    "106": { "reason": "Superseded by scripts.yml in tuna-os#199" },
+    "110": { "reason": "Bluefin-local Bluefin brand catalog image record" },
+    "111": { "reason": "Bluefin-local automated issue fix docs" },
+    "112": { "reason": "Bluefin-local shared Linux/Mac test workflow" },
+    "113": { "reason": "Bluefin-local AI safeguards docs" },
+    "117": { "reason": "Bluefin-local AI safeguards links" },
+    "118": { "reason": "Bluefin-local review feedback docs" },
+    "119": { "reason": "Bluefin-local SECURITY-AI.md" },
+    "157": { "reason": "Bluefin-local Renovate subfolder docs" },
+    "166": { "reason": "Bluefin-local iso-builder deploy gate" },
+    "172": { "reason": "Bluefin-local Renovate filter config" },
+    "180": { "reason": "Bluefin-local permission check docs" },
+    "182": { "reason": "Bluefin-local Dakota NVIDIA catalog marker" },
+    "183": { "reason": "Bluefin-local guide fallback docs" },
+    "184": { "reason": "Bluefin-local iso-builder deploy URL docs" },
+    "188": { "reason": "Bluefin-local test instruction docs" },
+    "189": { "reason": "Bluefin-local iso-builder host docs" },
+    "194": { "reason": "Bluefin-local Bluefin Media Writer branding docs" },
+    "195": { "reason": "Bluefin-local projectbluefin.io domain claim fix" },
+    "210": { "reason": "Bluefin-local deploy check domain warning" },
+    "233": { "reason": "Bluefin-local helper security check wiring" },
+    "235": { "reason": "Bluefin-local scheduled security scan wiring" },
+    "298": { "reason": "Bluefin-local comment wording tweak" },
+    "315": { "reason": "Bluefin-local Renovate workflow runner tweak" },
+    "353": { "reason": "Bluefin-local catalog snapshot owner pin" },
+    "393": { "reason": "Bluefin-local Bluefin brand catalog entry" },
+    "464": { "reason": "Bluefin-local nightly catalog refresh disable" },
+    "465": { "reason": "Bluefin-local Bluefin Dakota ISO builder catalog" },
+    "492": { "reason": "Bluefin counterpart to tuna-os#199 (scripts/fork-sync.mjs here)" }
+  }
+}

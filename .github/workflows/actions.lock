@@ -49,6 +49,9 @@ workflows:
     '.github/workflows/catalog.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/drop-bot-review-requests.yml': []
+    '.github/workflows/fork-sync.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@v7.1.0'
     '.github/workflows/govulncheck.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
@@ -115,6 +118,9 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/screenshots.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/scripts.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-node@v7.1.0'
     '.github/workflows/ste.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.1.0'
