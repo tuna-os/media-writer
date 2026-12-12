@@ -3,7 +3,7 @@
 One repository for every way onto TunaOS: an app per operating system, the
 browser ISO builder, and the migration engine.
 
-Until December 2026, the name of the project was Escape Hatch. That
+Until December 2026, the name of the project was TunaOS Media Writer. That
 name covered only one of the two modes below, so the project took a new one.
 The new name names no distribution. Other distributions can offer the app
 under the same name.
@@ -60,9 +60,10 @@ secrets that sign the apps.
 ## Status
 
 - All three apps have both modes. CI builds and tests the macOS app, the
-  Windows setups and the Windows MSI on their own runners.
-- `release.yml` ships the macOS app from `macos/` and the Windows MSI from
-  `windows/`.
+  Windows setups, the MSI and the Linux Flatpak on their own runners.
+- `release.yml` ships the macOS DMG from `macos/`, the Windows MSI and the
+  Microsoft Store MSIX from `windows/`, and the Linux Flatpak from `linux/`.
+  [`RELEASING.md`](RELEASING.md) gives the steps.
 - "Move this computer" from Windows and macOS still installs with
   `bootc install`. A change to the installer image as the payload must wait
   until tunaOS publishes one (`windows/docs/status.md`, `macos/ROADMAP.md`).
